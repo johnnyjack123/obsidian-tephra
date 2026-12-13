@@ -4,15 +4,19 @@
  */
 
 /**
- * How much the agent may change notes in a session.
- * - `feedback`: read-only, the agent can only talk, comment, ping and point.
- * - `propose`: edits become inline suggestions that the user accepts or rejects.
- * - `permissive`: edits are applied directly but tracked and revertible.
+ * How much the agent may change notes in a session. The mode applies to every
+ * shared note alike; there is no per-note access level.
+ * - `feedback`: the agent reads, answers, comments, pings and points, but never changes text.
+ * - `propose`: edits become inline suggestions that the user accepts or rejects (plus everything from `feedback`).
+ * - `edit`: edits are applied directly, highlighted and revertible (plus everything from `feedback`).
  */
-export type SessionMode = 'feedback' | 'propose' | 'permissive';
+export type SessionMode = 'feedback' | 'propose' | 'edit';
 
-/** Access level the user granted for a single note. */
-export type AccessLevel = 'read' | 'write';
+/**
+ * How much the model reasons before answering. `default` sends nothing (the
+ * model or server decides), `none` turns thinking off where the model allows it.
+ */
+export type EffortSetting = 'default' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** How a note ended up in the session scope. */
 export type ScopeSource = 'origin' | 'user' | 'link-request';
@@ -26,8 +30,6 @@ export interface ScopeEntry {
   handle: string;
   /** Vault path of the note, kept up to date on renames. */
   path: string;
-  /** Whether the agent may also edit the note (still subject to the session mode). */
-  access: AccessLevel;
   /** Epoch milliseconds when the grant was given. */
   grantedAt: number;
   /** How the grant came about, shown in the scope panel. */
@@ -115,7 +117,7 @@ export interface SuggestionAnnotation extends AnnotationBase {
   outdated: boolean;
 }
 
-/** An edit that was already applied (mode `permissive` or an accepted suggestion). */
+/** An edit that was already applied (mode `edit` or an accepted suggestion). */
 export interface ChangeAnnotation extends AnnotationBase {
   kind: 'change';
   /** Text before the edit, kept for reverting. */
@@ -208,6 +210,59 @@ export interface AssistantMessage extends ChatMessageBase {
   toolCalls: ToolCall[];
   /** Raw provider content for exact replay (Anthropic only). */
   raw?: RawAssistantContent;
+  /** Token counts and timings of the model call that produced this turn. */
+  stats?: CallStats;
+  /** Web research the provider ran server-side during this turn (Anthropic web tools). */
+  research?: ResearchItem[];
+}
+
+/** A web page shown as a source in the chat. */
+export interface WebLink {
+  /** Page title (or the URL when the title is unknown). */
+  title: string;
+  /** Absolute http(s) URL. */
+  url: string;
+}
+
+/** One server-side research step reported by the provider. */
+export interface ResearchItem {
+  /** Whether the model searched or read a page. */
+  kind: 'search' | 'fetch';
+  /** Search query (searches only). */
+  query?: string;
+  /** Page address (fetches only). */
+  url?: string;
+  /** Pages the search returned or the page that was read. */
+  results: WebLink[];
+  /** Error code when the step failed. */
+  error?: string;
+}
+
+/**
+ * Token counts and timings of one model call. Every field is optional
+ * because providers report different subsets; `null` means "not reported".
+ */
+export interface CallStats {
+  /** Prompt tokens including the ones served from the cache. */
+  inputTokens: number | null;
+  /** Prompt tokens served from the provider's prompt cache. */
+  cachedTokens: number | null;
+  /** Prompt tokens written to the cache (Anthropic). */
+  cacheWriteTokens: number | null;
+  /** Generated tokens. */
+  outputTokens: number | null;
+  /** Prompt processing time in milliseconds. */
+  prefillMs: number | null;
+  /** `server` when the server reported the prefill time, `ttft` when it is the measured time to the first token. */
+  prefillSource: 'server' | 'ttft' | null;
+  /** Generation time in milliseconds (first to last token). */
+  generationMs: number | null;
+  /** Average output speed in tokens per second. */
+  tokensPerSecond: number | null;
+  /** Wall-clock duration of the whole call in milliseconds. */
+  durationMs: number;
+  /** Whether the answer was streamed. */
+  streamed: boolean;
 }
 
 /** The result of one tool call. */
@@ -229,6 +284,8 @@ export interface ToolMessage extends ChatMessageBase {
   icon: string;
   /** Optional link into a note. */
   target?: ChatTarget;
+  /** Web pages found or read by a research tool, shown as a source list. */
+  links?: WebLink[];
 }
 
 /** A UI-only notice (errors, mode switches, …); never sent to the model. */
@@ -244,7 +301,7 @@ export interface EventMessage extends ChatMessageBase {
 export type ConsentKind = 'origin' | 'link' | 'risky-edit';
 
 /** Possible outcomes of a consent card. */
-export type ConsentStatus = 'pending' | 'granted-read' | 'granted-write' | 'approved' | 'denied' | 'cancelled';
+export type ConsentStatus = 'pending' | 'granted' | 'approved' | 'denied' | 'cancelled';
 
 /** Details shown on a risky-edit card. */
 export interface RiskyEditDetails {
@@ -271,8 +328,6 @@ export interface ConsentMessage extends ChatMessageBase {
   fromPath?: string;
   /** The agent's stated reason (link requests). */
   reason?: string;
-  /** Access level the agent asked for (link requests). */
-  requestedAccess?: AccessLevel;
   /** Details for risky edits. */
   edit?: RiskyEditDetails;
 }
@@ -319,4 +374,22 @@ export interface Session {
   lastSeen: Record<string, string>;
   /** Link targets the user denied, so the agent is not allowed to nag. */
   deniedPaths: string[];
+  /** Whether the agent may research on the web in this session (missing in older sessions = off). */
+  web?: boolean;
+  /** Reasoning effort chosen for this chat; missing or `null` = the profile's default. */
+  effort?: EffortSetting | null;
+  /** Mode the agent was last told about, used to announce mode switches. */
+  announcedMode?: SessionMode;
+  /** Context usage reported by the last model call. */
+  usage?: ContextUsage;
+}
+
+/** How full the model's context window is, as of the last model call. */
+export interface ContextUsage {
+  /** Tokens in the context after the last call (prompt plus answer). */
+  tokens: number;
+  /** Epoch milliseconds of the measurement. */
+  at: number;
+  /** Profile the measurement belongs to. */
+  profileId: string;
 }

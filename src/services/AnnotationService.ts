@@ -3,6 +3,7 @@ import { createAnchor, resolveAnchor } from '../core/anchor';
 import type { PlannedHunk } from '../core/editValidator';
 import { newId, nextLabel } from '../core/session';
 import type { RenderItem } from '../editor/state';
+import { t } from '../i18n';
 import type { ScopedAgentSettings } from '../settings';
 import type { Annotation, ChangeAnnotation, CommentAnnotation, PingAnnotation, Session, SuggestionAnnotation } from '../types';
 import type { NoteAccess } from './NoteAccess';
@@ -439,12 +440,12 @@ export class AnnotationService extends Events {
       annotation.outdated = true;
       this.sessions.touch(session);
       this.trigger('changed', annotation.path);
-      new Notice(`Vorschlag ${annotation.label} kann nicht angewendet werden: Der Text wurde inzwischen verändert.`);
+      new Notice(t('notice.suggestionOutdated', { label: annotation.label }));
       return false;
     }
     const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText);
     if (!result.ok) {
-      new Notice(`Vorschlag ${annotation.label} konnte nicht angewendet werden (${result.reason === 'changed' ? 'Text verändert' : 'Schreibfehler'}).`);
+      new Notice(result.reason === 'changed' ? t('notice.suggestionChanged', { label: annotation.label }) : t('notice.suggestionWriteFailed', { label: annotation.label }));
       return false;
     }
     const now = Date.now();
@@ -506,6 +507,61 @@ export class AnnotationService extends Events {
   }
 
   /**
+   * Summarizes the suggestions created by one edit_note call.
+   *
+   * @param batchId - Batch id shared by the suggestions.
+   * @returns Counts per status.
+   */
+  batchStatus(batchId: string): { pending: number; accepted: number; rejected: number; outdated: number } {
+    const counts = { pending: 0, accepted: 0, rejected: 0, outdated: 0 };
+    for (const session of this.sessions.all()) {
+      for (const annotation of session.annotations) {
+        if (annotation.kind === 'suggestion' && annotation.batchId === batchId) {
+          counts[annotation.status]++;
+          if (annotation.status === 'pending' && annotation.outdated) {
+            counts.outdated++;
+          }
+        }
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Accepts every pending suggestion of one edit_note call.
+   *
+   * @param batchId - Batch id.
+   * @returns Number of applied suggestions.
+   */
+  async acceptBatch(batchId: string): Promise<number> {
+    let applied = 0;
+    for (const session of this.sessions.all()) {
+      const pending = session.annotations.filter((a): a is SuggestionAnnotation => a.kind === 'suggestion' && a.batchId === batchId && a.status === 'pending');
+      for (const suggestion of pending) {
+        if (await this.acceptSuggestion(suggestion.id)) {
+          applied++;
+        }
+      }
+    }
+    return applied;
+  }
+
+  /**
+   * Rejects every pending suggestion of one edit_note call.
+   *
+   * @param batchId - Batch id.
+   */
+  rejectBatch(batchId: string): void {
+    for (const session of this.sessions.all()) {
+      for (const annotation of session.annotations) {
+        if (annotation.kind === 'suggestion' && annotation.batchId === batchId && annotation.status === 'pending') {
+          this.rejectSuggestion(annotation.id);
+        }
+      }
+    }
+  }
+
+  /**
    * Rejects every pending suggestion on a note.
    *
    * @param path - Vault path.
@@ -535,12 +591,12 @@ export class AnnotationService extends Events {
     const content = await this.notes.readContent(annotation.path);
     const range = content === null ? null : this.locate(content, annotation, annotation.newText, hint);
     if (!range) {
-      new Notice(`Änderung ${annotation.label} lässt sich nicht automatisch zurücknehmen: Der Text wurde seitdem verändert.`);
+      new Notice(t('notice.revertOutdated', { label: annotation.label }));
       return false;
     }
     const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText);
     if (!result.ok) {
-      new Notice(`Änderung ${annotation.label} konnte nicht zurückgenommen werden.`);
+      new Notice(t('notice.revertFailed', { label: annotation.label }));
       return false;
     }
     annotation.status = 'reverted';

@@ -1,11 +1,13 @@
-import { MarkdownView, Notice, Plugin, TFile, type Editor } from 'obsidian';
+import { getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, type Editor } from 'obsidian';
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
 import { createAnchor } from './core/anchor';
-import { grantAccess, newId } from './core/session';
+import { grantAccess, newId, revokeAccess, scopeEntryFor } from './core/session';
 import { shorten } from './core/text';
+import type { ForeignAccess } from './editor/accessPanel';
 import { EditorBridge } from './editor/EditorBridge';
 import { buildEditorExtension, pathOf } from './editor/extension';
 import type { EditorActions } from './editor/widgets';
+import { setLanguage, t } from './i18n';
 import { createProvider, readApiKey } from './llm/factory';
 import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
@@ -13,7 +15,8 @@ import { NoteAccess } from './services/NoteAccess';
 import type { PluginServices } from './services/PluginServices';
 import { ReferenceStore } from './services/ReferenceStore';
 import { SessionManager } from './services/SessionManager';
-import { mergeSettings, type ScopedAgentSettings } from './settings';
+import { WebResearch } from './services/WebResearch';
+import { mergeSettings, type ProviderProfile, type ScopedAgentSettings } from './settings';
 import { SessionStore } from './store/SessionStore';
 import type { Session } from './types';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/ChatView';
@@ -33,10 +36,12 @@ export default class ScopedAgentPlugin extends Plugin {
   private cursor!: CursorService;
   private bridge!: EditorBridge;
   private references!: ReferenceStore;
+  private web!: WebResearch;
   private runner!: AgentRunner;
 
   /** Wires up services, views, editor extensions and commands. */
   async onload(): Promise<void> {
+    setLanguage(getLanguage());
     this.config = mergeSettings(await this.loadData());
     const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     this.sessions = new SessionManager(new SessionStore(this.app.vault.adapter, pluginDir));
@@ -45,13 +50,15 @@ export default class ScopedAgentPlugin extends Plugin {
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
-    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references);
+    this.web = new WebResearch(this.app, () => this.config);
+    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references, (path) => this.foreignAccess(path));
     this.runner = new AgentRunner({
       app: this.app,
       notes: this.notes,
       annotations: this.annotations,
       cursor: this.cursor,
       sessions: this.sessions,
+      web: this.web,
       settings: () => this.config,
       providerFor: (session) => this.resolveProvider(session),
     });
@@ -68,25 +75,53 @@ export default class ScopedAgentPlugin extends Plugin {
       bridge: this.bridge,
       references: this.references,
       openSettings: () => this.openSettings(),
+      webStatus: (session) => this.webStatus(session),
     };
+
+    // MathJax is loaded lazily by Obsidian; the chat renders formulas, so make sure it is there.
+    void loadMathJax().catch((error: unknown) => console.warn('[scoped-agent] MathJax could not be loaded', error));
 
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, services));
     this.registerEditorExtension(
-      buildEditorExtension(this.bridge, this.editorActions(), {
-        enabled: () => this.config.selectionButton,
-        onAsk: (view, from, to) => {
-          const path = pathOf(view);
-          if (path) {
-            void this.attachPassage(path, view.state.doc.toString(), from, to);
-          }
+      buildEditorExtension(
+        this.bridge,
+        this.editorActions(),
+        {
+          // Only in notes that belong to a chat: their own session or shared with one.
+          enabled: (view) => {
+            const path = pathOf(view);
+            return this.config.selectionButton && !!path && this.sessions.isLinked(path);
+          },
+          onAsk: (view, from, to) => {
+            const path = pathOf(view);
+            if (path) {
+              void this.attachPassage(path, view.state.doc.toString(), from, to);
+            }
+          },
         },
-      }),
+        {
+          openSession: (sessionId) => {
+            void this.activateView().then((view) => view?.showSession(sessionId));
+          },
+          revoke: (sessionId, view) => {
+            const path = pathOf(view);
+            const session = this.sessions.get(sessionId);
+            if (path && session && revokeAccess(session, path)) {
+              const title = path.split('/').pop()?.replace(/\.md$/, '') ?? path;
+              session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: t('event.revoked', { title }), tone: 'info' });
+              this.sessions.touch(session);
+              this.bridge.refreshAll();
+            }
+          },
+        },
+      ),
     );
     this.bridge.start();
     this.register(() => this.bridge.stop());
 
     this.registerEvent(this.annotations.onChanged((path) => this.bridge.refreshPath(path)));
     this.registerEvent(this.cursor.onChanged((path) => this.bridge.refreshPath(path)));
+    this.registerEvent(this.runner.onRunningChanged(() => this.bridge.refreshAll()));
     this.registerEvent(
       this.references.onChanged((paths) => {
         for (const path of paths) {
@@ -102,7 +137,7 @@ export default class ScopedAgentPlugin extends Plugin {
         }
         menu.addItem((item) =>
           item
-            .setTitle('Agent zu dieser Stelle fragen')
+            .setTitle(t('command.askSelection'))
             .setIcon('bot')
             .setSection('selection')
             .onClick(() => {
@@ -112,6 +147,17 @@ export default class ScopedAgentPlugin extends Plugin {
       }),
     );
     this.registerEvent(this.sessions.onSessionsChanged(() => this.bridge.refreshAll()));
+    // Redraw editors only when a session's scope changed (access banner, "Ask" button), not on every message.
+    const scopes = new Map<string, string>();
+    this.registerEvent(
+      this.sessions.onSessionChanged((session) => {
+        const signature = session.scope.map((entry) => entry.path).join('\n');
+        if (scopes.get(session.id) !== signature) {
+          scopes.set(session.id, signature);
+          this.bridge.refreshAll();
+        }
+      }),
+    );
     this.registerEvent(
       this.app.vault.on('rename', (file, oldPath) => {
         if (file instanceof TFile) {
@@ -130,7 +176,7 @@ export default class ScopedAgentPlugin extends Plugin {
       }),
     );
 
-    this.addRibbonIcon('bot', 'Agent-Chat öffnen', () => {
+    this.addRibbonIcon('bot', t('command.openChat'), () => {
       void this.activateView();
     });
     this.registerCommands();
@@ -156,25 +202,53 @@ export default class ScopedAgentPlugin extends Plugin {
     setting?.openTabById(this.manifest.id);
   }
 
+  /** Sessions of other notes that can access a note, for the banner at the top of the editor. */
+  private foreignAccess(path: string): ForeignAccess[] {
+    return this.sessions.foreignAccess(path).map((session) => ({
+      sessionId: session.id,
+      title: session.title,
+      originTitle: session.originPath.split('/').pop()?.replace(/\.md$/, '') ?? session.originPath,
+      source: scopeEntryFor(session, path)?.source ?? 'user',
+      running: this.runner.isRunning(session.id),
+    }));
+  }
+
+  private profileFor(session: Session | null): ProviderProfile | undefined {
+    const config = this.config;
+    return config.profiles.find((p) => p.id === session?.profileId) ?? config.profiles.find((p) => p.id === config.defaultProfileId) ?? config.profiles[0];
+  }
+
+  /** Whether a profile uses Anthropic's server-side web tools instead of the plugin's own. */
+  private usesNativeWeb(profile: ProviderProfile): boolean {
+    return profile.kind === 'anthropic' && profile.nativeWebSearch && /^https:\/\/api\.anthropic\.com(\/v1)?\/?$/i.test(profile.baseUrl.trim());
+  }
+
+  private webStatus(session: Session | null): string | null {
+    const profile = this.profileFor(session);
+    if (profile && this.usesNativeWeb(profile)) {
+      return null;
+    }
+    return this.web.problem();
+  }
+
   private resolveProvider(session: Session): ProviderResolution {
-    const profile =
-      this.config.profiles.find((p) => p.id === session.profileId) ?? this.config.profiles.find((p) => p.id === this.config.defaultProfileId) ?? this.config.profiles[0];
+    const profile = this.profileFor(session);
     if (!profile) {
-      return { ok: false, message: 'Es ist kein Modell-Profil eingerichtet. Öffne die Einstellungen von Scoped Agent.' };
+      return { ok: false, message: t('provider.noProfile') };
     }
     const key = readApiKey(this.app, profile);
     if (profile.kind === 'anthropic' && !key) {
-      return { ok: false, message: `Für „${profile.name}“ ist kein API-Schlüssel hinterlegt (Einstellungen → Scoped Agent).` };
+      return { ok: false, message: t('provider.noKey', { name: profile.name }) };
     }
     if (/openrouter\.ai/i.test(profile.baseUrl)) {
       if (!key) {
-        return { ok: false, message: `Für „${profile.name}“ ist kein API-Schlüssel hinterlegt (Einstellungen → Scoped Agent).` };
+        return { ok: false, message: t('provider.noKey', { name: profile.name }) };
       }
       if (!profile.model) {
-        return { ok: false, message: `Trage im Profil „${profile.name}“ ein Modell ein (z. B. „anbieter/modell“).` };
+        return { ok: false, message: t('provider.noModel', { name: profile.name }) };
       }
     }
-    return { ok: true, provider: createProvider(this.app, profile), profile };
+    return { ok: true, provider: createProvider(this.app, profile, this.config.streaming), profile, nativeWeb: this.usesNativeWeb(profile) };
   }
 
   private editorActions(): EditorActions {
@@ -206,7 +280,7 @@ export default class ScopedAgentPlugin extends Plugin {
       return;
     }
     view.showSession(owned.session.id);
-    view.setDraft(`Zu ${owned.annotation.label} („${shorten(owned.annotation.anchor.exact, 60)}“): `);
+    view.setDraft(t('reply.prefix', { label: owned.annotation.label, quote: shorten(owned.annotation.anchor.exact, 60) }));
   }
 
   private async attachEditorSelection(editor: Editor, path: string): Promise<void> {
@@ -249,21 +323,21 @@ export default class ScopedAgentPlugin extends Plugin {
   private registerCommands(): void {
     this.addCommand({
       id: 'open-chat',
-      name: 'Chat öffnen',
+      name: t('command.openChat'),
       callback: () => {
         void this.activateView();
       },
     });
     this.addCommand({
       id: 'new-session',
-      name: 'Neue Sitzung für die aktuelle Notiz',
+      name: t('command.newSession'),
       callback: () => {
         void this.activateView().then((view) => view?.startNewSession());
       },
     });
     this.addCommand({
       id: 'attach-selection',
-      name: 'Markierte Stelle an den Agenten hängen und fragen',
+      name: t('command.askSelection'),
       editorCheckCallback: (checking, editor, info) => {
         const file = info.file;
         if (!file || file.extension !== 'md' || !editor.somethingSelected()) {
@@ -277,21 +351,21 @@ export default class ScopedAgentPlugin extends Plugin {
     });
     this.addCommand({
       id: 'accept-all',
-      name: 'Alle Vorschläge in dieser Notiz annehmen',
+      name: t('command.acceptAll'),
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file) {
           return false;
         }
         if (!checking) {
-          void this.annotations.acceptAll(file.path).then((count) => new Notice(`${count} Vorschläge angenommen.`));
+          void this.annotations.acceptAll(file.path).then((count) => new Notice(t('notice.accepted', { count })));
         }
         return true;
       },
     });
     this.addCommand({
       id: 'reject-all',
-      name: 'Alle Vorschläge in dieser Notiz ablehnen',
+      name: t('command.rejectAll'),
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file) {
@@ -299,14 +373,14 @@ export default class ScopedAgentPlugin extends Plugin {
         }
         if (!checking) {
           const count = this.annotations.rejectAll(file.path);
-          new Notice(`${count} Vorschläge abgelehnt.`);
+          new Notice(t('notice.rejected', { count }));
         }
         return true;
       },
     });
     this.addCommand({
       id: 'toggle-changes',
-      name: 'Hervorhebung der Agent-Änderungen umschalten',
+      name: t('command.toggleChanges'),
       callback: () => {
         this.config.showChanges = !this.config.showChanges;
         void this.saveSettings();
@@ -314,7 +388,7 @@ export default class ScopedAgentPlugin extends Plugin {
     });
     this.addCommand({
       id: 'share-current-note',
-      name: 'Aktuelle Notiz für die Sitzung im Chat freigeben (nur lesen)',
+      name: t('command.shareCurrent'),
       checkCallback: (checking) => {
         const view = this.chatView();
         const session = view?.currentSession();
@@ -323,8 +397,8 @@ export default class ScopedAgentPlugin extends Plugin {
           return false;
         }
         if (!checking) {
-          grantAccess(session, file.path, 'read', 'user');
-          session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: `„${file.basename}“ freigegeben (nur lesen).`, tone: 'info' });
+          grantAccess(session, file.path, file.path === session.originPath ? 'origin' : 'user');
+          session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: t('event.shared', { title: file.basename }), tone: 'info' });
           this.sessions.touch(session);
         }
         return true;
@@ -332,7 +406,7 @@ export default class ScopedAgentPlugin extends Plugin {
     });
     this.addCommand({
       id: 'stop-agent',
-      name: 'Agent stoppen',
+      name: t('command.stop'),
       checkCallback: (checking) => {
         const session = this.chatView()?.currentSession();
         if (!session || !this.runner.isRunning(session.id)) {
@@ -346,7 +420,7 @@ export default class ScopedAgentPlugin extends Plugin {
     });
     this.addCommand({
       id: 'reveal-cursor',
-      name: 'Zum Cursor des Agenten springen',
+      name: t('command.revealCursor'),
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         const path = view?.file?.path;

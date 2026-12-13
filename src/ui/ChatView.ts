@@ -1,31 +1,72 @@
-import { ItemView, MarkdownView, Menu, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
+import { Component, ItemView, MarkdownView, Menu, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
+import type { LiveTurn } from '../agent/AgentRunner';
 import { createAnchor } from '../core/anchor';
 import { MAX_REFERENCES } from '../core/references';
 import { grantAccess, newId, revokeAccess, scopeEntryFor } from '../core/session';
+import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
+import { formatNumber, formatTokens, t, type MessageKey } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
-import type { AccessLevel, Annotation, PassageReference, Session, SessionMode } from '../types';
+import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
+import type { Annotation, EffortSetting, PassageReference, Session, SessionMode } from '../types';
 import { badge, button, icon, noteTitle } from './dom';
-import { messageKey, renderMessage, type MessageRenderContext } from './messageViews';
+import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
 import { ConfirmModal, NotePickerModal } from './modals';
+import { describeCommand, displayName, findCommand, matchCommands, parseEffort, parseSlash, type SlashCommand, type SlashCommandId } from './slashCommands';
 
 /** View type id of the chat sidebar. */
 export const VIEW_TYPE_CHAT = 'scoped-agent-chat';
 
 type Tab = 'chat' | 'scope' | 'annotations';
 
-const MODES: Array<{ mode: SessionMode; label: string; icon: string; description: string }> = [
-  { mode: 'feedback', label: 'Feedback', icon: 'eye', description: 'Nur lesen: Der Agent kommentiert, pingt und zeigt, ändert aber nichts.' },
-  { mode: 'propose', label: 'Vorschläge', icon: 'git-pull-request-draft', description: 'Änderungen erscheinen als Vorschläge, die du einzeln annimmst oder ablehnst.' },
-  { mode: 'permissive', label: 'Freizügig', icon: 'zap', description: 'Änderungen werden direkt übernommen und markiert; du kannst sie zurücknehmen.' },
+interface ModeInfo {
+  mode: SessionMode;
+  icon: string;
+  label: MessageKey;
+  description: MessageKey;
+}
+
+/** The three working modes, in order of increasing autonomy. */
+const MODES: readonly ModeInfo[] = [
+  { mode: 'feedback', icon: 'message-square-text', label: 'mode.feedback', description: 'mode.feedback.description' },
+  { mode: 'propose', icon: 'git-pull-request-draft', label: 'mode.propose', description: 'mode.propose.description' },
+  { mode: 'edit', icon: 'pencil-line', label: 'mode.edit', description: 'mode.edit.description' },
 ];
 
-const MODE_LABELS: Record<SessionMode, string> = { feedback: 'Feedback', propose: 'Vorschläge', permissive: 'Freizügig' };
+const TOOL_LABELS: Record<string, MessageKey> = {
+  read_note: 'live.tool.read',
+  add_comment: 'live.tool.comment',
+  add_ping: 'live.tool.point',
+  move_cursor: 'live.tool.point',
+  resolve_annotation: 'live.tool.resolve',
+  request_note_access: 'live.tool.access',
+  web_search: 'live.tool.search',
+  web_fetch: 'live.tool.fetch',
+};
+
+const EFFORT_LABELS: Record<EffortSetting, MessageKey> = {
+  default: 'effort.default',
+  none: 'effort.none',
+  low: 'effort.low',
+  medium: 'effort.medium',
+  high: 'effort.high',
+  xhigh: 'effort.xhigh',
+  max: 'effort.max',
+};
+
+const QUICK_PROMPTS: readonly MessageKey[] = ['empty.prompt.feedback', 'empty.prompt.summary', 'empty.prompt.proofread'];
+
+const LIVE_RENDER_INTERVAL = 120;
+
+function modeInfo(mode: SessionMode): ModeInfo {
+  return MODES.find((info) => info.mode === mode) ?? MODES[1];
+}
 
 /**
  * The chat sidebar. It always shows the session of the note that is
  * currently open (unless pinned), lets the user manage what the agent may
- * access, and lists all annotations of the session.
+ * access, and lists all annotations of the session. Session actions live in
+ * slash commands and the composer pills instead of a toolbar.
  */
 export class ChatView extends ItemView {
   private notePath: string | null = null;
@@ -34,23 +75,39 @@ export class ChatView extends ItemView {
   private tab: Tab = 'chat';
   private draftMode: SessionMode;
   private draftProfileId: string | null = null;
+  private draftWeb: boolean;
+  private draftEffort: EffortSetting | null = null;
 
   private headerEl!: HTMLElement;
-  private toolbarEl!: HTMLElement;
   private tabsEl!: HTMLElement;
+  private bannerEl!: HTMLElement;
   private chatPanel!: HTMLElement;
   private scopePanel!: HTMLElement;
   private annotationsPanel!: HTMLElement;
   private messagesEl!: HTMLElement;
   private emptyEl!: HTMLElement;
-  private typingEl!: HTMLElement;
+  private liveEl!: HTMLElement;
   private composerEl!: HTMLElement;
+  private slashEl!: HTMLElement;
   private refsEl!: HTMLElement;
   private textarea!: HTMLTextAreaElement;
+  private pillsEl!: HTMLElement;
+  private contextEl!: HTMLElement;
   private sendButton!: HTMLButtonElement;
+  private moreButton: HTMLButtonElement | null = null;
 
   private readonly rendered = new Map<string, { el: HTMLElement | null; key: string }>();
   private renderedSessionId: string | null = null;
+
+  private slashMatches: SlashCommand[] = [];
+  private slashIndex = 0;
+
+  private liveComponent: Component | null = null;
+  private liveBody: HTMLElement | null = null;
+  private liveText = '';
+  private liveRenderedAt = 0;
+  private liveTimer: number | null = null;
+  private liveTicker: number | null = null;
 
   /**
    * @param leaf - The workspace leaf hosting the view.
@@ -59,6 +116,7 @@ export class ChatView extends ItemView {
   constructor(leaf: WorkspaceLeaf, private readonly services: PluginServices) {
     super(leaf);
     this.draftMode = services.settings().defaultMode;
+    this.draftWeb = services.settings().web.enabledByDefault;
   }
 
   /** @returns The view type id. */
@@ -68,7 +126,7 @@ export class ChatView extends ItemView {
 
   /** @returns The tab title. */
   getDisplayText(): string {
-    return 'Agent';
+    return t('view.title');
   }
 
   /** @returns The tab icon. */
@@ -82,18 +140,13 @@ export class ChatView extends ItemView {
     root.empty();
     root.addClass('sa-view');
     this.headerEl = root.createDiv({ cls: 'sa-header' });
-    this.toolbarEl = root.createDiv({ cls: 'sa-toolbar' });
     this.tabsEl = root.createDiv({ cls: 'sa-tabs', attr: { role: 'tablist' } });
+    this.bannerEl = root.createDiv({ cls: 'sa-banner-stack' });
 
     this.chatPanel = root.createDiv({ cls: 'sa-panel sa-panel--chat', attr: { role: 'tabpanel' } });
     this.emptyEl = this.chatPanel.createDiv({ cls: 'sa-empty' });
     this.messagesEl = this.chatPanel.createDiv({ cls: 'sa-messages', attr: { 'aria-live': 'polite' } });
-    this.typingEl = this.chatPanel.createDiv({ cls: 'sa-typing is-hidden', attr: { role: 'status' } });
-    const dots = this.typingEl.createSpan({ cls: 'sa-typing__dots', attr: { 'aria-hidden': 'true' } });
-    dots.createSpan();
-    dots.createSpan();
-    dots.createSpan();
-    this.typingEl.createSpan({ cls: 'sa-typing__text', text: 'Agent arbeitet …' });
+    this.liveEl = this.chatPanel.createDiv({ cls: 'sa-live is-hidden' });
 
     this.scopePanel = root.createDiv({ cls: 'sa-panel sa-panel--scope is-hidden', attr: { role: 'tabpanel' } });
     this.annotationsPanel = root.createDiv({ cls: 'sa-panel sa-panel--annotations is-hidden', attr: { role: 'tabpanel' } });
@@ -126,6 +179,8 @@ export class ChatView extends ItemView {
       this.services.sessions.onSessionChanged((session) => {
         if (session.id === this.sessionId) {
           this.renderSessionParts();
+        } else if (this.notePath && session.originPath !== this.notePath) {
+          this.renderBanner();
         }
       }),
     );
@@ -136,20 +191,36 @@ export class ChatView extends ItemView {
           this.renderAll();
         } else {
           this.renderHeader();
+          this.renderBanner();
         }
       }),
     );
     this.registerEvent(this.services.references.onChanged(() => this.renderReferences()));
-    this.registerEvent(this.services.annotations.onChanged(() => this.renderAnnotationParts()));
+    this.registerEvent(
+      this.services.annotations.onChanged(() => {
+        this.renderAnnotationParts();
+        this.renderMessages();
+      }),
+    );
     this.registerEvent(this.services.annotations.onMeta(() => this.renderAnnotationParts()));
     this.registerEvent(
       this.services.runner.onRunningChanged((sessionId) => {
         if (sessionId === this.sessionId) {
           this.renderComposerState();
           this.renderMessages();
+          this.renderLive();
         }
       }),
     );
+    this.registerEvent(
+      this.services.runner.onLive((sessionId) => {
+        if (sessionId === this.sessionId) {
+          this.renderLive();
+        }
+      }),
+    );
+    this.registerEvent(this.services.runner.onContextInfo(() => this.renderContextMeter()));
+    this.register(() => this.stopLiveTimers());
 
     const active = this.app.workspace.getActiveFile();
     if (active && active.extension === 'md') {
@@ -161,6 +232,7 @@ export class ChatView extends ItemView {
 
   /** Clears the view. */
   async onClose(): Promise<void> {
+    this.stopLiveTimers();
     this.contentEl.empty();
   }
 
@@ -194,18 +266,21 @@ export class ChatView extends ItemView {
     }
     this.notePath = session.originPath;
     this.sessionId = id;
+    this.tab = 'chat';
     this.renderAll();
   }
 
   /** Starts a fresh session for the current note on the next message. */
   startNewSession(): void {
     if (!this.notePath) {
-      new Notice('Öffne zuerst eine Notiz.');
+      new Notice(t('notice.openNoteFirst'));
       return;
     }
     const current = this.currentSession();
     this.draftMode = current?.mode ?? this.services.settings().defaultMode;
     this.draftProfileId = current?.profileId ?? null;
+    this.draftWeb = current?.web ?? this.services.settings().web.enabledByDefault;
+    this.draftEffort = current?.effort ?? null;
     this.sessionId = null;
     this.tab = 'chat';
     this.renderAll();
@@ -219,10 +294,9 @@ export class ChatView extends ItemView {
    * @param append - Append to the existing draft instead of replacing it.
    */
   setDraft(text: string, append = false): void {
-    this.tab = 'chat';
-    this.renderTabs();
-    this.showPanel();
+    this.switchTab('chat');
     this.textarea.value = append && this.textarea.value ? `${this.textarea.value}\n${text}` : text;
+    this.autosize();
     this.focusComposer();
   }
 
@@ -239,11 +313,9 @@ export class ChatView extends ItemView {
     const key = this.notePath ?? reference.path;
     const result = this.services.references.add(key, reference);
     if (result === 'full') {
-      new Notice(`Höchstens ${MAX_REFERENCES} Stellen pro Nachricht.`);
+      new Notice(t('notice.tooManyRefs', { max: MAX_REFERENCES }));
     }
-    this.tab = 'chat';
-    this.renderTabs();
-    this.showPanel();
+    this.switchTab('chat');
     this.renderReferences();
     this.focusComposer();
   }
@@ -271,10 +343,11 @@ export class ChatView extends ItemView {
   private renderAll(): void {
     this.renderReferences();
     this.renderHeader();
-    this.renderToolbar();
     this.renderTabs();
+    this.renderBanner();
     this.showPanel();
     this.renderMessages(true);
+    this.renderLive();
     this.renderPanelContent();
     this.renderComposerState();
   }
@@ -282,7 +355,6 @@ export class ChatView extends ItemView {
   private renderSessionParts(): void {
     this.renderReferences();
     this.renderHeader();
-    this.renderToolbar();
     this.renderTabs();
     this.renderMessages();
     this.renderPanelContent();
@@ -296,122 +368,87 @@ export class ChatView extends ItemView {
     }
   }
 
+  // ---------------------------------------------------------------- header
+
   private renderHeader(): void {
     const header = this.headerEl;
     header.empty();
     const session = this.currentSession();
     const title = header.createDiv({ cls: 'sa-header__title' });
-    icon(title, 'bot', 'sa-header__icon');
     const text = title.createDiv({ cls: 'sa-header__text' });
-    text.createDiv({ cls: 'sa-header__note', text: this.notePath ? noteTitle(this.notePath) : 'Keine Notiz geöffnet' });
-    text.createDiv({ cls: 'sa-header__session', text: session ? session.title : this.notePath ? 'Neue Sitzung' : '' });
+    const noteLine = text.createDiv({ cls: 'sa-header__note' });
+    noteLine.createSpan({ cls: 'sa-header__note-text', text: this.notePath ? noteTitle(this.notePath) : t('header.noNote') });
+    if (this.pinned) {
+      const pin = noteLine.createEl('button', { cls: 'sa-header__pin', attr: { type: 'button', 'aria-label': t('header.unpin') } });
+      icon(pin, 'pin');
+      pin.addEventListener('click', () => this.togglePin());
+    }
+    text.createDiv({ cls: 'sa-header__session', text: session ? session.title : this.notePath ? t('header.newChat') : '' });
 
     const actions = header.createDiv({ cls: 'sa-header__actions' });
-    const pin = button(
-      actions,
-      { icon: this.pinned ? 'pin' : 'pin-off', ariaLabel: this.pinned ? 'Lösen: Chat folgt wieder der aktiven Notiz' : 'Anheften: Chat bleibt bei dieser Notiz', variant: 'ghost', cls: this.pinned ? 'is-active' : '' },
-      () => {
-        this.pinned = !this.pinned;
-        if (!this.pinned) {
-          const active = this.app.workspace.getActiveFile();
-          if (active && active.extension === 'md') {
-            this.followNote(active.path);
-          }
-        }
-        this.renderHeader();
-      },
-    );
-    pin.setAttr('aria-pressed', String(this.pinned));
-    button(actions, { icon: 'history', ariaLabel: 'Sitzungen dieser Notiz', variant: 'ghost', disabled: !this.notePath }, (event) => this.openSessionMenu(event));
-    button(actions, { icon: 'square-pen', ariaLabel: 'Neue Sitzung', variant: 'ghost', disabled: !this.notePath }, () => this.startNewSession());
+    button(actions, { icon: 'square-pen', ariaLabel: t('header.new'), variant: 'ghost', disabled: !this.notePath }, () => this.startNewSession());
+    this.moreButton = button(actions, { icon: 'ellipsis', ariaLabel: t('header.more'), variant: 'ghost' }, (event) => this.openMoreMenu(event));
   }
 
-  private openSessionMenu(event: MouseEvent): void {
-    if (!this.notePath) {
-      return;
+  private togglePin(): void {
+    this.pinned = !this.pinned;
+    if (!this.pinned) {
+      const active = this.app.workspace.getActiveFile();
+      if (active && active.extension === 'md') {
+        this.followNote(active.path);
+      }
     }
+    this.renderHeader();
+    new Notice(this.pinned ? t('notice.pinned') : t('notice.unpinned'));
+  }
+
+  private openMoreMenu(event?: MouseEvent): void {
     const menu = new Menu();
-    const sessions = this.services.sessions.forNote(this.notePath);
-    if (sessions.length === 0) {
-      menu.addItem((item) => item.setTitle('Noch keine Sitzungen').setDisabled(true));
-    }
-    for (const session of sessions) {
-      menu.addItem((item) =>
-        item
-          .setTitle(session.title)
-          .setIcon(session.id === this.sessionId ? 'check' : 'message-circle')
-          .onClick(() => this.showSession(session.id)),
-      );
-    }
     const current = this.currentSession();
+    if (this.notePath) {
+      const sessions = this.services.sessions.forNote(this.notePath);
+      menu.addItem((item) => item.setTitle(t('menu.sessions')).setIcon('history').setDisabled(true));
+      if (sessions.length === 0) {
+        menu.addItem((item) => item.setTitle(t('menu.noSessions')).setDisabled(true));
+      }
+      for (const session of sessions.slice(0, 12)) {
+        menu.addItem((item) =>
+          item
+            .setTitle(session.title)
+            .setIcon(session.id === this.sessionId ? 'check' : 'message-circle')
+            .onClick(() => this.showSession(session.id)),
+        );
+      }
+      menu.addSeparator();
+    }
+    menu.addItem((item) => item.setTitle(this.pinned ? t('menu.unpin') : t('menu.pin')).setIcon(this.pinned ? 'pin-off' : 'pin').onClick(() => this.togglePin()));
+    menu.addItem((item) => item.setTitle(t('menu.share')).setIcon('file-plus-2').setDisabled(!this.notePath).onClick(() => this.pickNoteToShare()));
+    menu.addItem((item) => item.setTitle(t('menu.commands')).setIcon('slash').onClick(() => this.openSlashHelp()));
+    menu.addItem((item) => item.setTitle(t('menu.settings')).setIcon('settings').onClick(() => this.services.openSettings()));
     if (current) {
       menu.addSeparator();
-      menu.addItem((item) =>
-        item
-          .setTitle('Diese Sitzung löschen …')
-          .setIcon('trash-2')
-          .onClick(() => {
-            new ConfirmModal(this.app, 'Sitzung löschen?', 'Verlauf, Kommentare, Pings und offene Vorschläge dieser Sitzung werden gelöscht. Deine Notizen bleiben unverändert.', 'Löschen', () => {
-              this.services.runner.stop(current.id);
-              void this.services.sessions.delete(current.id).then(() => this.services.bridge.refreshAll());
-            }).open();
-          }),
-      );
+      menu.addItem((item) => item.setTitle(t('menu.delete')).setIcon('trash-2').setWarning(true).onClick(() => this.confirmDelete(current)));
     }
-    menu.showAtMouseEvent(event);
+    this.showMenu(menu, event, this.moreButton);
   }
 
-  private renderToolbar(): void {
-    const toolbar = this.toolbarEl;
-    toolbar.empty();
-    const session = this.currentSession();
-    const mode = session?.mode ?? this.draftMode;
-    const segmented = toolbar.createDiv({ cls: 'sa-segmented', attr: { role: 'radiogroup', 'aria-label': 'Bearbeitungsmodus' } });
-    for (const option of MODES) {
-      const selected = option.mode === mode;
-      const el = segmented.createEl('button', {
-        cls: `sa-segmented__option${selected ? ' is-selected' : ''}`,
-        attr: { type: 'button', role: 'radio', 'aria-checked': String(selected), title: option.description, 'aria-label': `${option.label}: ${option.description}` },
-      });
-      icon(el, option.icon);
-      el.createSpan({ cls: 'sa-segmented__label', text: option.label });
-      el.disabled = !this.notePath;
-      el.addEventListener('click', () => this.setMode(option.mode));
-    }
-
-    const row = toolbar.createDiv({ cls: 'sa-toolbar__row' });
-    const settings = this.services.settings();
-    const select = row.createEl('select', { cls: 'dropdown sa-select', attr: { 'aria-label': 'Modell-Profil' } });
-    const selectedProfile = session?.profileId ?? this.draftProfileId ?? settings.defaultProfileId;
-    for (const profile of settings.profiles) {
-      const option = select.createEl('option', { text: profile.name, value: profile.id });
-      option.selected = profile.id === selectedProfile;
-    }
-    select.addEventListener('change', () => {
-      const current = this.currentSession();
-      if (current) {
-        current.profileId = select.value;
-        this.services.sessions.touch(current);
-      } else {
-        this.draftProfileId = select.value;
-      }
-    });
-    button(row, { icon: 'settings', ariaLabel: 'Einstellungen', variant: 'ghost' }, () => this.services.openSettings());
-  }
-
-  private setMode(mode: SessionMode): void {
-    const session = this.currentSession();
-    if (!session) {
-      this.draftMode = mode;
-      this.renderToolbar();
+  private showMenu(menu: Menu, event: MouseEvent | undefined, anchor: HTMLElement | null): void {
+    if (event && event.detail > 0) {
+      menu.showAtMouseEvent(event);
       return;
     }
-    if (session.mode === mode) {
-      return;
-    }
-    session.mode = mode;
-    this.pushEvent(session, `Modus: ${MODE_LABELS[mode]}`, 'info');
+    const rect = (anchor ?? this.textarea).getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
   }
+
+  private confirmDelete(session: Session): void {
+    new ConfirmModal(this.app, t('delete.title'), t('delete.text'), t('delete.confirm'), () => {
+      this.services.runner.stop(session.id);
+      void this.services.sessions.delete(session.id).then(() => this.services.bridge.refreshAll());
+    }).open();
+  }
+
+  // ------------------------------------------------------------------ tabs
 
   private renderTabs(): void {
     const tabs = this.tabsEl;
@@ -422,26 +459,31 @@ export class ChatView extends ItemView {
       scope: session?.scope.length ?? 0,
       annotations: session ? session.annotations.filter((a) => this.needsAttention(a)).length : 0,
     };
-    const entries: Array<{ tab: Tab; label: string; icon: string }> = [
-      { tab: 'chat', label: 'Chat', icon: 'message-circle' },
-      { tab: 'scope', label: 'Freigaben', icon: 'shield' },
-      { tab: 'annotations', label: 'Anmerkungen', icon: 'list-checks' },
+    const entries: Array<{ tab: Tab; label: MessageKey; icon: string }> = [
+      { tab: 'chat', label: 'tab.chat', icon: 'message-circle' },
+      { tab: 'scope', label: 'tab.scope', icon: 'shield' },
+      { tab: 'annotations', label: 'tab.annotations', icon: 'list-checks' },
     ];
     for (const entry of entries) {
       const selected = entry.tab === this.tab;
       const el = tabs.createEl('button', { cls: `sa-tab${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(selected) } });
       icon(el, entry.icon);
-      el.createSpan({ cls: 'sa-tab__label', text: entry.label });
+      el.createSpan({ cls: 'sa-tab__label', text: t(entry.label) });
       if (counts[entry.tab] > 0) {
         badge(el, String(counts[entry.tab]), entry.tab === 'annotations' ? 'agent' : 'neutral');
       }
-      el.addEventListener('click', () => {
-        this.tab = entry.tab;
-        this.renderTabs();
-        this.showPanel();
-        this.renderPanelContent();
-      });
+      el.addEventListener('click', () => this.switchTab(entry.tab));
     }
+  }
+
+  private switchTab(tab: Tab): void {
+    if (this.tab === tab) {
+      return;
+    }
+    this.tab = tab;
+    this.renderTabs();
+    this.showPanel();
+    this.renderPanelContent();
   }
 
   private needsAttention(annotation: Annotation): boolean {
@@ -475,6 +517,29 @@ export class ChatView extends ItemView {
     }
   }
 
+  /** Banner when this note is shared with chats of other notes. */
+  private renderBanner(): void {
+    const container = this.bannerEl;
+    container.empty();
+    if (!this.notePath) {
+      return;
+    }
+    const path = this.notePath;
+    const foreign = this.services.sessions.foreignAccess(path).slice(0, 3);
+    for (const session of foreign) {
+      const entry = scopeEntryFor(session, path);
+      const banner = container.createDiv({ cls: 'sa-banner', attr: { role: 'status' } });
+      icon(banner, this.services.runner.isRunning(session.id) ? 'bot' : 'shield-check', 'sa-banner__icon');
+      const text = banner.createDiv({ cls: 'sa-banner__text' });
+      text.appendText(t('banner.foreign.before'));
+      text.createEl('strong', { text: noteTitle(session.originPath) });
+      text.appendText(entry?.source === 'link-request' ? t('banner.foreign.viaLink') : t('banner.foreign.viaUser'));
+      button(banner, { label: t('banner.open'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.showSession(session.id));
+    }
+  }
+
+  // -------------------------------------------------------------- messages
+
   private renderMessages(forceScroll = false): void {
     const session = this.currentSession();
     if (this.renderedSessionId !== (session?.id ?? null)) {
@@ -483,8 +548,6 @@ export class ChatView extends ItemView {
       this.renderedSessionId = session?.id ?? null;
       forceScroll = true;
     }
-    const running = session ? this.services.runner.isRunning(session.id) : false;
-    this.typingEl.toggleClass('is-hidden', !running);
 
     const hasMessages = !!session && session.messages.length > 0;
     this.emptyEl.toggleClass('is-hidden', hasMessages);
@@ -495,15 +558,14 @@ export class ChatView extends ItemView {
       return;
     }
 
-    const scroller = this.chatPanel;
-    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
-    const ctx: MessageRenderContext = { services: this.services, session, component: this };
+    const nearBottom = this.isNearBottom();
+    const ctx: MessageRenderContext = { services: this.services, session, component: this, stats: statsByAnswer(session.messages) };
     const seen = new Set<string>();
     let previous: HTMLElement | null = null;
 
     for (const message of session.messages) {
       seen.add(message.id);
-      const key = messageKey(message);
+      const key = messageKey(ctx, message);
       let entry = this.rendered.get(message.id);
       if (!entry || entry.key !== key) {
         const el = renderMessage(ctx, message);
@@ -536,40 +598,240 @@ export class ChatView extends ItemView {
       }
     }
     if (nearBottom || forceScroll) {
-      window.requestAnimationFrame(() => {
-        scroller.scrollTop = scroller.scrollHeight;
-      });
+      this.scrollToBottom();
     }
+  }
+
+  private isNearBottom(): boolean {
+    const scroller = this.chatPanel;
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  }
+
+  private scrollToBottom(): void {
+    window.requestAnimationFrame(() => {
+      this.chatPanel.scrollTop = this.chatPanel.scrollHeight;
+    });
   }
 
   private renderEmptyState(): void {
     const el = this.emptyEl;
     el.empty();
-    icon(el, 'shield-check', 'sa-empty__icon');
+    const art = el.createDiv({ cls: 'sa-empty__art' });
+    icon(art, this.notePath ? 'sparkles' : 'file-question', 'sa-empty__icon');
     if (!this.notePath) {
-      el.createDiv({ cls: 'sa-empty__title', text: 'Keine Notiz geöffnet' });
-      el.createDiv({ cls: 'sa-empty__text', text: 'Öffne eine Notiz, um mit dem Agenten darüber zu sprechen.' });
+      el.createDiv({ cls: 'sa-empty__title', text: t('empty.noNote.title') });
+      el.createDiv({ cls: 'sa-empty__text', text: t('empty.noNote.text') });
       return;
     }
-    el.createDiv({ cls: 'sa-empty__title', text: `Über „${noteTitle(this.notePath)}“ sprechen` });
-    el.createDiv({
-      cls: 'sa-empty__text',
-      text: 'Der Agent sieht nichts aus deinem Vault, bis du es freigibst. Beim ersten Senden wirst du gefragt, ob er diese Notiz lesen (und bearbeiten) darf.',
-    });
+    el.createDiv({ cls: 'sa-empty__title', text: t('empty.title', { title: noteTitle(this.notePath) }) });
+    el.createDiv({ cls: 'sa-empty__text', text: t('empty.text') });
+    const prompts = el.createDiv({ cls: 'sa-empty__prompts' });
+    for (const key of QUICK_PROMPTS) {
+      const chip = prompts.createEl('button', { cls: 'sa-prompt-chip', attr: { type: 'button' } });
+      chip.setText(t(key));
+      chip.addEventListener('click', () => this.setDraft(t(key)));
+    }
+    el.createDiv({ cls: 'sa-empty__hint', text: t('empty.hint') });
   }
+
+  // ------------------------------------------------------------------ live
+
+  private stopLiveTimers(): void {
+    if (this.liveTimer !== null) {
+      window.clearTimeout(this.liveTimer);
+      this.liveTimer = null;
+    }
+    if (this.liveTicker !== null) {
+      window.clearInterval(this.liveTicker);
+      this.liveTicker = null;
+    }
+  }
+
+  private dropLiveMarkdown(): void {
+    if (this.liveComponent) {
+      this.removeChild(this.liveComponent);
+      this.liveComponent = null;
+    }
+    this.liveBody = null;
+    this.liveText = '';
+  }
+
+  private clearLive(): void {
+    this.stopLiveTimers();
+    this.dropLiveMarkdown();
+    this.liveEl.empty();
+    this.liveEl.addClass('is-hidden');
+  }
+
+  /** Shows what the agent is doing right now: streamed text, current tool or a waiting indicator. */
+  private renderLive(): void {
+    const session = this.currentSession();
+    const live = session ? this.services.runner.liveTurn(session.id) : undefined;
+    const running = !!session && this.services.runner.isRunning(session.id);
+    if (!session || (!live && !running)) {
+      this.clearLive();
+      return;
+    }
+    const nearBottom = this.isNearBottom();
+    this.liveEl.removeClass('is-hidden');
+    const turn: LiveTurn = live ?? { phase: 'waiting', text: '', tool: null, research: [], callStartedAt: Date.now() };
+
+    if (turn.text.trim()) {
+      if (!this.liveBody) {
+        this.liveEl.empty();
+        const msg = this.liveEl.createDiv({ cls: 'sa-msg sa-msg--assistant is-streaming' });
+        const header = msg.createDiv({ cls: 'sa-msg__header' });
+        icon(header, 'bot', 'sa-msg__avatar');
+        header.createSpan({ cls: 'sa-msg__author', text: this.services.settings().agentName || t('common.agent') });
+        this.liveBody = msg.createDiv({ cls: 'sa-msg__body markdown-rendered' });
+        wireInternalLinks({ services: this.services, session }, this.liveBody);
+        msg.createDiv({ cls: 'sa-live__status' });
+      }
+      this.updateLiveStatus(session, turn);
+      this.scheduleLiveMarkdown(session, turn.text);
+    } else {
+      this.dropLiveMarkdown();
+      this.liveEl.empty();
+      const indicator = this.liveEl.createDiv({ cls: 'sa-typing', attr: { role: 'status' } });
+      const dots = indicator.createSpan({ cls: 'sa-typing__dots', attr: { 'aria-hidden': 'true' } });
+      dots.createSpan();
+      dots.createSpan();
+      dots.createSpan();
+      indicator.createSpan({ cls: 'sa-typing__text', text: this.phaseLabel(session, turn) });
+      indicator.createSpan({ cls: 'sa-typing__time' });
+      if (turn.research.length > 0) {
+        const research = this.liveEl.createDiv({ cls: 'sa-live__research' });
+        for (const item of turn.research.slice(-4)) {
+          const row = research.createDiv({ cls: 'sa-live__research-item' });
+          icon(row, item.kind === 'search' ? 'search' : 'globe');
+          row.createSpan({ text: item.kind === 'search' ? t('common.quoted', { text: item.query ?? '' }) : shorten(item.results[0]?.title ?? item.url ?? '', 60) });
+        }
+      }
+      this.updateElapsed(turn);
+      this.ensureTicker();
+    }
+    if (nearBottom) {
+      this.scrollToBottom();
+    }
+  }
+
+  private phaseLabel(session: Session, turn: LiveTurn): string {
+    switch (turn.phase) {
+      case 'thinking':
+        return t('live.thinking');
+      case 'writing':
+        return t('live.writing');
+      case 'researching':
+        return t('live.researching');
+      case 'tool': {
+        if (turn.tool === 'edit_note') {
+          return session.mode === 'propose' ? t('live.tool.suggest') : session.mode === 'edit' ? t('live.tool.edit') : t('live.working');
+        }
+        const key = turn.tool ? TOOL_LABELS[turn.tool] : undefined;
+        return key ? t(key) : t('live.working');
+      }
+      default:
+        return t('live.waiting');
+    }
+  }
+
+  private updateElapsed(turn: LiveTurn): void {
+    const timeEl = this.liveEl.querySelector('.sa-typing__time');
+    if (!timeEl) {
+      return;
+    }
+    const seconds = Math.floor((Date.now() - turn.callStartedAt) / 1000);
+    timeEl.textContent = turn.phase === 'waiting' && seconds >= 2 ? t('live.seconds', { seconds }) : '';
+  }
+
+  private ensureTicker(): void {
+    if (this.liveTicker !== null) {
+      return;
+    }
+    this.liveTicker = window.setInterval(() => {
+      const session = this.currentSession();
+      const live = session ? this.services.runner.liveTurn(session.id) : undefined;
+      if (!live) {
+        if (this.liveTicker !== null) {
+          window.clearInterval(this.liveTicker);
+          this.liveTicker = null;
+        }
+        return;
+      }
+      this.updateElapsed(live);
+    }, 1000);
+  }
+
+  private updateLiveStatus(session: Session, turn: LiveTurn): void {
+    const status = this.liveEl.querySelector('.sa-live__status');
+    if (status) {
+      status.textContent = turn.phase === 'writing' ? '' : this.phaseLabel(session, turn);
+    }
+  }
+
+  private scheduleLiveMarkdown(session: Session, text: string): void {
+    this.liveText = text;
+    if (this.liveTimer !== null) {
+      return;
+    }
+    const wait = Math.max(0, LIVE_RENDER_INTERVAL - (Date.now() - this.liveRenderedAt));
+    this.liveTimer = window.setTimeout(() => {
+      this.liveTimer = null;
+      void this.renderLiveMarkdown(session);
+    }, wait);
+  }
+
+  private async renderLiveMarkdown(session: Session): Promise<void> {
+    const body = this.liveBody;
+    if (!body || session.id !== this.sessionId) {
+      return;
+    }
+    this.liveRenderedAt = Date.now();
+    const component = new Component();
+    this.addChild(component);
+    const next = createDiv();
+    await renderChatMarkdown({ services: this.services, session }, this.liveText, next, component);
+    if (this.liveBody !== body) {
+      this.removeChild(component);
+      return;
+    }
+    const nearBottom = this.isNearBottom();
+    body.replaceChildren(...Array.from(next.childNodes));
+    body.createSpan({ cls: 'sa-live__caret', attr: { 'aria-hidden': 'true' } });
+    if (this.liveComponent) {
+      this.removeChild(this.liveComponent);
+    }
+    this.liveComponent = component;
+    if (nearBottom) {
+      this.scrollToBottom();
+    }
+  }
+
+  // -------------------------------------------------------------- composer
 
   private buildComposer(): void {
     const composer = this.composerEl;
-    this.refsEl = composer.createDiv({ cls: 'sa-composer__refs is-hidden', attr: { role: 'list', 'aria-label': 'Angehängte Stellen' } });
-    const field = composer.createDiv({ cls: 'sa-composer__field' });
-    this.textarea = field.createEl('textarea', { cls: 'sa-composer__input', attr: { rows: '1', 'aria-label': 'Nachricht an den Agenten' } });
-    this.textarea.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        void this.send();
-      }
+    this.slashEl = composer.createDiv({ cls: 'sa-slash is-hidden', attr: { role: 'listbox', id: `sa-slash-${newId('l')}`, 'aria-label': t('slash.aria') } });
+    const card = composer.createDiv({ cls: 'sa-composer__card' });
+    this.refsEl = card.createDiv({ cls: 'sa-composer__refs is-hidden', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
+    this.textarea = card.createEl('textarea', {
+      cls: 'sa-composer__input',
+      attr: { rows: '1', 'aria-label': t('composer.aria'), 'aria-autocomplete': 'list', 'aria-controls': this.slashEl.id },
     });
-    this.sendButton = button(field, { icon: 'arrow-up', ariaLabel: 'Senden', variant: 'primary', cls: 'sa-composer__send' }, () => {
+    this.textarea.addEventListener('input', () => {
+      this.autosize();
+      this.updateSlash();
+    });
+    this.textarea.addEventListener('keydown', (event) => this.onComposerKey(event));
+    this.textarea.addEventListener('blur', () => {
+      window.setTimeout(() => this.hideSlash(), 150);
+    });
+
+    const bar = card.createDiv({ cls: 'sa-composer__bar' });
+    this.pillsEl = bar.createDiv({ cls: 'sa-composer__pills' });
+    bar.createDiv({ cls: 'sa-composer__spacer' });
+    this.contextEl = bar.createDiv({ cls: 'sa-context is-hidden' });
+    this.sendButton = button(bar, { icon: 'arrow-up', ariaLabel: t('composer.send'), variant: 'primary', cls: 'sa-composer__send' }, () => {
       const session = this.currentSession();
       if (session && this.services.runner.isRunning(session.id)) {
         this.services.runner.stop(session.id);
@@ -577,7 +839,124 @@ export class ChatView extends ItemView {
         void this.send();
       }
     });
-    composer.createDiv({ cls: 'sa-composer__hint', text: 'Enter senden · Shift+Enter neue Zeile' });
+  }
+
+  private autosize(): void {
+    this.textarea.style.height = 'auto';
+    this.textarea.style.height = `${Math.min(this.textarea.scrollHeight, 240)}px`;
+  }
+
+  private onComposerKey(event: KeyboardEvent): void {
+    const slashOpen = !this.slashEl.hasClass('is-hidden') && this.slashMatches.length > 0;
+    if (slashOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        this.slashIndex = (this.slashIndex + delta + this.slashMatches.length) % this.slashMatches.length;
+        this.renderSlash();
+        return;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing)) {
+        event.preventDefault();
+        const command = this.slashMatches[this.slashIndex];
+        if (event.key === 'Tab' && command.argument) {
+          this.textarea.value = `/${displayName(command, this.slashQuery())} `;
+          this.hideSlash();
+          this.autosize();
+        } else {
+          this.executeFromPopover(command);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.hideSlash();
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void this.send();
+    }
+  }
+
+  private executeFromPopover(command: SlashCommand): void {
+    this.textarea.value = '';
+    this.autosize();
+    this.hideSlash();
+    this.runCommand(command.id, '');
+  }
+
+  private slashQuery(): string {
+    const value = this.textarea.value;
+    return value.startsWith('/') ? value.slice(1).split(/\s/)[0] : '';
+  }
+
+  private updateSlash(): void {
+    const value = this.textarea.value;
+    if (!value.startsWith('/') || value.startsWith('//') || /\s/.test(value)) {
+      this.hideSlash();
+      return;
+    }
+    const matches = matchCommands(value.slice(1));
+    if (matches.length === 0) {
+      this.hideSlash();
+      return;
+    }
+    const previous = this.slashMatches[this.slashIndex]?.id;
+    this.slashMatches = matches;
+    const keep = matches.findIndex((command) => command.id === previous);
+    this.slashIndex = keep >= 0 ? keep : 0;
+    this.renderSlash();
+  }
+
+  private renderSlash(): void {
+    const list = this.slashEl;
+    list.empty();
+    list.removeClass('is-hidden');
+    const query = this.slashQuery();
+    this.slashMatches.forEach((command, index) => {
+      const selected = index === this.slashIndex;
+      const option = list.createDiv({ cls: `sa-slash__item${selected ? ' is-selected' : ''}`, attr: { role: 'option', 'aria-selected': String(selected), id: `${list.id}-${index}` } });
+      icon(option, command.icon, 'sa-slash__icon');
+      const text = option.createDiv({ cls: 'sa-slash__text' });
+      const name = text.createDiv({ cls: 'sa-slash__name' });
+      name.createSpan({ text: `/${displayName(command, query)}` });
+      if (command.argument) {
+        name.createSpan({ cls: 'sa-slash__arg', text: ` ${command.argument}` });
+      }
+      text.createDiv({ cls: 'sa-slash__description', text: describeCommand(command) });
+      option.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        this.executeFromPopover(command);
+      });
+      option.addEventListener('mouseenter', () => {
+        if (this.slashIndex !== index) {
+          this.slashIndex = index;
+          list.querySelectorAll('.sa-slash__item').forEach((el, i) => {
+            el.toggleClass('is-selected', i === index);
+            el.setAttribute('aria-selected', String(i === index));
+          });
+        }
+      });
+    });
+    this.textarea.setAttribute('aria-activedescendant', `${list.id}-${this.slashIndex}`);
+    list.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private hideSlash(): void {
+    this.slashEl.addClass('is-hidden');
+    this.slashEl.empty();
+    this.slashMatches = [];
+    this.textarea.removeAttribute('aria-activedescendant');
+  }
+
+  private openSlashHelp(): void {
+    this.switchTab('chat');
+    this.textarea.value = '/';
+    this.autosize();
+    this.focusComposer();
+    this.updateSlash();
   }
 
   private renderComposerState(): void {
@@ -587,19 +966,241 @@ export class ChatView extends ItemView {
     this.updatePlaceholder();
     this.sendButton.empty();
     icon(this.sendButton, running ? 'square' : 'arrow-up', 'sa-btn__icon');
-    this.sendButton.setAttr('aria-label', running ? 'Agent stoppen' : 'Senden');
+    this.sendButton.setAttr('aria-label', running ? t('composer.stop') : t('composer.send'));
     this.sendButton.toggleClass('is-stop', running);
     this.sendButton.disabled = !this.notePath;
+    this.renderPills();
+    this.renderContextMeter();
+  }
+
+  private renderPills(): void {
+    const pills = this.pillsEl;
+    pills.empty();
+    const session = this.currentSession();
+    const disabled = !this.notePath;
+
+    const mode = modeInfo(session?.mode ?? this.draftMode);
+    const modePill = this.pill(pills, mode.icon, t(mode.label), t('pill.mode.aria', { mode: t(mode.label) }), disabled, `sa-pill--mode sa-pill--${mode.mode}`);
+    modePill.addEventListener('click', (event) => this.openModeMenu(event, modePill));
+
+    const profile = this.currentProfile();
+    const modelName = profile?.name ?? t('pill.model.none');
+    const modelPill = this.pill(pills, 'cpu', shorten(modelName, 22), t('pill.model.aria', { model: modelName }), disabled, 'sa-pill--model');
+    modelPill.addEventListener('click', (event) => this.openModelMenu(event, modelPill));
+
+    const effort = this.currentEffort();
+    const effortLabel = t(EFFORT_LABELS[effort.value]);
+    const effortPill = this.pill(pills, 'brain', effortLabel, t('pill.effort.aria', { effort: effortLabel }), disabled, `sa-pill--effort${effort.overridden ? ' is-active' : ''}`);
+    effortPill.addEventListener('click', (event) => this.openEffortMenu(event, effortPill));
+
+    const web = session?.web ?? this.draftWeb;
+    const problem = web ? this.services.webStatus(session) : null;
+    const webPill = pills.createEl('button', {
+      cls: `sa-pill sa-pill--web${web ? ' is-active' : ''}${problem ? ' has-problem' : ''}`,
+      attr: { type: 'button', 'aria-pressed': String(web), 'aria-label': web ? (problem ? t('pill.web.problem', { problem }) : t('pill.web.on')) : t('pill.web.off') },
+    });
+    icon(webPill, 'globe', 'sa-pill__icon');
+    if (web) {
+      webPill.createSpan({ cls: 'sa-pill__label', text: t('pill.web.label') });
+    }
+    webPill.disabled = disabled;
+    webPill.addEventListener('click', () => this.setWeb(!web));
+  }
+
+  private pill(parent: HTMLElement, iconName: string, label: string, aria: string, disabled: boolean, cls: string): HTMLButtonElement {
+    const el = parent.createEl('button', { cls: `sa-pill ${cls}`, attr: { type: 'button', 'aria-label': aria, 'aria-haspopup': 'menu' } });
+    icon(el, iconName, 'sa-pill__icon');
+    el.createSpan({ cls: 'sa-pill__label', text: label });
+    icon(el, 'chevron-down', 'sa-pill__chevron');
+    el.disabled = disabled;
+    return el;
+  }
+
+  private currentProfile(): ProviderProfile | undefined {
+    const settings = this.services.settings();
+    const session = this.currentSession();
+    const id = session?.profileId ?? this.draftProfileId ?? settings.defaultProfileId;
+    return settings.profiles.find((p) => p.id === id) ?? settings.profiles.find((p) => p.id === settings.defaultProfileId) ?? settings.profiles[0];
+  }
+
+  /** The effort used for the next message, mapped to what the profile supports. */
+  private currentEffort(): { value: EffortSetting; overridden: boolean; profileValue: EffortSetting } {
+    const profile = this.currentProfile();
+    const kind = profile?.kind ?? 'openai-compatible';
+    const chosen = this.currentSession() ? this.currentSession()?.effort ?? null : this.draftEffort;
+    const profileValue = effectiveEffort(kind, profile?.effort ?? 'default');
+    return { value: chosen !== null ? effectiveEffort(kind, chosen) : profileValue, overridden: chosen !== null, profileValue };
+  }
+
+  private openEffortMenu(event: MouseEvent | undefined, anchor: HTMLElement | null): void {
+    const profile = this.currentProfile();
+    const current = this.currentEffort();
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle(t('effort.profileDefault', { effort: t(EFFORT_LABELS[current.profileValue]) }))
+        .setIcon('user-cog')
+        .setChecked(!current.overridden)
+        .onClick(() => this.setEffort(null)),
+    );
+    menu.addSeparator();
+    for (const level of effortLevels(profile?.kind ?? 'openai-compatible')) {
+      menu.addItem((item) =>
+        item
+          .setTitle(t(EFFORT_LABELS[level]))
+          .setIcon(level === 'none' ? 'zap' : 'brain')
+          .setChecked(current.overridden && current.value === level)
+          .onClick(() => this.setEffort(level)),
+      );
+    }
+    this.showMenu(menu, event, anchor);
+  }
+
+  private setEffort(effort: EffortSetting | null): void {
+    const session = this.currentSession();
+    if (!session) {
+      this.draftEffort = effort;
+      this.renderPills();
+      return;
+    }
+    if ((session.effort ?? null) === effort) {
+      return;
+    }
+    session.effort = effort;
+    const label = effort === null ? t('effort.profileDefault', { effort: t(EFFORT_LABELS[this.currentEffort().profileValue]) }) : t(EFFORT_LABELS[effort]);
+    this.pushEvent(session, t('event.effort', { effort: label }), 'info');
+  }
+
+  private openModeMenu(event: MouseEvent | undefined, anchor: HTMLElement): void {
+    const current = this.currentSession()?.mode ?? this.draftMode;
+    const menu = new Menu();
+    for (const info of MODES) {
+      menu.addItem((item) => {
+        const title = createFragment();
+        title.createDiv({ cls: 'sa-menu-title', text: t(info.label) });
+        title.createDiv({ cls: 'sa-menu-description', text: t(info.description) });
+        item
+          .setTitle(title)
+          .setIcon(info.icon)
+          .setChecked(info.mode === current)
+          .onClick(() => this.setMode(info.mode));
+      });
+    }
+    this.showMenu(menu, event, anchor);
+  }
+
+  private openModelMenu(event: MouseEvent | undefined, anchor: HTMLElement | null): void {
+    const settings = this.services.settings();
+    const current = this.currentProfile();
+    const menu = new Menu();
+    for (const profile of settings.profiles) {
+      menu.addItem((item) =>
+        item
+          .setTitle(profile.model ? `${profile.name} · ${shorten(profile.model, 30)}` : profile.name)
+          .setIcon(profile.kind === 'anthropic' ? 'sparkle' : 'server')
+          .setChecked(profile.id === current?.id)
+          .onClick(() => this.setProfile(profile.id)),
+      );
+    }
+    menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t('menu.manageModels')).setIcon('settings').onClick(() => this.services.openSettings()));
+    this.showMenu(menu, event, anchor);
+  }
+
+  private setMode(mode: SessionMode): void {
+    const session = this.currentSession();
+    if (!session) {
+      this.draftMode = mode;
+      this.renderPills();
+      if (this.tab === 'scope') {
+        this.renderScopePanel();
+      }
+      return;
+    }
+    if (session.mode === mode) {
+      return;
+    }
+    session.mode = mode;
+    this.pushEvent(session, t('event.mode', { mode: t(modeInfo(mode).label) }), 'info');
+  }
+
+  private setProfile(profileId: string): void {
+    const session = this.currentSession();
+    const profile = this.services.settings().profiles.find((p) => p.id === profileId);
+    if (!profile) {
+      return;
+    }
+    if (!session) {
+      this.draftProfileId = profileId;
+      this.renderPills();
+      return;
+    }
+    if (session.profileId === profileId) {
+      return;
+    }
+    session.profileId = profileId;
+    this.pushEvent(session, t('event.model', { model: profile.name }), 'info');
+  }
+
+  private setWeb(enabled: boolean): void {
+    const session = this.currentSession();
+    if (!session) {
+      this.draftWeb = enabled;
+      this.renderPills();
+      return;
+    }
+    if (session.web === enabled) {
+      return;
+    }
+    session.web = enabled;
+    const problem = enabled ? this.services.webStatus(session) : null;
+    this.pushEvent(session, enabled ? (problem ? t('event.webOnProblem', { problem }) : t('event.webOn')) : t('event.webOff'), problem ? 'warning' : 'info');
+  }
+
+  /** Context meter: tokens in use against the model's context window. */
+  private renderContextMeter(): void {
+    const el = this.contextEl;
+    if (!el) {
+      return;
+    }
+    el.empty();
+    const session = this.currentSession();
+    if (!session) {
+      el.addClass('is-hidden');
+      return;
+    }
+    const info = this.services.runner.contextInfo(session);
+    if (info.used === null) {
+      el.addClass('is-hidden');
+      return;
+    }
+    el.removeClass('is-hidden');
+    const ratio = info.window ? Math.min(1, info.used / info.window) : null;
+    el.toggleClass('is-warning', ratio !== null && ratio >= 0.75 && ratio < 0.9);
+    el.toggleClass('is-danger', ratio !== null && ratio >= 0.9);
+    const label =
+      info.window !== null
+        ? t('context.title', { used: formatNumber(info.used), total: formatNumber(info.window), percent: formatNumber((ratio ?? 0) * 100) })
+        : t('context.titleUnknown', { used: formatNumber(info.used) });
+    el.setAttr('aria-label', info.estimated ? `${label} ${t('context.estimated')}` : label);
+    el.setAttr('role', 'img');
+    if (ratio !== null) {
+      el.appendChild(contextRing(ratio));
+    }
+    el.createSpan({
+      cls: 'sa-context__text',
+      text: info.window !== null ? `${info.estimated ? '~' : ''}${formatTokens(info.used)} / ${formatTokens(info.window)}` : `${info.estimated ? '~' : ''}${formatTokens(info.used)}`,
+    });
   }
 
   private updatePlaceholder(): void {
     const hasReferences = !!this.notePath && this.services.references.list(this.notePath).length > 0;
     if (!this.notePath) {
-      this.textarea.placeholder = 'Öffne eine Notiz …';
+      this.textarea.placeholder = t('composer.placeholder.noNote');
     } else if (hasReferences) {
-      this.textarea.placeholder = 'Was möchtest du zur markierten Stelle wissen?';
+      this.textarea.placeholder = t('composer.placeholder.refs');
     } else {
-      this.textarea.placeholder = `Frag den Agenten zu „${noteTitle(this.notePath)}“ …`;
+      this.textarea.placeholder = t('composer.placeholder');
     }
   }
 
@@ -623,20 +1224,17 @@ export class ChatView extends ItemView {
       const chip = container.createDiv({ cls: `sa-chip${shared ? '' : ' is-unshared'}`, attr: { role: 'listitem' } });
       const main = chip.createEl('button', {
         cls: 'sa-chip__main',
-        attr: {
-          type: 'button',
-          title: shared ? 'In der Notiz zeigen' : 'Diese Notiz ist nicht freigegeben: Der Agent erhält nur den markierten Text.',
-        },
+        attr: { type: 'button', 'aria-label': shared ? t('common.showInNote') : t('composer.refs.unshared') },
       });
       icon(main, shared ? 'text-quote' : 'eye-off', 'sa-chip__icon');
-      main.createSpan({ cls: 'sa-chip__text', text: `„${shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 48)}“` });
+      main.createSpan({ cls: 'sa-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 48) }) });
       if (reference.path !== key) {
-        main.createSpan({ cls: 'sa-chip__meta', text: shared ? noteTitle(reference.path) : `${noteTitle(reference.path)} · nur Ausschnitt` });
+        main.createSpan({ cls: 'sa-chip__meta', text: shared ? noteTitle(reference.path) : t('composer.refs.excerpt', { title: noteTitle(reference.path) }) });
       }
       main.addEventListener('click', () => {
         void this.services.bridge.reveal({ path: reference.path, anchor: reference.anchor });
       });
-      button(chip, { icon: 'x', ariaLabel: 'Stelle entfernen', variant: 'ghost', cls: 'sa-chip__remove' }, () => {
+      button(chip, { icon: 'x', ariaLabel: t('composer.refs.remove'), variant: 'ghost', cls: 'sa-chip__remove' }, () => {
         this.services.references.remove(key, reference.id);
       });
     }
@@ -658,16 +1256,35 @@ export class ChatView extends ItemView {
   }
 
   private async send(): Promise<void> {
-    const text = this.textarea.value.trim();
+    let text = this.textarea.value.trim();
     if (!text || !this.notePath) {
       return;
+    }
+    if (text.startsWith('//')) {
+      // A double slash sends a message that starts with "/" literally.
+      text = text.slice(1);
+    } else {
+      const slash = parseSlash(text);
+      if (slash) {
+        const command = findCommand(slash.name);
+        if (!command) {
+          new Notice(t('notice.unknownCommand', { name: slash.name }));
+          return;
+        }
+        this.textarea.value = '';
+        this.autosize();
+        this.hideSlash();
+        this.runCommand(command.id, slash.argument);
+        return;
+      }
     }
     let session = this.currentSession();
     if (session && this.services.runner.isRunning(session.id)) {
       return;
     }
     if (!session) {
-      session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId);
+      session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId, this.draftWeb);
+      session.effort = this.draftEffort;
       this.sessionId = session.id;
       this.renderAll();
     }
@@ -676,18 +1293,123 @@ export class ChatView extends ItemView {
     const attached = await this.currentReferences(this.services.references.list(key));
     const taken = this.services.references.take(key);
     this.textarea.value = '';
+    this.autosize();
     const result = await this.services.runner.send(session, text, attached);
     const userMessagesAfter = session.messages.filter((m) => m.role === 'user').length;
     if (userMessagesAfter === userMessagesBefore) {
       // The message was not sent (consent declined or configuration error): keep the draft.
       if (!this.textarea.value) {
         this.textarea.value = text;
+        this.autosize();
       }
       this.services.references.restore(key, taken);
     }
     if (result === 'busy') {
-      new Notice('Der Agent arbeitet noch.');
+      new Notice(t('notice.busy'));
     }
+  }
+
+  /** Executes a slash command. */
+  private runCommand(id: SlashCommandId, argument: string): void {
+    const session = this.currentSession();
+    switch (id) {
+      case 'feedback':
+      case 'propose':
+      case 'edit':
+        if (!this.notePath) {
+          new Notice(t('notice.openNoteFirst'));
+          return;
+        }
+        this.setMode(id);
+        return;
+      case 'web': {
+        const value = argument.toLowerCase();
+        const on = ['on', 'an', 'ein', '1', 'true', 'ja', 'yes'].includes(value);
+        const off = ['off', 'aus', '0', 'false', 'nein', 'no'].includes(value);
+        this.setWeb(on ? true : off ? false : !(session?.web ?? this.draftWeb));
+        return;
+      }
+      case 'effort': {
+        if (!argument) {
+          this.openEffortMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.sa-pill--effort'));
+          return;
+        }
+        const effort = parseEffort(argument);
+        if (effort === undefined) {
+          new Notice(t('notice.unknownEffort', { value: argument }));
+          return;
+        }
+        this.setEffort(effort);
+        return;
+      }
+      case 'model': {
+        if (argument) {
+          const query = argument.toLowerCase();
+          const profile = this.services.settings().profiles.find((p) => p.name.toLowerCase().includes(query) || p.model.toLowerCase().includes(query));
+          if (profile) {
+            this.setProfile(profile.id);
+          } else {
+            new Notice(t('notice.noProfile', { name: argument }));
+          }
+          return;
+        }
+        this.openModelMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.sa-pill--model'));
+        return;
+      }
+      case 'new':
+        this.startNewSession();
+        return;
+      case 'sessions':
+        this.openMoreMenu();
+        return;
+      case 'share':
+        this.pickNoteToShare();
+        return;
+      case 'pin':
+        this.togglePin();
+        return;
+      case 'accept':
+        void this.acceptAllPending();
+        return;
+      case 'reject': {
+        const pending = session?.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending') ?? [];
+        for (const suggestion of pending) {
+          this.services.annotations.rejectSuggestion(suggestion.id);
+        }
+        new Notice(t('notice.rejected', { count: pending.length }));
+        return;
+      }
+      case 'stop':
+        if (session && this.services.runner.isRunning(session.id)) {
+          this.services.runner.stop(session.id);
+        } else {
+          new Notice(t('notice.notRunning'));
+        }
+        return;
+      case 'settings':
+        this.services.openSettings();
+        return;
+      case 'delete':
+        if (session) {
+          this.confirmDelete(session);
+        } else {
+          new Notice(t('notice.noSession'));
+        }
+        return;
+      case 'help':
+        this.openSlashHelp();
+        return;
+    }
+  }
+
+  private async acceptAllPending(): Promise<void> {
+    const session = this.currentSession();
+    const pending = session?.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending') ?? [];
+    let applied = 0;
+    for (const path of new Set(pending.map((a) => a.path))) {
+      applied += await this.services.annotations.acceptAll(path);
+    }
+    new Notice(t('notice.accepted', { count: applied }));
   }
 
   private pushEvent(session: Session, text: string, tone: 'info' | 'warning' | 'error'): void {
@@ -703,10 +1425,30 @@ export class ChatView extends ItemView {
     if (!this.notePath) {
       return null;
     }
-    const session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId);
+    const session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId, this.draftWeb);
+    session.effort = this.draftEffort;
     this.sessionId = session.id;
     return session;
   }
+
+  private pickNoteToShare(): void {
+    if (!this.notePath) {
+      new Notice(t('notice.openNoteFirst'));
+      return;
+    }
+    const exclude = new Set((this.currentSession()?.scope ?? []).map((entry) => entry.path));
+    new NotePickerModal(this.app, exclude, (file) => {
+      const target = this.ensureSession();
+      if (!target) {
+        return;
+      }
+      grantAccess(target, file.path, file.path === target.originPath ? 'origin' : 'user');
+      this.pushEvent(target, t('event.shared', { title: noteTitle(file.path) }), 'info');
+      this.renderAll();
+    }).open();
+  }
+
+  // ----------------------------------------------------------------- scope
 
   private renderScopePanel(): void {
     const panel = this.scopePanel;
@@ -714,11 +1456,12 @@ export class ChatView extends ItemView {
     const session = this.currentSession();
     const intro = panel.createDiv({ cls: 'sa-callout' });
     icon(intro, 'shield-check', 'sa-callout__icon');
-    intro.createDiv({ cls: 'sa-callout__text', text: 'Der Agent sieht ausschließlich die Notizen in dieser Liste. Verlinkte Notizen muss er einzeln anfragen.' });
+    const mode = modeInfo(session?.mode ?? this.draftMode);
+    intro.createDiv({ cls: 'sa-callout__text', text: t('scope.intro', { mode: t(mode.label) }) });
 
     const list = panel.createDiv({ cls: 'sa-list', attr: { role: 'list' } });
     if (!session || session.scope.length === 0) {
-      list.createDiv({ cls: 'sa-list__empty', text: 'Noch nichts freigegeben. Die aktuelle Notiz wird beim ersten Senden angefragt.' });
+      list.createDiv({ cls: 'sa-list__empty', text: t('scope.empty') });
     } else {
       for (const entry of session.scope) {
         const row = list.createDiv({ cls: 'sa-row', attr: { role: 'listitem' } });
@@ -731,59 +1474,33 @@ export class ChatView extends ItemView {
           void this.app.workspace.openLinkText(entry.path, '', false);
         });
         badge(titleLine, entry.handle, 'agent');
-        const sourceLabel = entry.source === 'origin' ? 'Ursprung' : entry.source === 'user' ? 'von dir' : 'auf Anfrage';
+        const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
         badge(titleLine, sourceLabel, 'neutral');
         main.createDiv({ cls: 'sa-row__meta', text: entry.path });
 
         const controls = row.createDiv({ cls: 'sa-row__controls' });
-        const access = controls.createDiv({ cls: 'sa-segmented sa-segmented--small', attr: { role: 'radiogroup', 'aria-label': `Zugriff auf ${noteTitle(entry.path)}` } });
-        const levels: Array<{ level: AccessLevel; label: string; icon: string }> = [
-          { level: 'read', label: 'Lesen', icon: 'eye' },
-          { level: 'write', label: 'Bearbeiten', icon: 'pencil' },
-        ];
-        for (const level of levels) {
-          const selected = entry.access === level.level;
-          const option = access.createEl('button', { cls: `sa-segmented__option${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'radio', 'aria-checked': String(selected) } });
-          icon(option, level.icon);
-          option.createSpan({ cls: 'sa-segmented__label', text: level.label });
-          option.addEventListener('click', () => {
-            if (entry.access !== level.level) {
-              entry.access = level.level;
-              this.pushEvent(session, `„${noteTitle(entry.path)}“: ${level.level === 'write' ? 'lesen & bearbeiten' : 'nur lesen'}`, 'info');
-            }
-          });
-        }
-        button(controls, { icon: 'x', ariaLabel: `Zugriff auf ${noteTitle(entry.path)} entziehen`, variant: 'ghost' }, () => {
+        button(controls, { icon: 'shield-off', ariaLabel: t('scope.revokeAria', { title: noteTitle(entry.path) }), variant: 'ghost' }, () => {
           revokeAccess(session, entry.path);
-          this.pushEvent(session, `Zugriff auf „${noteTitle(entry.path)}“ entzogen. Ihr Inhalt wird nicht mehr an das Modell gesendet.`, 'info');
+          this.pushEvent(session, t('event.revoked', { title: noteTitle(entry.path) }), 'info');
         });
       }
     }
 
     const footer = panel.createDiv({ cls: 'sa-panel__footer' });
-    button(footer, { label: 'Notiz hinzufügen', icon: 'plus', variant: 'secondary', disabled: !this.notePath }, () => {
-      const exclude = new Set((this.currentSession()?.scope ?? []).map((entry) => entry.path));
-      new NotePickerModal(this.app, exclude, (file) => {
-        const target = this.ensureSession();
-        if (!target) {
-          return;
-        }
-        grantAccess(target, file.path, 'read', file.path === target.originPath ? 'origin' : 'user');
-        this.pushEvent(target, `„${noteTitle(file.path)}“ freigegeben (nur lesen).`, 'info');
-        this.renderAll();
-      }).open();
-    });
+    button(footer, { label: t('scope.add'), icon: 'plus', variant: 'secondary', disabled: !this.notePath }, () => this.pickNoteToShare());
 
     if (session && session.deniedPaths.length > 0) {
       const denied = panel.createDiv({ cls: 'sa-section' });
-      denied.createDiv({ cls: 'sa-section__title', text: 'Abgelehnte Anfragen' });
+      denied.createDiv({ cls: 'sa-section__title', text: t('scope.denied') });
       denied.createDiv({ cls: 'sa-section__text', text: session.deniedPaths.map(noteTitle).join(', ') });
-      button(denied, { label: 'Zurücksetzen', icon: 'rotate-ccw', variant: 'ghost' }, () => {
+      button(denied, { label: t('scope.deniedReset'), icon: 'rotate-ccw', variant: 'ghost' }, () => {
         session.deniedPaths = [];
         this.services.sessions.touch(session);
       });
     }
   }
+
+  // ----------------------------------------------------------- annotations
 
   private renderAnnotationsPanel(): void {
     const panel = this.annotationsPanel;
@@ -795,15 +1512,14 @@ export class ChatView extends ItemView {
     const label = toggleRow.createEl('label', { cls: 'sa-toggle' });
     const checkbox = label.createEl('input', { attr: { type: 'checkbox' } });
     checkbox.checked = settings.showChanges;
-    label.createSpan({ text: 'Änderungen des Agenten im Text hervorheben' });
+    label.createSpan({ text: t('annotations.highlight') });
     checkbox.addEventListener('change', () => {
       settings.showChanges = checkbox.checked;
       void this.services.saveSettings();
     });
 
     if (!session || session.annotations.length === 0) {
-      const empty = panel.createDiv({ cls: 'sa-list__empty' });
-      empty.setText('Noch keine Anmerkungen. Kommentare, Pings, Vorschläge und Änderungen des Agenten erscheinen hier.');
+      panel.createDiv({ cls: 'sa-list__empty', text: t('annotations.empty') });
       return;
     }
 
@@ -812,24 +1528,17 @@ export class ChatView extends ItemView {
     if (pending.length > 0 || openChanges.length > 0) {
       const bulk = panel.createDiv({ cls: 'sa-bulk' });
       if (pending.length > 0) {
-        button(bulk, { label: `Alle ${pending.length} annehmen`, icon: 'check-check', variant: 'accept' }, () => {
-          void (async () => {
-            const paths = [...new Set(pending.map((a) => a.path))];
-            let applied = 0;
-            for (const path of paths) {
-              applied += await this.services.annotations.acceptAll(path);
-            }
-            new Notice(`${applied} Vorschläge angenommen.`);
-          })();
+        button(bulk, { label: t('annotations.acceptAll', { count: pending.length }), icon: 'check-check', variant: 'accept' }, () => {
+          void this.acceptAllPending();
         });
-        button(bulk, { label: 'Alle ablehnen', icon: 'x', variant: 'reject' }, () => {
+        button(bulk, { label: t('annotations.rejectAll'), icon: 'x', variant: 'reject' }, () => {
           for (const suggestion of pending) {
             this.services.annotations.rejectSuggestion(suggestion.id);
           }
         });
       }
       if (openChanges.length > 0) {
-        button(bulk, { label: 'Alle Änderungen behalten', icon: 'check', variant: 'secondary' }, () => {
+        button(bulk, { label: t('annotations.keepAll'), icon: 'check', variant: 'secondary' }, () => {
           for (const change of openChanges) {
             this.services.annotations.keepChange(change.id);
           }
@@ -838,13 +1547,13 @@ export class ChatView extends ItemView {
     }
 
     const groups: Array<{ title: string; items: Annotation[]; open: boolean }> = [
-      { title: 'Verwaist – Stelle nicht mehr gefunden', items: session.annotations.filter((a) => a.orphaned && this.services.annotations.isActive(a)), open: true },
-      { title: 'Vorschläge', items: pending.filter((a) => !a.orphaned), open: true },
-      { title: 'Änderungen', items: openChanges.filter((a) => !a.orphaned), open: true },
-      { title: 'Kommentare', items: session.annotations.filter((a) => a.kind === 'comment' && a.status === 'open' && !a.orphaned), open: true },
-      { title: 'Pings', items: session.annotations.filter((a) => a.kind === 'ping').slice(-10).reverse(), open: false },
+      { title: t('annotations.group.orphaned'), items: session.annotations.filter((a) => a.orphaned && this.services.annotations.isActive(a)), open: true },
+      { title: t('annotations.group.suggestions'), items: pending.filter((a) => !a.orphaned), open: true },
+      { title: t('annotations.group.changes'), items: openChanges.filter((a) => !a.orphaned), open: true },
+      { title: t('annotations.group.comments'), items: session.annotations.filter((a) => a.kind === 'comment' && a.status === 'open' && !a.orphaned), open: true },
+      { title: t('annotations.group.pings'), items: session.annotations.filter((a) => a.kind === 'ping').slice(-10).reverse(), open: false },
       {
-        title: 'Erledigt',
+        title: t('annotations.group.done'),
         items: session.annotations
           .filter((a) => (a.kind === 'comment' && a.status === 'resolved') || (a.kind === 'suggestion' && a.status !== 'pending') || (a.kind === 'change' && a.status !== 'open'))
           .slice(-30)
@@ -876,7 +1585,7 @@ export class ChatView extends ItemView {
     const main = row.createDiv({ cls: 'sa-row__main' });
     const titleLine = main.createDiv({ cls: 'sa-row__title' });
     badge(titleLine, annotation.label, 'agent');
-    titleLine.createSpan({ cls: 'sa-row__quote', text: `„${shorten(annotation.anchor.exact || annotation.anchor.prefix.slice(-30), 60)}“` });
+    titleLine.createSpan({ cls: 'sa-row__quote', text: t('common.quoted', { text: shorten(annotation.anchor.exact || annotation.anchor.prefix.slice(-30), 60) }) });
     if (annotation.path !== session.originPath) {
       main.createDiv({ cls: 'sa-row__meta', text: noteTitle(annotation.path) });
     }
@@ -888,12 +1597,17 @@ export class ChatView extends ItemView {
       case 'ping':
         detail = annotation.text;
         break;
-      case 'suggestion':
-        detail = `→ ${annotation.newText ? shorten(annotation.newText, 140) : '(löschen)'}${annotation.outdated ? ' · veraltet' : ''}${annotation.status !== 'pending' ? ` · ${annotation.status === 'accepted' ? 'angenommen' : 'abgelehnt'}` : ''}`;
+      case 'suggestion': {
+        const replacement = annotation.newText ? shorten(annotation.newText, 140) : t('annotations.delete');
+        const flags = [annotation.outdated ? t('annotations.outdated') : '', annotation.status === 'accepted' ? t('activity.accepted') : annotation.status === 'rejected' ? t('activity.rejected') : ''];
+        detail = [`→ ${replacement}`, ...flags.filter(Boolean)].join(' · ');
         break;
-      case 'change':
-        detail = `${annotation.reason || 'Geändert'}${annotation.status === 'reverted' ? ' · zurückgenommen' : annotation.status === 'kept' ? ' · behalten' : ''}`;
+      }
+      case 'change': {
+        const status = annotation.status === 'reverted' ? t('activity.reverted') : annotation.status === 'kept' ? t('activity.kept') : '';
+        detail = [annotation.reason || t('annotations.changed'), status].filter(Boolean).join(' · ');
         break;
+      }
     }
     if (detail) {
       main.createDiv({ cls: 'sa-row__detail', text: shorten(detail, 220) });
@@ -901,30 +1615,30 @@ export class ChatView extends ItemView {
 
     const controls = row.createDiv({ cls: 'sa-row__controls' });
     if (annotation.orphaned) {
-      button(controls, { icon: 'locate-fixed', ariaLabel: 'An markierte Stelle anheften', title: 'Markiere die neue Stelle in der Notiz und klicke hier.', variant: 'ghost' }, () => this.reattach(annotation));
+      button(controls, { icon: 'locate-fixed', ariaLabel: t('annotations.reattach'), variant: 'ghost' }, () => this.reattach(annotation));
     } else {
-      button(controls, { icon: 'arrow-up-right', ariaLabel: 'In der Notiz zeigen', variant: 'ghost' }, () => {
+      button(controls, { icon: 'arrow-up-right', ariaLabel: t('common.showInNote'), variant: 'ghost' }, () => {
         void services.bridge.reveal({ path: annotation.path, annotationId: annotation.id });
       });
     }
     if (annotation.kind === 'suggestion' && annotation.status === 'pending') {
-      button(controls, { icon: 'check', ariaLabel: `Vorschlag ${annotation.label} annehmen`, variant: 'accept', disabled: annotation.outdated }, () => {
+      button(controls, { icon: 'check', ariaLabel: t('annotations.acceptOne', { label: annotation.label }), variant: 'accept', disabled: annotation.outdated }, () => {
         void services.annotations.acceptSuggestion(annotation.id);
       });
-      button(controls, { icon: 'x', ariaLabel: `Vorschlag ${annotation.label} ablehnen`, variant: 'reject' }, () => services.annotations.rejectSuggestion(annotation.id));
+      button(controls, { icon: 'x', ariaLabel: t('annotations.rejectOne', { label: annotation.label }), variant: 'reject' }, () => services.annotations.rejectSuggestion(annotation.id));
     } else if (annotation.kind === 'change' && annotation.status === 'open') {
-      button(controls, { icon: 'undo-2', ariaLabel: `Änderung ${annotation.label} zurücknehmen`, variant: 'reject' }, () => {
+      button(controls, { icon: 'undo-2', ariaLabel: t('annotations.revertOne', { label: annotation.label }), variant: 'reject' }, () => {
         void services.annotations.revertChange(annotation.id);
       });
-      button(controls, { icon: 'check', ariaLabel: `Änderung ${annotation.label} behalten`, variant: 'accept' }, () => services.annotations.keepChange(annotation.id));
+      button(controls, { icon: 'check', ariaLabel: t('annotations.keepOne', { label: annotation.label }), variant: 'accept' }, () => services.annotations.keepChange(annotation.id));
     } else if (annotation.kind === 'comment') {
       if (annotation.status === 'open') {
-        button(controls, { icon: 'check', ariaLabel: `Kommentar ${annotation.label} erledigen`, variant: 'accept' }, () => services.annotations.resolveComment(annotation.id));
+        button(controls, { icon: 'check', ariaLabel: t('annotations.resolveOne', { label: annotation.label }), variant: 'accept' }, () => services.annotations.resolveComment(annotation.id));
       } else {
-        button(controls, { icon: 'rotate-ccw', ariaLabel: `Kommentar ${annotation.label} wieder öffnen`, variant: 'ghost' }, () => services.annotations.reopenComment(annotation.id));
+        button(controls, { icon: 'rotate-ccw', ariaLabel: t('annotations.reopenOne', { label: annotation.label }), variant: 'ghost' }, () => services.annotations.reopenComment(annotation.id));
       }
     } else if (annotation.kind === 'ping') {
-      button(controls, { icon: 'radar', ariaLabel: `Ping ${annotation.label} erneut zeigen`, variant: 'ghost' }, () => {
+      button(controls, { icon: 'radar', ariaLabel: t('annotations.reshowPing', { label: annotation.label }), variant: 'ghost' }, () => {
         void services.bridge.reveal({ path: annotation.path, annotationId: annotation.id });
       });
     }
@@ -934,11 +1648,35 @@ export class ChatView extends ItemView {
     const view = this.services.notes.viewsFor(annotation.path)[0];
     const editor = view?.editor;
     if (!editor || !editor.somethingSelected()) {
-      new Notice(`Öffne „${noteTitle(annotation.path)}“ und markiere die Stelle, an die ${annotation.label} gehört.`);
+      new Notice(t('notice.reattachHint', { title: noteTitle(annotation.path), label: annotation.label }));
       return;
     }
     const from = editor.posToOffset(editor.getCursor('from'));
     const to = editor.posToOffset(editor.getCursor('to'));
     this.services.annotations.reattach(annotation.id, editor.getValue(), from, to);
   }
+}
+
+/** Small progress ring for the context meter. */
+function contextRing(ratio: number): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const radius = 6;
+  const circumference = 2 * Math.PI * radius;
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', 'sa-context__ring');
+  svg.setAttribute('aria-hidden', 'true');
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('class', 'sa-context__track');
+  const bar = document.createElementNS(ns, 'circle');
+  bar.setAttribute('class', 'sa-context__bar');
+  for (const circle of [track, bar]) {
+    circle.setAttribute('cx', '8');
+    circle.setAttribute('cy', '8');
+    circle.setAttribute('r', String(radius));
+    svg.appendChild(circle);
+  }
+  bar.setAttribute('stroke-dasharray', `${(circumference * ratio).toFixed(2)} ${circumference.toFixed(2)}`);
+  bar.setAttribute('transform', 'rotate(-90 8 8)');
+  return svg;
 }

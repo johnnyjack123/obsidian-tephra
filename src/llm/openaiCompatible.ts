@@ -1,10 +1,13 @@
-import { requestUrl } from 'obsidian';
 import { newId } from '../core/session';
-import type { ProviderProfile } from '../settings';
+import { t } from '../i18n';
+import { effectiveEffort, type ProviderProfile } from '../settings';
 import type { ToolCall } from '../types';
 import { buildTurns, jsonToolProtocol, parseJsonToolCalls, stripThinking, type Turn } from './history';
-import { joinUrl } from './http';
-import { LlmError, type LlmProvider, type LlmRequest, type LlmResult, type StopKind } from './types';
+import { BUFFERED_HEADER, joinUrl, obsidianFetch } from './http';
+import { ChatCompletionAccumulator, visibleStreamText } from './openaiStream';
+import { readSse } from './sse';
+import { createStreamingFetch, type FetchLike } from './transport';
+import { buildStats, isAbortError, LlmError, type LlmProvider, type LlmRequest, type LlmResult, type StopKind } from './types';
 
 interface OpenAIToolCall {
   id?: string;
@@ -19,74 +22,233 @@ interface OpenAIMessage {
   tool_call_id?: string;
 }
 
+const DISCOVERY_TIMEOUT_MS = 5000;
+
 /**
  * Talks to any server with an OpenAI-compatible `/chat/completions` endpoint:
- * llama.cpp's `llama-server`, OpenRouter, LM Studio, Ollama, Strata and others.
+ * llama.cpp's `llama-server`, Strata, OpenRouter, LM Studio, Ollama and others.
+ * Answers are streamed when enabled; token counts and llama.cpp-style
+ * `timings` are read from the final chunk.
  */
 export class OpenAICompatibleProvider implements LlmProvider {
+  private readonly streamingFetch: FetchLike = createStreamingFetch();
+
   /**
    * @param profile - Endpoint configuration.
    * @param apiKey - API key or `null` for servers without authentication.
+   * @param streaming - Whether answers may be streamed.
    */
-  constructor(private readonly profile: ProviderProfile, private readonly apiKey: string | null) {}
+  constructor(private readonly profile: ProviderProfile, private readonly apiKey: string | null, private readonly streaming: boolean) {}
 
   /**
-   * Sends one non-streaming chat completion request.
+   * Sends one chat completion request.
    *
-   * @param request - System prompt, history and tools.
-   * @returns The parsed answer.
+   * @param request - System prompt, history, tools, sink and abort signal.
+   * @returns The parsed answer with statistics.
    * @throws {LlmError} On network errors, HTTP errors or unreadable responses.
    */
   async complete(request: LlmRequest): Promise<LlmResult> {
     const jsonMode = this.profile.toolMode === 'json';
     const system = jsonMode && request.tools.length > 0 ? `${request.system}\n\n${jsonToolProtocol(request.tools)}` : request.system;
-    const turns = buildTurns(request.history, { pruneStaleNotes: true, handles: request.handles });
+    const turns = buildTurns(request.history, { pruneStaleNotes: this.profile.pruneOldNotes, handles: request.handles });
     const messages: OpenAIMessage[] = [{ role: 'system', content: system }, ...encode(turns, jsonMode)];
+    const stream = this.streaming && request.sink !== undefined;
 
-    const body: Record<string, unknown> = { messages, max_tokens: this.profile.maxTokens, stream: false };
+    const body: Record<string, unknown> = { messages, max_tokens: this.profile.maxTokens, stream };
+    if (stream) {
+      body.stream_options = { include_usage: true };
+    }
     if (this.profile.model.trim()) {
       body.model = this.profile.model.trim();
     }
     if (this.profile.temperature !== null) {
       body.temperature = this.profile.temperature;
     }
+    const effort = effectiveEffort('openai-compatible', request.effort ?? this.profile.effort);
+    if (effort !== 'default') {
+      // llama.cpp and Strata read `reasoning_effort` ("none" disables thinking); OpenRouter uses its `reasoning` object.
+      if (/openrouter\.ai/i.test(this.profile.baseUrl)) {
+        body.reasoning = { effort };
+      } else {
+        body.reasoning_effort = effort;
+      }
+    }
     if (!jsonMode && request.tools.length > 0) {
       body.tools = request.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }));
       body.tool_choice = 'auto';
     }
 
+    const startedAt = Date.now();
+    let response = await this.post(body, stream, request.signal);
+    if (response.status === 400 && (body.reasoning_effort !== undefined || body.reasoning !== undefined)) {
+      const text = await response.text().catch(() => '');
+      if (!/reasoning|effort|thinking/i.test(text)) {
+        throw new LlmError(describeHttpError(response.status, text), text);
+      }
+      // The model's template rejects this level (llama.cpp answers 400): retry once with the server's default.
+      delete body.reasoning_effort;
+      delete body.reasoning;
+      response = await this.post(body, stream, request.signal);
+    }
+    if (response.status >= 400) {
+      const text = await response.text().catch(() => '');
+      throw new LlmError(describeHttpError(response.status, text), text);
+    }
+
+    const accumulator = new ChatCompletionAccumulator();
+    let firstTokenAt: number | null = null;
+    let lastVisible = '';
+    const isJson = (response.headers.get('content-type') ?? '').includes('application/json');
+    const streamed = stream && !isJson && !response.headers.has(BUFFERED_HEADER);
+
+    try {
+      if (!stream || isJson || !response.body) {
+        accumulator.push(JSON.parse(await response.text()) as unknown);
+      } else {
+        for await (const event of readSse(response.body, request.signal)) {
+          if (event.data === '[DONE]') {
+            break;
+          }
+          let chunk: unknown;
+          try {
+            chunk = JSON.parse(event.data);
+          } catch {
+            continue;
+          }
+          const effect = accumulator.push(chunk);
+          if ((effect.text || effect.thinking || effect.toolStarted) && firstTokenAt === null) {
+            firstTokenAt = Date.now();
+          }
+          if (effect.thinking) {
+            request.sink?.thinking();
+          }
+          if (effect.toolStarted) {
+            request.sink?.tool(effect.toolStarted);
+          }
+          if (effect.text) {
+            const visible = visibleStreamText(accumulator.content, jsonMode);
+            if (visible !== lastVisible) {
+              lastVisible = visible;
+              request.sink?.text(visible);
+            } else if (visible === '' && accumulator.content.includes('<think>')) {
+              request.sink?.thinking();
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      throw new LlmError(t('llm.invalidResponse'), error);
+    }
+    const endedAt = Date.now();
+
+    if (accumulator.error && !accumulator.content && accumulator.toolCalls().length === 0) {
+      throw new LlmError(t('llm.serverError', { detail: accumulator.error }));
+    }
+    if (!accumulator.finishReason && !accumulator.content && accumulator.toolCalls().length === 0) {
+      throw new LlmError(t('llm.emptyResponse'));
+    }
+
+    let text = stripThinking(accumulator.content);
+    let toolCalls: ToolCall[];
+    if (jsonMode) {
+      const parsed = parseJsonToolCalls(text, () => newId('call'));
+      text = parsed.text;
+      toolCalls = parsed.toolCalls;
+    } else {
+      toolCalls = accumulator.toolCalls().map((call) => ({ id: call.id || newId('call'), name: call.name || 'invalid_tool_call', arguments: parseArguments(call.arguments) }));
+    }
+
+    const finish = accumulator.finishReason;
+    let stop: StopKind = 'other';
+    if (toolCalls.length > 0) {
+      stop = 'tool_use';
+    } else if (finish === 'stop' || finish === 'end_turn' || finish === '') {
+      stop = 'end';
+    } else if (finish === 'length') {
+      stop = 'max_tokens';
+    } else if (finish === 'content_filter') {
+      stop = 'refusal';
+    }
+    // A cut-off answer may contain an incomplete tool call: never run it.
+    if (stop === 'max_tokens') {
+      toolCalls = [];
+    }
+
+    const usage = accumulator.serverUsage();
+    const stats = buildStats({
+      startedAt,
+      firstTokenAt,
+      endedAt,
+      inputTokens: usage.inputTokens,
+      cachedTokens: usage.cachedTokens,
+      outputTokens: usage.outputTokens,
+      serverPrefillMs: usage.prefillMs,
+      serverGenerationMs: usage.generationMs,
+      serverTokensPerSecond: usage.tokensPerSecond,
+      streamed,
+    });
+    const contextTokens = usage.inputTokens !== null ? usage.inputTokens + (usage.outputTokens ?? 0) : null;
+    return { text, toolCalls, stop, stats, contextTokens };
+  }
+
+  /**
+   * Asks the server for its context window: llama.cpp and Strata report it
+   * at `/props`, OpenRouter, Strata and others in the model list.
+   *
+   * @returns Tokens, or `null` if the server does not say.
+   */
+  async contextWindow(): Promise<number | null> {
+    const root = this.profile.baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+    const props = await this.getJson(joinUrl(root, '/props'));
+    const fromProps = pickNumber(props, ['default_generation_settings.n_ctx', 'n_ctx']);
+    if (fromProps) {
+      return fromProps;
+    }
+    const models = await this.getJson(joinUrl(this.profile.baseUrl, '/models'));
+    const list = Array.isArray((models as { data?: unknown })?.data) ? ((models as { data: unknown[] }).data as Array<Record<string, unknown>>) : [];
+    const wanted = this.profile.model.trim();
+    const entry = (wanted ? list.find((model) => model.id === wanted) : undefined) ?? (list.length === 1 || !wanted ? list[0] : undefined);
+    return entry ? pickNumber(entry, ['context_length', 'max_context_length', 'max_model_len', 'meta.n_ctx', 'top_provider.context_length', 'limit.context']) : null;
+  }
+
+  private async post(body: Record<string, unknown>, stream: boolean, signal: AbortSignal | undefined): Promise<Response> {
+    try {
+      const fetcher = stream ? this.streamingFetch : obsidianFetch;
+      return await fetcher(joinUrl(this.profile.baseUrl, '/chat/completions'), {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      throw new LlmError(t('llm.noConnection', { url: this.profile.baseUrl }), error);
+    }
+  }
+
+  private headers(): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
+    return headers;
+  }
 
-    let status: number;
-    let text: string;
+  private async getJson(url: string): Promise<unknown> {
     try {
-      const response = await requestUrl({
-        url: joinUrl(this.profile.baseUrl, '/chat/completions'),
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        throw: false,
-      });
-      status = response.status;
-      text = response.text;
-    } catch (error) {
-      throw new LlmError(`Keine Verbindung zu ${this.profile.baseUrl}. Läuft der Server und stimmt die Adresse?`, error);
+      const response = await withTimeout(obsidianFetch(url, { method: 'GET', headers: this.headers() }), DISCOVERY_TIMEOUT_MS);
+      if (!response || response.status >= 400) {
+        return null;
+      }
+      return (await response.json()) as unknown;
+    } catch {
+      return null;
     }
-
-    if (status >= 400) {
-      throw new LlmError(describeHttpError(status, text), text);
-    }
-
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch (error) {
-      throw new LlmError('Die Antwort des Servers ist kein gültiges JSON.', error);
-    }
-    return parseResponse(json, jsonMode);
   }
 }
 
@@ -115,59 +277,42 @@ function encode(turns: Turn[], jsonMode: boolean): OpenAIMessage[] {
   return out;
 }
 
-function parseResponse(json: unknown, jsonMode: boolean): LlmResult {
-  const choice = (json as { choices?: Array<{ message?: { content?: unknown; tool_calls?: OpenAIToolCall[] }; finish_reason?: string }> }).choices?.[0];
-  if (!choice?.message) {
-    const errorMessage = (json as { error?: { message?: string } }).error?.message;
-    throw new LlmError(errorMessage ? `Fehler vom Server: ${errorMessage}` : 'Die Antwort des Servers enthält keine Nachricht.');
+function parseArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : { __invalid: raw };
+  } catch {
+    return { __invalid: raw };
   }
-  const rawText = contentToText(choice.message.content);
-  let text = stripThinking(rawText);
-  let toolCalls: ToolCall[] = [];
-
-  if (jsonMode) {
-    const parsed = parseJsonToolCalls(text, () => newId('call'));
-    text = parsed.text;
-    toolCalls = parsed.toolCalls;
-  } else {
-    toolCalls = (choice.message.tool_calls ?? []).map((call) => {
-      const name = call.function?.name ?? 'invalid_tool_call';
-      const rawArgs = call.function?.arguments ?? '{}';
-      let args: Record<string, unknown>;
-      try {
-        const parsed: unknown = rawArgs.trim() ? JSON.parse(rawArgs) : {};
-        args = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : { __invalid: rawArgs };
-      } catch {
-        args = { __invalid: rawArgs };
-      }
-      return { id: call.id || newId('call'), name, arguments: args };
-    });
-  }
-
-  const finish = choice.finish_reason ?? '';
-  let stop: StopKind = 'other';
-  if (toolCalls.length > 0) {
-    stop = 'tool_use';
-  } else if (finish === 'stop' || finish === 'end_turn' || finish === '') {
-    stop = 'end';
-  } else if (finish === 'length') {
-    stop = 'max_tokens';
-  } else if (finish === 'content_filter') {
-    stop = 'refusal';
-  }
-  return { text, toolCalls, stop };
 }
 
-function contentToText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content;
+function pickNumber(source: unknown, paths: string[]): number | null {
+  for (const path of paths) {
+    let value: unknown = source;
+    for (const key of path.split('.')) {
+      value = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+    }
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return value;
+    }
   }
-  if (Array.isArray(content)) {
-    return content
-      .map((part: unknown) => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : ''))
-      .join('');
-  }
-  return '';
+  return null;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        window.clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
 }
 
 function describeHttpError(status: number, body: string): string {
@@ -182,12 +327,12 @@ function describeHttpError(status: number, body: string): string {
   switch (status) {
     case 401:
     case 403:
-      return `Zugriff verweigert (${status}). Ist der API-Schlüssel richtig hinterlegt?${suffix}`;
+      return t('llm.http.auth', { status }) + suffix;
     case 404:
-      return `Endpunkt oder Modell nicht gefunden (404). Prüfe Basis-URL und Modellnamen.${suffix}`;
+      return t('llm.http.notFound') + suffix;
     case 429:
-      return `Zu viele Anfragen oder Kontingent erschöpft (429).${suffix}`;
+      return t('llm.http.rateLimit') + suffix;
     default:
-      return `Der Server meldet einen Fehler (${status}).${suffix}`;
+      return t('llm.http.other', { status }) + suffix;
   }
 }

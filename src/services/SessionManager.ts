@@ -1,5 +1,6 @@
 import { Events, type EventRef } from 'obsidian';
-import { createSession, redactPath, renamePath } from '../core/session';
+import { createSession, migrateSession, redactPath, renamePath } from '../core/session';
+import { locale } from '../i18n';
 import type { SessionStore } from '../store/SessionStore';
 import type { Session, SessionMode } from '../types';
 
@@ -43,7 +44,7 @@ export class SessionManager extends Events {
   /** Loads all sessions from disk and cancels consent cards left open by a previous run. */
   async load(): Promise<void> {
     const loaded = await this.store.loadAll();
-    for (const session of loaded) {
+    for (const session of loaded.map(migrateSession)) {
       for (const message of session.messages) {
         if (message.role === 'consent' && message.status === 'pending') {
           message.status = 'cancelled';
@@ -85,18 +86,44 @@ export class SessionManager extends Events {
   }
 
   /**
+   * Lists sessions of other notes that can access a note, i.e. where the
+   * note was shared by the user or on the agent's request.
+   *
+   * @param path - Vault path of the note.
+   * @returns Sessions whose origin is a different note, newest first.
+   */
+  foreignAccess(path: string): Session[] {
+    return this.all()
+      .filter((session) => session.originPath !== path && session.scope.some((entry) => entry.path === path))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * Tells whether a note belongs to a chat: it has a session of its own or
+   * is shared with one.
+   *
+   * @param path - Vault path of the note.
+   * @returns `true` if any session is linked to the note.
+   */
+  isLinked(path: string): boolean {
+    return this.all().some((session) => session.originPath === path || session.scope.some((entry) => entry.path === path));
+  }
+
+  /**
    * Creates and stores a new session for a note.
    *
    * @param path - Vault path of the note.
    * @param mode - Initial edit mode.
    * @param profileId - Provider profile or `null` for the default.
+   * @param web - Whether web research starts enabled.
    * @returns The new session.
    */
-  create(path: string, mode: SessionMode, profileId: string | null): Session {
+  create(path: string, mode: SessionMode, profileId: string | null, web = false): Session {
     const name = path.split('/').pop()?.replace(/\.md$/, '') ?? path;
-    const date = new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+    const date = new Date().toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
     const session = createSession(path, mode, `${name} · ${date}`);
     session.profileId = profileId;
+    session.web = web;
     this.sessions.set(session.id, session);
     this.store.scheduleSave(session);
     this.trigger('sessions-changed');

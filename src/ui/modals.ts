@@ -1,4 +1,5 @@
 import { FuzzySuggestModal, Modal, type App, type TFile } from 'obsidian';
+import { t } from '../i18n';
 import { button } from './dom';
 
 /** Lets the user pick a Markdown note to share with the agent. */
@@ -10,7 +11,7 @@ export class NotePickerModal extends FuzzySuggestModal<TFile> {
    */
   constructor(app: App, private readonly exclude: Set<string>, private readonly onChoose: (file: TFile) => void) {
     super(app);
-    this.setPlaceholder('Notiz für den Agenten freigeben …');
+    this.setPlaceholder(t('picker.placeholder'));
   }
 
   /**
@@ -67,7 +68,7 @@ export class ConfirmModal extends Modal {
     this.contentEl.addClass('sa-modal');
     this.contentEl.createEl('p', { text: this.message });
     const actions = this.contentEl.createDiv({ cls: 'sa-modal__actions' });
-    button(actions, { label: 'Abbrechen', variant: 'secondary' }, () => this.close());
+    button(actions, { label: t('common.cancel'), variant: 'secondary' }, () => this.close());
     button(actions, { label: this.confirmLabel, variant: 'danger' }, () => {
       this.close();
       this.onConfirm();

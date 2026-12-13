@@ -1,4 +1,5 @@
 import { setIcon } from 'obsidian';
+import { locale } from '../i18n';
 
 /** Visual variants of buttons, matching the classes in styles.css. */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accept' | 'reject';
@@ -94,16 +95,16 @@ export function noteTitle(path: string): string {
 }
 
 /**
- * Formats a timestamp as a short German time or date.
+ * Formats a timestamp as a short time or date in the UI language.
  *
  * @param timestamp - Epoch milliseconds.
- * @returns E.g. `14:05` today or `12.12., 14:05`.
+ * @returns E.g. `14:05` today or `12.12., 14:05` on other days.
  */
 export function formatTime(timestamp: number): string {
   const date = new Date(timestamp);
   const today = new Date();
   const sameDay = date.toDateString() === today.toDateString();
   return sameDay
-    ? date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    ? date.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }

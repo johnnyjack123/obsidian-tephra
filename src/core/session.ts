@@ -1,4 +1,4 @@
-import type { AccessLevel, ChatMessage, ScopeEntry, ScopeSource, Session, SessionMode } from '../types';
+import type { ChatMessage, ScopeEntry, ScopeSource, Session, SessionMode } from '../types';
 
 /**
  * Creates a random id with a readable prefix.
@@ -40,7 +40,42 @@ export function createSession(originPath: string, mode: SessionMode, title: stri
     historyEpoch: 0,
     lastSeen: {},
     deniedPaths: [],
+    web: false,
   };
+}
+
+/**
+ * Brings a session loaded from disk up to the current shape. Older versions
+ * had a per-note access level and called the direct-edit mode `permissive`.
+ *
+ * @param session - A parsed session file (modified in place).
+ * @returns The same session.
+ */
+export function migrateSession(session: Session): Session {
+  if ((session.mode as string) === 'permissive') {
+    session.mode = 'edit';
+  }
+  if ((session.announcedMode as string | undefined) === 'permissive') {
+    session.announcedMode = 'edit';
+  }
+  for (const entry of session.scope) {
+    delete (entry as ScopeEntry & { access?: unknown }).access;
+  }
+  for (const message of session.messages) {
+    if (message.role === 'consent') {
+      const status = message.status as string;
+      if (status === 'granted-read' || status === 'granted-write') {
+        message.status = 'granted';
+      }
+      delete (message as { requestedAccess?: unknown }).requestedAccess;
+    }
+  }
+  session.web = session.web === true;
+  const efforts = ['default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  if (session.effort !== undefined && session.effort !== null && !efforts.includes(session.effort)) {
+    delete session.effort;
+  }
+  return session;
 }
 
 /**
@@ -71,19 +106,18 @@ export function scopeEntryFor(session: Session, path: string): ScopeEntry | null
 }
 
 /**
- * Shares a note with the agent or changes its access level. A note that was
- * shared before gets its previous handle back so earlier chat references stay valid.
+ * Shares a note with the agent. What the agent may do with it follows from
+ * the session mode. A note that was shared before gets its previous handle
+ * back so earlier chat references stay valid.
  *
  * @param session - The session to modify.
  * @param path - Vault path of the note.
- * @param access - Granted access level.
  * @param source - How the grant came about.
- * @returns The resulting scope entry.
+ * @returns The resulting scope entry (the existing one if already shared).
  */
-export function grantAccess(session: Session, path: string, access: AccessLevel, source: ScopeSource): ScopeEntry {
+export function grantAccess(session: Session, path: string, source: ScopeSource): ScopeEntry {
   const existing = scopeEntryFor(session, path);
   if (existing) {
-    existing.access = access;
     return existing;
   }
   let handle = session.handles[path];
@@ -91,7 +125,7 @@ export function grantAccess(session: Session, path: string, access: AccessLevel,
     handle = `n${session.nextHandle++}`;
     session.handles[path] = handle;
   }
-  const entry: ScopeEntry = { handle, path, access, grantedAt: Date.now(), source };
+  const entry: ScopeEntry = { handle, path, grantedAt: Date.now(), source };
   session.scope.push(entry);
   session.deniedPaths = session.deniedPaths.filter((p) => p !== path);
   return entry;

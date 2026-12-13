@@ -23,12 +23,13 @@ export function readApiKey(app: App, profile: ProviderProfile): string | null {
  *
  * @param app - The Obsidian app (for secret storage).
  * @param profile - Endpoint configuration.
+ * @param streaming - Whether answers may be streamed.
  * @returns A ready-to-use provider.
  */
-export function createProvider(app: App, profile: ProviderProfile): LlmProvider {
+export function createProvider(app: App, profile: ProviderProfile, streaming: boolean): LlmProvider {
   const apiKey = readApiKey(app, profile);
   if (profile.kind === 'anthropic') {
-    return new AnthropicProvider(profile, apiKey);
+    return new AnthropicProvider(profile, apiKey, streaming);
   }
-  return new OpenAICompatibleProvider(profile, apiKey);
+  return new OpenAICompatibleProvider(profile, apiKey, streaming);
 }

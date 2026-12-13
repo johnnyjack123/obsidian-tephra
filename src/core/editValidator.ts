@@ -1,6 +1,7 @@
 import DiffMatchPatch from 'diff-match-patch';
 import { describeQuoteFailure, findQuote } from './quote';
 import { countHeadings, countLinks, frontmatterRange } from './text';
+import { t } from '../i18n';
 
 /** One replacement as requested by the model. */
 export interface EditRequest {
@@ -226,41 +227,41 @@ function assessRisks(doc: string, result: string, hunks: PlannedHunk[], stats: E
   const docHasContent = doc.trim().length > 0;
 
   if (docHasContent && result.trim().length === 0) {
-    risks.push({ code: 'empties-note', message: 'Die Änderung würde die Notiz vollständig leeren.' });
+    risks.push({ code: 'empties-note', message: t('risk.emptiesNote') });
   }
   if (doc.length > 200 && hunks.some((h) => h.to - h.from >= doc.length * 0.9)) {
-    risks.push({ code: 'replaces-note', message: 'Die Änderung ersetzt (fast) die gesamte Notiz.' });
+    risks.push({ code: 'replaces-note', message: t('risk.replacesNote') });
   }
   if (docHasContent && stats.docChars > 0) {
     const ratio = stats.removedChars / stats.docChars;
     if (ratio > guard.maxDeletionRatio) {
       risks.push({
         code: 'deletion-ratio',
-        message: `Es würden ${Math.round(ratio * 100)} % der Notiz gelöscht (Grenze: ${Math.round(guard.maxDeletionRatio * 100)} %).`,
+        message: t('risk.deletionRatio', { percent: Math.round(ratio * 100), limit: Math.round(guard.maxDeletionRatio * 100) }),
       });
     }
   }
   if (stats.removedChars > guard.maxDeletedChars) {
     risks.push({
       code: 'deletion-size',
-      message: `Es würden ${stats.removedChars} Zeichen gelöscht (Grenze: ${guard.maxDeletedChars}).`,
+      message: t('risk.deletedChars', { count: stats.removedChars, limit: guard.maxDeletedChars }),
     });
   }
   const frontmatter = frontmatterRange(doc);
   if (guard.confirmFrontmatter && frontmatter && hunks.some((h) => rangesTouch(h.from, h.to, frontmatter.from, frontmatter.to))) {
-    risks.push({ code: 'frontmatter', message: 'Die Änderung betrifft die Frontmatter (Eigenschaften) der Notiz.' });
+    risks.push({ code: 'frontmatter', message: t('risk.frontmatter') });
   }
   if (guard.confirmLinkRemoval) {
     const before = countLinks(doc);
     const after = countLinks(result);
     if (after < before) {
-      risks.push({ code: 'links-removed', message: `Die Änderung entfernt ${before - after} Link(s) oder Einbettung(en).` });
+      risks.push({ code: 'links-removed', message: t('risk.linksRemoved', { count: before - after }) });
     }
   }
   const headingsBefore = countHeadings(doc);
   const headingsAfter = countHeadings(result);
   if (headingsBefore - headingsAfter >= 2) {
-    risks.push({ code: 'headings-removed', message: `Die Änderung entfernt ${headingsBefore - headingsAfter} Überschriften.` });
+    risks.push({ code: 'headings-removed', message: t('risk.headingsRemoved', { count: headingsBefore - headingsAfter }) });
   }
   return risks;
 }

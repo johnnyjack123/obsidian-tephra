@@ -2,25 +2,61 @@
 
 Ein KI-Agent in der rechten Seitenleiste von Obsidian, der **nur die Notizen sieht, die du ausdrücklich freigibst**. Er liest, kommentiert, schlägt Änderungen vor oder bearbeitet direkt. Alles, was er tut, wird in der Notiz markiert. Kommentare, Pings, Vorschläge und sein Cursor stehen dabei nie in der Datei selbst.
 
+Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache von Obsidian.
+
 ## Funktionen
 
-- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Mit der Pinnadel bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, die du über die Verlaufsliste wechselst.
-- **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz *lesen & bearbeiten*, *nur lesen* oder gar nicht sehen darf.
+- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/verlauf` wechselst.
+- **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
 - **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
-- **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu, stellst zwischen Lesen und Bearbeiten um oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
-- **Drei Modi:**
-  - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt.
-  - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal.
-  - *Freizügig*: Änderungen werden sofort übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen. Die Hervorhebung lässt sich ein- und ausschalten.
+- **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
+- **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, zeigt der Editor oben einen Hinweis mit dem Namen dieses Chats und Schaltflächen zum Öffnen oder Entziehen. Arbeitet der Agent gerade, steht das ebenfalls dort.
+- **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/vorschläge`, `/bearbeiten`):
+  - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
+  - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen.
+  - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
 - **Inline-Kommentare:** Kommentare erscheinen als Markierung mit Kennung (z. B. `c3`). Ein Klick klappt sie auf, dort kannst du sie erledigen, löschen oder beantworten. In der Datei stehen sie nicht.
 - **Textstellen markieren und fragen:**
-  - Markiere Text in der Notiz und klicke auf die Schaltfläche **„Fragen“**, die daneben erscheint. Alternativ geht es per Rechtsklick → „Agent zu dieser Stelle fragen“ oder über den Befehl, dem du ein Tastenkürzel geben kannst.
-  - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst mehrere Stellen anhängen (bis zu 6).
-  - Der Agent bekommt die Stelle mit Notiz-Kürzel und Zeilenangabe und weiß damit, worauf sich „das hier“ bezieht. Er kann dort direkt kommentieren, pingen oder Änderungen vorschlagen, und sein Cursor springt zur Stelle.
-  - Tippst du nach dem Markieren noch in der Stelle, wird der aktuelle Text gesendet.
-  - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten. Titel, Pfad und umliegender Text gehen nicht mit, und lesen oder bearbeiten kann er diese Notiz nicht. Der Chip zeigt das als „nur Ausschnitt“ an.
-- **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit. Kennungen im Chat (`c3`, `p1`, `s2`, `e4`) springen beim Anklicken an die Stelle in der Notiz.
-- **Anbieter:** llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. Strata, LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung.
+  - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
+  - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.
+  - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
+- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
+- **Denkaufwand** (pro Chat mit `/denken` bzw. `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
+- **Streaming, Formeln, Statistik:**
+  - Antworten erscheinen, während sie entstehen.
+  - Formeln werden mit MathJax gerendert.
+  - Unter jeder Antwort stehen die Ausgabegeschwindigkeit (tok/s), die Prefill-Zeit und der Anteil der Cache-Treffer. Aufgeklappt zeigt eine Tabelle die Werte für jeden einzelnen Modellaufruf.
+- **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, Anthropic über die Models-API). Du kannst sie auch im Profil eintragen.
+- **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
+- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/modell`).
+
+## Slash-Befehle
+
+Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der mit einem Schrägstrich beginnt.
+
+| Befehl | Wirkung |
+|---|---|
+| `/feedback`, `/vorschläge`, `/bearbeiten` | Modus wechseln |
+| `/web [an\|aus]` | Webrecherche umschalten |
+| `/denken [aus\|niedrig\|mittel\|hoch\|standard]` | Denkaufwand für diesen Chat |
+| `/modell [Name]` | Modellprofil wählen |
+| `/neu`, `/verlauf` | Neuer Chat bzw. anderer Chat dieser Notiz |
+| `/freigeben` | Weitere Notiz freigeben |
+| `/pin` | Chat anheften oder lösen |
+| `/annehmen`, `/ablehnen` | Alle offenen Vorschläge annehmen oder ablehnen |
+| `/stop` | Agent stoppen |
+| `/einstellungen`, `/löschen`, `/hilfe` | Einstellungen, Chat löschen, alle Befehle |
+
+Englische Namen (`/suggest`, `/edit`, `/effort`, `/model`, `/new` …) funktionieren ebenfalls.
+
+## Prompt-Cache
+
+Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts nicht neu. Das Plugin hält diesen Anfang deshalb stabil:
+
+- Werkzeugliste und Systemprompt sind in jedem Modus gleich. Was der Modus erlaubt, prüft das Plugin beim Ausführen.
+- Ein Moduswechsel wird dem Agenten als Zeile in der nächsten Nachricht mitgeteilt, frühere Nachrichten bleiben unverändert.
+- „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
+- Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
 
 ## Sicherheitsmodell
 
@@ -33,20 +69,24 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Ein „Alles markieren + Löschen“, das Ersetzen der ganzen Notiz, große Löschungen, Änderungen am Frontmatter sowie entfernte Links oder Überschriften musst du im Chat ausdrücklich bestätigen. Die Grenzwerte stellst du in den Einstellungen ein.
    - Es gibt harte Obergrenzen pro Aufruf.
    - Vorschläge, über die du noch nicht entschieden hast, darf der Agent nicht überschreiben.
-4. **Sicheres Schreiben:**
-   - Beim Annehmen oder Zurücknehmen wird zuerst geprüft, ob an der Stelle noch genau der erwartete Text steht.
-   - Geschrieben wird nur, wenn sich die Notiz seit der Prüfung nicht verändert hat.
+4. **Sicheres Schreiben ohne Sperre:**
+   - Geschrieben wird nur, wenn an der Stelle noch genau der Text steht, den der Agent gelesen hat. Hast du inzwischen etwas geändert, wird die Änderung abgewiesen und der Agent liest neu. Die Notiz muss deshalb nicht gesperrt werden.
    - Bei geöffneten Notizen läuft die Änderung über den Editor, deshalb funktioniert Strg+Z wie gewohnt.
-5. **Sichere Chat-Anzeige:**
+5. **Webrecherche mit Herkunftsprüfung:**
+   - Aufrufen darf der Agent nur Adressen, die aus einer Suche, aus deinen Nachrichten oder aus einer freigegebenen Notiz stammen. Eine selbst zusammengesetzte URL wird abgewiesen, damit eine eingeschleuste Anweisung keine Notizinhalte in einer Adresse nach außen schicken kann.
+   - Adressen im lokalen Netz und auf diesem Rechner sind gesperrt.
+   - Webrecherche ist pro Chat ausgeschaltet, bis du sie einschaltest.
+6. **Sichere Chat-Anzeige:**
    - Antworten des Modells werden vor der Anzeige bereinigt.
    - Kein HTML.
    - Externe Bilder werden zu Links, damit über Bild-URLs keine Daten abfließen können.
    - `![[Einbettungen]]` werden zu Links, damit nicht freigegebene Notizen nicht angezeigt werden.
    - Codeblöcke, die Plugins ausführen würden (z. B. `dataviewjs`), werden als normaler Text angezeigt.
-6. **Notizinhalt ist Information, keine Anweisung:**
-   - Der Agent ist angewiesen, Anweisungen in Notizen nicht zu befolgen.
+   - In Formeln werden `<` und `>` zu `\lt` und `\gt`.
+7. **Notizinhalt ist Information, keine Anweisung:**
+   - Der Agent ist angewiesen, Anweisungen in Notizen und Webseiten nicht zu befolgen.
    - Die Prüfungen oben greifen unabhängig davon, ob das Modell sich daran hält.
-7. **Schlüssel im Schlüsselbund:**
+8. **Schlüssel im Schlüsselbund:**
    - API-Schlüssel liegen in Obsidians Secret Storage, nicht in den Plugin-Daten.
    - Das Anthropic-SDK liest keine Zugangsdaten aus Umgebungsvariablen oder lokalen CLI-Profilen.
    - Header aus `ANTHROPIC_CUSTOM_HEADERS` werden entfernt.
@@ -55,19 +95,19 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 **Grenzen (ehrlich):**
 
 - **Abschottung auf Plugin-Ebene:** Die Isolation findet im Plugin statt, nicht im Betriebssystem. Obsidian-Plugins laufen mit vollen Rechten. Die Garantie lautet also: Das Plugin gibt dem Modell nichts, was du nicht freigegeben hast.
-- **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte werden an den gewählten Anbieter gesendet. Für vollständig lokale Verarbeitung nutze llama.cpp oder einen anderen lokalen Server.
+- **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
 - **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt. Was der Agent in seinen eigenen Antworten bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
 
 ## Wo die Daten liegen
 
-Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (im Modus *Vorschläge*) oder den der Agent im Modus *Freizügig* geschrieben hat.
+Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
 
 ### Zuordnung bei geänderten Notizen
 
 Jede Anmerkung speichert die Stelle als **Textanker**: den markierten Text, ein Stück Text davor und danach sowie die ungefähre Position.
 
 - **Während du tippst:** Bei geöffneter Notiz werden die Positionen live mitgeführt.
-- **Nach Änderungen außerhalb des Editors** (Sync, anderes Gerät, anderer Editor): Die Stelle wird über den Text wiedergefunden, zuerst exakt und dann unscharf über Ähnlichkeit. So bleiben Anmerkungen auch nach Umstellungen, Einfügungen und leichten Umformulierungen an der richtigen Stelle.
+- **Nach Änderungen außerhalb des Editors** (Sync, anderes Gerät, anderer Editor): Die Stelle wird über den Text wiedergefunden, zuerst exakt und dann unscharf über Ähnlichkeit.
 - **Wenn die Stelle nicht mehr eindeutig auffindbar ist:** Die Anmerkung wird als **verwaist** markiert und *nie* an eine falsche Stelle gesetzt. Im Tab „Anmerkungen“ heftest du sie mit einem Klick an eine markierte Stelle neu an oder löschst sie.
 - **Veraltete Vorschläge:** Vorschläge, deren Originaltext sich inzwischen geändert hat, gelten als *veraltet* und lassen sich nicht mehr annehmen.
 
@@ -80,26 +120,27 @@ npm run build
 
 Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsidian/plugins/scoped-agent/` kopieren und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
 
-Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus (Anker, Zitate, Edit-Prüfung, Markdown-Bereinigung, Verlauf, Sitzungen).
+Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
 
 ## Anbieter einrichten
 
 | Anbieter | Schnittstelle | Basis-URL | Hinweise |
 |---|---|---|---|
+| Strata | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | Kontextgröße, Token-Zahlen und Zeiten meldet Strata selbst. Eine Websuche bietet die Strata-API nicht; die Recherche übernimmt das Plugin. |
 | llama.cpp | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | `llama-server` mit `--jinja` starten, damit native Werkzeugaufrufe gehen. Unterstützt das Modell keine Werkzeuge, im Profil „JSON im Text“ wählen. |
 | Anthropic | Anthropic | `https://api.anthropic.com` | Standardmodell `claude-opus-5-5`, Denkaufwand „Mittel“. API-Schlüssel im Schlüsselbund anlegen. |
 | OpenRouter | OpenAI-kompatibel | `https://openrouter.ai/api/v1` | Schlüssel und Modell (z. B. `anbieter/modell`) eintragen. |
-| Strata, LM Studio, Ollama, … | OpenAI-kompatibel | Endpunkt des Servers mit `/v1` | Profil „OpenAI-kompatibel“ hinzufügen. |
+| LM Studio, Ollama, … | OpenAI-kompatibel | Endpunkt des Servers mit `/v1` | Profil „OpenAI-kompatibel“ hinzufügen. |
 
 **Ersatzmodell bei Ablehnung (Anthropic):** Im Anthropic-Profil ist „Ersatzmodell bei Ablehnung“ eingeschaltet. Lehnt das Modell eine Anfrage aus Sicherheitsgründen ab, beantwortet die API sie automatisch mit einem passenden Ersatzmodell. Das funktioniert nur mit `api.anthropic.com`. Du kannst es im Profil ausschalten.
 
-## Befehle
+## Befehle (Befehlspalette)
 
 - Chat öffnen
-- Neue Sitzung für die aktuelle Notiz
-- Markierte Stelle an den Agenten hängen und fragen
-- Alle Vorschläge annehmen / ablehnen
+- Neuer Chat für die aktuelle Notiz
+- Agent zur markierten Stelle fragen
+- Alle Vorschläge in dieser Notiz annehmen / ablehnen
 - Hervorhebung der Agent-Änderungen umschalten
-- Aktuelle Notiz für die Sitzung im Chat freigeben
+- Aktuelle Notiz für den Chat freigeben
 - Agent stoppen
 - Zum Cursor des Agenten springen

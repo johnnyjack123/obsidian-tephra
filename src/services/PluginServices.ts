@@ -2,6 +2,7 @@ import type { App } from 'obsidian';
 import type { AgentRunner } from '../agent/AgentRunner';
 import type { EditorBridge } from '../editor/EditorBridge';
 import type { ScopedAgentSettings } from '../settings';
+import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
 import type { NoteAccess } from './NoteAccess';
@@ -32,4 +33,10 @@ export interface PluginServices {
   references: ReferenceStore;
   /** Opens the plugin's settings tab. */
   openSettings: () => void;
+  /**
+   * Tells why web research would not work for a session (or a new chat when
+   * `null`): no search backend, missing key, ... Providers with built-in web
+   * tools never report a problem.
+   */
+  webStatus: (session: Session | null) => string | null;
 }

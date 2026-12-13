@@ -1,22 +1,34 @@
 import { Notice, PluginSettingTab, SecretComponent, Setting, type App, type Plugin } from 'obsidian';
 import { newId } from '../core/session';
+import { formatNumber, t, type MessageKey } from '../i18n';
 import { createProvider } from '../llm/factory';
 import { isInsecureRemote } from '../llm/http';
 import type { PluginServices } from '../services/PluginServices';
-import { DEFAULT_PROFILES, type EffortSetting, type ProviderKind, type ProviderProfile, type ToolMode } from '../settings';
+import { DEFAULT_PROFILES, effectiveEffort, effortLevels, STRATA_PROFILE, type EffortSetting, type ProviderKind, type ProviderProfile, type SearchProvider, type ToolMode } from '../settings';
 import type { SessionMode } from '../types';
 import { ConfirmModal } from './modals';
 
-const PRESETS: Array<{ id: string; label: string; make: () => Omit<ProviderProfile, 'id'> }> = [
-  { id: 'llamacpp', label: 'llama.cpp (lokal)', make: () => ({ ...DEFAULT_PROFILES[0] }) },
-  { id: 'anthropic', label: 'Anthropic', make: () => ({ ...DEFAULT_PROFILES[1] }) },
-  { id: 'openrouter', label: 'OpenRouter', make: () => ({ ...DEFAULT_PROFILES[2] }) },
+const PRESETS: Array<{ id: string; label: () => string; make: () => Omit<ProviderProfile, 'id'> }> = [
+  { id: 'strata', label: () => t('settings.preset.strata'), make: () => ({ ...STRATA_PROFILE }) },
+  { id: 'llamacpp', label: () => t('settings.preset.llamacpp'), make: () => ({ ...DEFAULT_PROFILES[0] }) },
+  { id: 'anthropic', label: () => 'Anthropic', make: () => ({ ...DEFAULT_PROFILES[1] }) },
+  { id: 'openrouter', label: () => 'OpenRouter', make: () => ({ ...DEFAULT_PROFILES[2] }) },
   {
     id: 'custom',
-    label: 'OpenAI-kompatibel (Strata, LM Studio, Ollama, …)',
-    make: () => ({ ...DEFAULT_PROFILES[0], name: 'Eigener Server', baseUrl: 'http://127.0.0.1:1234/v1' }),
+    label: () => t('settings.preset.custom'),
+    make: () => ({ ...DEFAULT_PROFILES[0], name: t('settings.preset.customName'), baseUrl: 'http://127.0.0.1:1234/v1' }),
   },
 ];
+
+const EFFORT_KEYS: Record<EffortSetting, MessageKey> = {
+  default: 'settings.profile.effort.default',
+  none: 'effort.none',
+  low: 'effort.low',
+  medium: 'effort.medium',
+  high: 'effort.high',
+  xhigh: 'effort.xhigh',
+  max: 'effort.max',
+};
 
 /** The plugin's settings tab. */
 export class ScopedAgentSettingTab extends PluginSettingTab {
@@ -39,11 +51,9 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       await this.services.saveSettings();
     };
 
-    new Setting(containerEl).setName('Modelle').setHeading();
-    containerEl.createEl('p', {
-      cls: 'setting-item-description',
-      text: 'API-Schlüssel liegen im Schlüsselbund von Obsidian (Secret Storage), nicht in den Plugin-Daten. Der Agent erhält nur Notizen, die du ausdrücklich freigibst.',
-    });
+    // Models
+    new Setting(containerEl).setName(t('settings.models')).setHeading();
+    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.models.description') });
 
     for (const profile of settings.profiles) {
       this.renderProfile(containerEl, profile, save);
@@ -51,17 +61,17 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
 
     let presetId = PRESETS[0].id;
     new Setting(containerEl)
-      .setName('Profil hinzufügen')
+      .setName(t('settings.addProfile'))
       .addDropdown((dropdown) => {
         for (const preset of PRESETS) {
-          dropdown.addOption(preset.id, preset.label);
+          dropdown.addOption(preset.id, preset.label());
         }
         dropdown.setValue(presetId).onChange((value) => {
           presetId = value;
         });
       })
       .addButton((buttonComponent) =>
-        buttonComponent.setButtonText('Hinzufügen').onClick(async () => {
+        buttonComponent.setButtonText(t('settings.add')).onClick(async () => {
           const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
           settings.profiles.push({ ...preset.make(), id: newId('profile'), apiKeySecret: '' });
           await save();
@@ -69,13 +79,14 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
 
-    new Setting(containerEl).setName('Sicherheit').setHeading();
+    // Chat
+    new Setting(containerEl).setName(t('settings.chat')).setHeading();
     new Setting(containerEl)
-      .setName('Standardmodus für neue Sitzungen')
-      .setDesc('Feedback: nur lesen. Vorschläge: Änderungen musst du annehmen. Freizügig: Änderungen werden direkt übernommen und markiert.')
+      .setName(t('settings.defaultMode'))
+      .setDesc(t('settings.defaultMode.description'))
       .addDropdown((dropdown) =>
         dropdown
-          .addOptions({ feedback: 'Feedback', propose: 'Vorschläge', permissive: 'Freizügig' })
+          .addOptions({ feedback: t('mode.feedback'), propose: t('mode.propose'), edit: t('mode.edit') })
           .setValue(settings.defaultMode)
           .onChange(async (value) => {
             settings.defaultMode = value as SessionMode;
@@ -83,49 +94,26 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           }),
       );
     new Setting(containerEl)
-      .setName('Löschgrenze (Anteil)')
-      .setDesc('Löscht eine Änderung mehr als diesen Anteil der Notiz, musst du sie im Chat bestätigen.')
-      .addSlider((slider) =>
-        slider
-          .setLimits(5, 100, 5)
-          .setValue(Math.round(settings.guard.maxDeletionRatio * 100))
-          .setDynamicTooltip()
-          .onChange(async (value) => {
-            settings.guard.maxDeletionRatio = value / 100;
-            await save();
-          }),
-      );
-    new Setting(containerEl)
-      .setName('Löschgrenze (Zeichen)')
-      .setDesc('Löscht eine Änderung mehr Zeichen, ist eine Bestätigung nötig.')
-      .addText((text) =>
-        text.setValue(String(settings.guard.maxDeletedChars)).onChange(async (value) => {
-          const parsed = Number.parseInt(value, 10);
-          if (Number.isFinite(parsed) && parsed >= 0) {
-            settings.guard.maxDeletedChars = parsed;
-            await save();
-          }
-        }),
-      );
-    new Setting(containerEl)
-      .setName('Frontmatter-Änderungen bestätigen')
+      .setName(t('settings.streaming'))
+      .setDesc(t('settings.streaming.description'))
       .addToggle((toggle) =>
-        toggle.setValue(settings.guard.confirmFrontmatter).onChange(async (value) => {
-          settings.guard.confirmFrontmatter = value;
+        toggle.setValue(settings.streaming).onChange(async (value) => {
+          settings.streaming = value;
           await save();
         }),
       );
     new Setting(containerEl)
-      .setName('Entfernen von Links bestätigen')
+      .setName(t('settings.stats'))
+      .setDesc(t('settings.stats.description'))
       .addToggle((toggle) =>
-        toggle.setValue(settings.guard.confirmLinkRemoval).onChange(async (value) => {
-          settings.guard.confirmLinkRemoval = value;
+        toggle.setValue(settings.showStats).onChange(async (value) => {
+          settings.showStats = value;
           await save();
         }),
       );
     new Setting(containerEl)
-      .setName('Max. Schritte pro Nachricht')
-      .setDesc('So oft darf der Agent pro Nachricht Werkzeuge aufrufen, bevor er anhält.')
+      .setName(t('settings.maxSteps'))
+      .setDesc(t('settings.maxSteps.description'))
       .addSlider((slider) =>
         slider
           .setLimits(1, 40, 1)
@@ -137,8 +125,8 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           }),
       );
     new Setting(containerEl)
-      .setName('Ursprungsnotiz automatisch mitsenden')
-      .setDesc('Sendet die freigegebene Notiz mit der Nachricht, wenn der Agent ihre aktuelle Fassung noch nicht kennt. Spart einen Schritt, besonders bei lokalen Modellen.')
+      .setName(t('settings.autoAttach'))
+      .setDesc(t('settings.autoAttach.description'))
       .addToggle((toggle) =>
         toggle.setValue(settings.autoAttachOrigin).onChange(async (value) => {
           settings.autoAttachOrigin = value;
@@ -146,8 +134,8 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(containerEl)
-      .setName('Max. Zeichen pro Lesevorgang')
-      .setDesc('Längere Notizen liest der Agent in Abschnitten.')
+      .setName(t('settings.maxNoteChars'))
+      .setDesc(t('settings.maxNoteChars.description'))
       .addText((text) =>
         text.setValue(String(settings.maxNoteChars)).onChange(async (value) => {
           const parsed = Number.parseInt(value, 10);
@@ -158,40 +146,84 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
 
-    new Setting(containerEl).setName('Anzeige').setHeading();
-    new Setting(containerEl).setName('Änderungen des Agenten hervorheben').addToggle((toggle) =>
+    this.renderWeb(containerEl, save);
+
+    // Safety
+    new Setting(containerEl).setName(t('settings.security')).setHeading();
+    new Setting(containerEl)
+      .setName(t('settings.deletionRatio'))
+      .setDesc(t('settings.deletionRatio.description'))
+      .addSlider((slider) =>
+        slider
+          .setLimits(5, 100, 5)
+          .setValue(Math.round(settings.guard.maxDeletionRatio * 100))
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            settings.guard.maxDeletionRatio = value / 100;
+            await save();
+          }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.deletedChars'))
+      .setDesc(t('settings.deletedChars.description'))
+      .addText((text) =>
+        text.setValue(String(settings.guard.maxDeletedChars)).onChange(async (value) => {
+          const parsed = Number.parseInt(value, 10);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            settings.guard.maxDeletedChars = parsed;
+            await save();
+          }
+        }),
+      );
+    new Setting(containerEl).setName(t('settings.confirmFrontmatter')).addToggle((toggle) =>
+      toggle.setValue(settings.guard.confirmFrontmatter).onChange(async (value) => {
+        settings.guard.confirmFrontmatter = value;
+        await save();
+      }),
+    );
+    new Setting(containerEl).setName(t('settings.confirmLinks')).addToggle((toggle) =>
+      toggle.setValue(settings.guard.confirmLinkRemoval).onChange(async (value) => {
+        settings.guard.confirmLinkRemoval = value;
+        await save();
+      }),
+    );
+
+    // Display
+    new Setting(containerEl).setName(t('settings.display')).setHeading();
+    new Setting(containerEl).setName(t('settings.showChanges')).addToggle((toggle) =>
       toggle.setValue(settings.showChanges).onChange(async (value) => {
         settings.showChanges = value;
         await save();
       }),
     );
-    new Setting(containerEl).setName('Kommentare ausgeklappt anzeigen').addToggle((toggle) =>
+    new Setting(containerEl).setName(t('settings.commentsExpanded')).addToggle((toggle) =>
       toggle.setValue(settings.commentsExpanded).onChange(async (value) => {
         settings.commentsExpanded = value;
         await save();
       }),
     );
-    new Setting(containerEl)
-      .setName('Ping-Dauer (Sekunden)')
-      .addSlider((slider) =>
-        slider
-          .setLimits(10, 600, 10)
-          .setValue(settings.pingSeconds)
-          .setDynamicTooltip()
-          .onChange(async (value) => {
-            settings.pingSeconds = value;
-            await save();
-          }),
-      );
-    new Setting(containerEl).setName('Name des Agenten').setDesc('Erscheint am Cursor und an Kommentaren.').addText((text) =>
-      text.setValue(settings.agentName).onChange(async (value) => {
-        settings.agentName = value.trim().slice(0, 30) || 'Agent';
-        await save();
-      }),
+    new Setting(containerEl).setName(t('settings.pingSeconds')).addSlider((slider) =>
+      slider
+        .setLimits(10, 600, 10)
+        .setValue(settings.pingSeconds)
+        .setDynamicTooltip()
+        .onChange(async (value) => {
+          settings.pingSeconds = value;
+          await save();
+        }),
     );
     new Setting(containerEl)
-      .setName('Ansicht folgt dem Agenten')
-      .setDesc('Scrollt offene Notizen zum Cursor des Agenten.')
+      .setName(t('settings.agentName'))
+      .setDesc(t('settings.agentName.description'))
+      .addText((text) =>
+        text.setValue(settings.agentName).onChange(async (value) => {
+          settings.agentName = value.trim().slice(0, 30) || t('common.agent');
+          await save();
+        }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.followAgent'))
+      .setDesc(t('settings.followAgent.description'))
       .addToggle((toggle) =>
         toggle.setValue(settings.followAgent).onChange(async (value) => {
           settings.followAgent = value;
@@ -199,8 +231,8 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(containerEl)
-      .setName('Schaltfläche „Fragen“ an Markierungen')
-      .setDesc('Zeigt neben markiertem Text eine Schaltfläche, die die Stelle an den Chat hängt. Alternativ: Rechtsklick → „Agent zu dieser Stelle fragen“ oder der Befehl dazu, dem du ein Tastenkürzel geben kannst.')
+      .setName(t('settings.selectionButton'))
+      .setDesc(t('settings.selectionButton.description'))
       .addToggle((toggle) =>
         toggle.setValue(settings.selectionButton).onChange(async (value) => {
           settings.selectionButton = value;
@@ -208,37 +240,117 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
 
-    new Setting(containerEl).setName('Daten').setHeading();
+    // Data
+    new Setting(containerEl).setName(t('settings.data')).setHeading();
+    new Setting(containerEl).setName(t('settings.cleanup')).addButton((buttonComponent) =>
+      buttonComponent.setButtonText(t('settings.cleanup.button')).onClick(async () => {
+        const orphans = this.services.sessions.all().filter((session) => !this.services.notes.getFile(session.originPath));
+        for (const session of orphans) {
+          await this.services.sessions.delete(session.id);
+        }
+        new Notice(t('settings.cleanup.done', { count: orphans.length }));
+      }),
+    );
     new Setting(containerEl)
-      .setName('Sitzungen gelöschter Notizen entfernen')
-      .addButton((buttonComponent) =>
-        buttonComponent.setButtonText('Aufräumen').onClick(async () => {
-          const orphans = this.services.sessions.all().filter((session) => !this.services.notes.getFile(session.originPath));
-          for (const session of orphans) {
-            await this.services.sessions.delete(session.id);
-          }
-          new Notice(`${orphans.length} Sitzung(en) entfernt.`);
-        }),
-      );
-    new Setting(containerEl)
-      .setName('Alle Sitzungen löschen')
-      .setDesc('Löscht Verläufe, Kommentare, Pings und Vorschläge. Notizen bleiben unverändert.')
+      .setName(t('settings.deleteAll'))
+      .setDesc(t('settings.deleteAll.description'))
       .addButton((buttonComponent) =>
         buttonComponent
-          .setButtonText('Alle löschen')
+          .setButtonText(t('settings.deleteAll.button'))
           .setWarning()
           .onClick(() => {
-            new ConfirmModal(this.app, 'Alle Sitzungen löschen?', 'Das lässt sich nicht rückgängig machen.', 'Alle löschen', () => {
+            new ConfirmModal(this.app, t('settings.deleteAll.confirmTitle'), t('settings.deleteAll.confirmText'), t('settings.deleteAll.button'), () => {
               void (async () => {
                 for (const session of this.services.sessions.all()) {
                   this.services.runner.stop(session.id);
                   await this.services.sessions.delete(session.id);
                 }
                 this.services.bridge.refreshAll();
-                new Notice('Alle Sitzungen gelöscht.');
+                new Notice(t('settings.deleteAll.done'));
               })();
             }).open();
           }),
+      );
+  }
+
+  private renderWeb(containerEl: HTMLElement, save: () => Promise<void>): void {
+    const web = this.services.settings().web;
+    new Setting(containerEl).setName(t('settings.web')).setHeading();
+    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.web.description') });
+    new Setting(containerEl)
+      .setName(t('settings.web.provider'))
+      .setDesc(t('settings.web.provider.description'))
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions({
+            duckduckgo: t('settings.web.provider.duckduckgo'),
+            searxng: t('settings.web.provider.searxng'),
+            brave: 'Brave Search API',
+            tavily: 'Tavily',
+            none: t('settings.web.provider.none'),
+          })
+          .setValue(web.provider)
+          .onChange(async (value) => {
+            web.provider = value as SearchProvider;
+            await save();
+            this.display();
+          }),
+      );
+    if (web.provider === 'searxng') {
+      new Setting(containerEl)
+        .setName(t('settings.web.searxng'))
+        .setDesc(t('settings.web.searxng.description'))
+        .addText((text) =>
+          text
+            .setPlaceholder('http://127.0.0.1:8888')
+            .setValue(web.searxngUrl)
+            .onChange(async (value) => {
+              web.searxngUrl = value.trim();
+              await save();
+            }),
+        );
+    }
+    if (web.provider === 'brave' || web.provider === 'tavily') {
+      new Setting(containerEl)
+        .setName(t('settings.web.key'))
+        .setDesc(t('settings.web.key.description'))
+        .addComponent((el) =>
+          new SecretComponent(this.app, el).setValue(web.apiKeySecret).onChange(async (value) => {
+            web.apiKeySecret = value ?? '';
+            await save();
+          }),
+        );
+    }
+    new Setting(containerEl).setName(t('settings.web.maxResults')).addSlider((slider) =>
+      slider
+        .setLimits(1, 10, 1)
+        .setValue(web.maxResults)
+        .setDynamicTooltip()
+        .onChange(async (value) => {
+          web.maxResults = value;
+          await save();
+        }),
+    );
+    new Setting(containerEl)
+      .setName(t('settings.web.maxPageChars'))
+      .setDesc(t('settings.web.maxPageChars.description'))
+      .addText((text) =>
+        text.setValue(String(web.maxPageChars)).onChange(async (value) => {
+          const parsed = Number.parseInt(value, 10);
+          if (Number.isFinite(parsed) && parsed >= 1000) {
+            web.maxPageChars = Math.min(parsed, 100_000);
+            await save();
+          }
+        }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.web.default'))
+      .setDesc(t('settings.web.default.description'))
+      .addToggle((toggle) =>
+        toggle.setValue(web.enabledByDefault).onChange(async (value) => {
+          web.enabledByDefault = value;
+          await save();
+        }),
       );
   }
 
@@ -248,46 +360,45 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     const card = containerEl.createEl('details', { cls: 'sa-settings-profile' });
     const summary = card.createEl('summary');
     summary.createSpan({ cls: 'sa-settings-profile__name', text: profile.name });
-    summary.createSpan({ cls: 'sa-badge sa-badge--neutral', text: profile.kind === 'anthropic' ? 'Anthropic' : 'OpenAI-kompatibel' });
+    summary.createSpan({ cls: 'sa-badge sa-badge--neutral', text: profile.kind === 'anthropic' ? 'Anthropic' : t('settings.profile.openai') });
     if (isDefault) {
-      summary.createSpan({ cls: 'sa-badge sa-badge--agent', text: 'Standard' });
+      summary.createSpan({ cls: 'sa-badge sa-badge--agent', text: t('settings.profile.default') });
     }
 
-    new Setting(card).setName('Name').addText((text) =>
+    new Setting(card).setName(t('settings.profile.name')).addText((text) =>
       text.setValue(profile.name).onChange(async (value) => {
-        profile.name = value.trim() || 'Profil';
+        profile.name = value.trim() || t('settings.profile.fallbackName');
         await save();
       }),
     );
-    new Setting(card)
-      .setName('Schnittstelle')
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOptions({ 'openai-compatible': 'OpenAI-kompatibel (llama.cpp, OpenRouter, Strata, …)', anthropic: 'Anthropic Messages API' })
-          .setValue(profile.kind)
-          .onChange(async (value) => {
-            profile.kind = value as ProviderKind;
-            await save();
-            this.display();
-          }),
-      );
+    new Setting(card).setName(t('settings.profile.kind')).addDropdown((dropdown) =>
+      dropdown
+        .addOptions({ 'openai-compatible': t('settings.profile.kind.openai'), anthropic: t('settings.profile.kind.anthropic') })
+        .setValue(profile.kind)
+        .onChange(async (value) => {
+          profile.kind = value as ProviderKind;
+          await save();
+          this.display();
+        }),
+    );
     const urlSetting = new Setting(card)
-      .setName('Basis-URL')
-      .setDesc(profile.kind === 'anthropic' ? 'Standard: https://api.anthropic.com' : 'Endpunkt mit /v1, z. B. http://127.0.0.1:8080/v1 (llama-server).')
+      .setName(t('settings.profile.url'))
+      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.url.anthropic') : t('settings.profile.url.openai'))
       .addText((text) =>
         text.setValue(profile.baseUrl).onChange(async (value) => {
           profile.baseUrl = value.trim();
           urlSetting.descEl.toggleClass('mod-warning', isInsecureRemote(profile.baseUrl));
+          this.services.runner.resetContextWindows();
           await save();
         }),
       );
     if (isInsecureRemote(profile.baseUrl)) {
       urlSetting.descEl.addClass('mod-warning');
-      urlSetting.setDesc('Achtung: unverschlüsselte Verbindung zu einem entfernten Server. Notizinhalte und Schlüssel wären mitlesbar.');
+      urlSetting.setDesc(t('settings.profile.url.insecure'));
     }
     new Setting(card)
-      .setName('Modell')
-      .setDesc(profile.kind === 'anthropic' ? 'Z. B. claude-opus-5-5 oder claude-sonnet-5-5.' : 'Bei llama.cpp kann das Feld leer bleiben; bei OpenRouter z. B. „anbieter/modell“.')
+      .setName(t('settings.profile.model'))
+      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.model.anthropic') : t('settings.profile.model.openai'))
       .addText((text) =>
         text.setValue(profile.model).onChange(async (value) => {
           profile.model = value.trim();
@@ -295,15 +406,15 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
     new Setting(card)
-      .setName('API-Schlüssel')
-      .setDesc('Wähle oder erstelle einen Eintrag im Schlüsselbund. Leer lassen, wenn der Server keinen Schlüssel braucht.')
+      .setName(t('settings.profile.key'))
+      .setDesc(t('settings.profile.key.description'))
       .addComponent((el) =>
         new SecretComponent(this.app, el).setValue(profile.apiKeySecret).onChange(async (value) => {
           profile.apiKeySecret = value ?? '';
           await save();
         }),
       );
-    new Setting(card).setName('Max. Ausgabe-Tokens').addText((text) =>
+    new Setting(card).setName(t('settings.profile.maxTokens')).addText((text) =>
       text.setValue(String(profile.maxTokens)).onChange(async (value) => {
         const parsed = Number.parseInt(value, 10);
         if (Number.isFinite(parsed) && parsed >= 256) {
@@ -312,11 +423,61 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }
       }),
     );
+    const contextSetting = new Setting(card)
+      .setName(t('settings.profile.context'))
+      .setDesc(t('settings.profile.context.description'))
+      .addText((text) =>
+        text
+          .setPlaceholder(t('settings.profile.context.auto'))
+          .setValue(profile.contextWindow > 0 ? String(profile.contextWindow) : '')
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value.replace(/[.\s_,]/g, ''), 10);
+            profile.contextWindow = Number.isFinite(parsed) && parsed >= 512 ? parsed : 0;
+            this.services.runner.resetContextWindows();
+            await save();
+          }),
+      )
+      .addExtraButton((extra) =>
+        extra
+          .setIcon('scan-search')
+          .setTooltip(t('settings.profile.context.detect'))
+          .onClick(async () => {
+            const size = await createProvider(this.app, profile, false)
+              .contextWindow()
+              .catch(() => null);
+            const message = size ? t('settings.profile.context.detected', { size: formatNumber(size) }) : t('settings.profile.context.unknown');
+            new Notice(message);
+            contextSetting.setDesc(`${t('settings.profile.context.description')} ${message}`);
+          }),
+      );
+    new Setting(card)
+      .setName(t('settings.profile.prune'))
+      .setDesc(t('settings.profile.prune.description'))
+      .addToggle((toggle) =>
+        toggle.setValue(profile.pruneOldNotes).onChange(async (value) => {
+          profile.pruneOldNotes = value;
+          await save();
+        }),
+      );
+
+    new Setting(card)
+      .setName(t('settings.profile.effort'))
+      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.effort.description') : t('settings.profile.effort.descriptionOpenai'))
+      .addDropdown((dropdown) => {
+        dropdown.addOption('default', t('settings.profile.effort.default'));
+        for (const level of effortLevels(profile.kind)) {
+          dropdown.addOption(level, t(EFFORT_KEYS[level]));
+        }
+        dropdown.setValue(effectiveEffort(profile.kind, profile.effort)).onChange(async (value) => {
+          profile.effort = value as EffortSetting;
+          await save();
+        });
+      });
 
     if (profile.kind === 'openai-compatible') {
       new Setting(card)
-        .setName('Temperatur')
-        .setDesc('Leer lassen für den Standard des Servers.')
+        .setName(t('settings.profile.temperature'))
+        .setDesc(t('settings.profile.temperature.description'))
         .addText((text) =>
           text.setValue(profile.temperature === null ? '' : String(profile.temperature)).onChange(async (value) => {
             const trimmed = value.trim().replace(',', '.');
@@ -326,11 +487,11 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           }),
         );
       new Setting(card)
-        .setName('Werkzeugaufrufe')
-        .setDesc('„Nativ“ nutzt Function Calling (llama-server mit --jinja). „JSON im Text“ ist ein Ersatz für Modelle ohne Werkzeugunterstützung.')
+        .setName(t('settings.profile.tools'))
+        .setDesc(t('settings.profile.tools.description'))
         .addDropdown((dropdown) =>
           dropdown
-            .addOptions({ native: 'Nativ', json: 'JSON im Text' })
+            .addOptions({ native: t('settings.profile.tools.native'), json: t('settings.profile.tools.json') })
             .setValue(profile.toolMode)
             .onChange(async (value) => {
               profile.toolMode = value as ToolMode;
@@ -339,23 +500,20 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         );
     } else {
       new Setting(card)
-        .setName('Denkaufwand (effort)')
-        .setDesc('Mehr Aufwand = gründlicher, aber langsamer und teurer.')
-        .addDropdown((dropdown) =>
-          dropdown
-            .addOptions({ default: 'Modell-Standard', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximal' })
-            .setValue(profile.effort)
-            .onChange(async (value) => {
-              profile.effort = value as EffortSetting;
-              await save();
-            }),
-        );
-      new Setting(card)
-        .setName('Ersatzmodell bei Ablehnung')
-        .setDesc('Lehnt das Modell eine Anfrage aus Sicherheitsgründen ab, versucht die API es automatisch mit einem Ersatzmodell (nur api.anthropic.com).')
+        .setName(t('settings.profile.fallback'))
+        .setDesc(t('settings.profile.fallback.description'))
         .addToggle((toggle) =>
           toggle.setValue(profile.refusalFallback).onChange(async (value) => {
             profile.refusalFallback = value;
+            await save();
+          }),
+        );
+      new Setting(card)
+        .setName(t('settings.profile.nativeWeb'))
+        .setDesc(t('settings.profile.nativeWeb.description'))
+        .addToggle((toggle) =>
+          toggle.setValue(profile.nativeWebSearch).onChange(async (value) => {
+            profile.nativeWebSearch = value;
             await save();
           }),
         );
@@ -364,7 +522,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     const actions = new Setting(card);
     if (!isDefault) {
       actions.addButton((buttonComponent) =>
-        buttonComponent.setButtonText('Als Standard').onClick(async () => {
+        buttonComponent.setButtonText(t('settings.profile.makeDefault')).onClick(async () => {
           settings.defaultProfileId = profile.id;
           await save();
           this.display();
@@ -372,10 +530,10 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       );
     }
     actions.addButton((buttonComponent) =>
-      buttonComponent.setButtonText('Verbindung testen').onClick(async () => {
+      buttonComponent.setButtonText(t('settings.profile.test')).onClick(async () => {
         buttonComponent.setDisabled(true);
         try {
-          const provider = createProvider(this.app, profile);
+          const provider = createProvider(this.app, profile, false);
           const result = await provider.complete({
             system: 'You are a connection test. Reply with the single word OK.',
             history: [{ id: 'test', createdAt: Date.now(), role: 'user', text: 'Connection test', context: '', embeddedPaths: [] }],
@@ -383,9 +541,9 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
             epoch: 0,
             handles: {},
           });
-          new Notice(`Verbindung zu „${profile.name}“ funktioniert. Antwort: ${result.text.slice(0, 60) || '(leer)'}`);
+          new Notice(t('settings.profile.test.ok', { name: profile.name, reply: result.text.slice(0, 60) || t('settings.profile.test.empty') }));
         } catch (error) {
-          new Notice(error instanceof Error ? error.message : 'Verbindung fehlgeschlagen.', 8000);
+          new Notice(error instanceof Error ? error.message : t('settings.profile.test.failed'), 8000);
         } finally {
           buttonComponent.setDisabled(false);
         }
@@ -394,7 +552,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     if (settings.profiles.length > 1) {
       actions.addButton((buttonComponent) =>
         buttonComponent
-          .setButtonText('Löschen')
+          .setButtonText(t('settings.profile.delete'))
           .setWarning()
           .onClick(async () => {
             settings.profiles = settings.profiles.filter((p) => p.id !== profile.id);

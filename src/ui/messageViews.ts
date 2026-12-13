@@ -1,8 +1,10 @@
 import { MarkdownRenderer, type Component } from 'obsidian';
 import { sanitizeChatMarkdown } from '../core/markdownSafety';
+import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
-import type { AssistantMessage, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, Session, ToolMessage, UserMessage } from '../types';
+import { formatDuration, formatNumber, formatTokens, t } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
+import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, ResearchItem, Session, ToolMessage, UserMessage, WebLink } from '../types';
 import { badge, button, formatTime, icon, noteTitle } from './dom';
 
 /** Context passed to the message renderers. */
@@ -13,22 +15,25 @@ export interface MessageRenderContext {
   session: Session;
   /** Owner of rendered Markdown children. */
   component: Component;
+  /** Statistics of the model calls behind each visible answer. */
+  stats: Map<string, CallStats[]>;
 }
 
 /**
  * Computes a key that changes whenever a message must be re-rendered.
  *
+ * @param ctx - Render context.
  * @param message - Chat message.
  * @returns Render key.
  */
-export function messageKey(message: ChatMessage): string {
+export function messageKey(ctx: MessageRenderContext, message: ChatMessage): string {
   switch (message.role) {
     case 'user':
       return `u:${message.text.length}`;
     case 'assistant':
-      return `a:${message.text.length}`;
+      return `a:${message.text.length}:${message.research?.length ?? 0}:${ctx.services.settings().showStats ? ctx.stats.get(message.id)?.length ?? 0 : '-'}`;
     case 'tool':
-      return `t:${message.summary}:${message.isError}`;
+      return `t:${message.summary}:${message.isError}:${toolState(ctx, message)}`;
     case 'event':
       return `e:${message.text}`;
     case 'consent':
@@ -58,14 +63,51 @@ export function renderMessage(ctx: MessageRenderContext, message: ChatMessage): 
   }
 }
 
+/**
+ * Renders model-written Markdown safely into an element.
+ *
+ * @param ctx - Render context.
+ * @param markdown - Untrusted Markdown.
+ * @param el - Target element (emptied first).
+ * @param component - Owner of the rendered children.
+ * @returns Resolves when rendering finished.
+ */
+export async function renderChatMarkdown(ctx: Pick<MessageRenderContext, 'services' | 'session'>, markdown: string, el: HTMLElement, component: Component): Promise<void> {
+  el.empty();
+  await MarkdownRenderer.render(ctx.services.app, sanitizeChatMarkdown(markdown), el, ctx.session.originPath, component);
+  // Defense in depth: drop anything that could load remote content.
+  el.querySelectorAll('img, iframe, video, audio, object, embed, script, link, style').forEach((node) => node.remove());
+  el.querySelectorAll('a.external-link').forEach((anchor) => {
+    anchor.setAttribute('rel', 'noopener noreferrer');
+    anchor.setAttribute('target', '_blank');
+  });
+}
+
+/**
+ * Opens internal links of rendered chat Markdown in Obsidian.
+ *
+ * @param ctx - Render context.
+ * @param body - Element with rendered Markdown.
+ */
+export function wireInternalLinks(ctx: Pick<MessageRenderContext, 'services' | 'session'>, body: HTMLElement): void {
+  body.addEventListener('click', (event) => {
+    const target = event.target instanceof HTMLElement ? event.target.closest('a.internal-link') : null;
+    if (target instanceof HTMLAnchorElement) {
+      event.preventDefault();
+      const href = target.getAttribute('data-href') ?? target.getAttribute('href') ?? '';
+      void ctx.services.app.workspace.openLinkText(href, ctx.session.originPath, false);
+    }
+  });
+}
+
 function renderUser(ctx: MessageRenderContext, message: UserMessage): HTMLElement {
   const el = createDiv({ cls: 'sa-msg sa-msg--user' });
   if (message.references && message.references.length > 0) {
-    const list = el.createDiv({ cls: 'sa-msg__refs', attr: { role: 'list', 'aria-label': 'Angehängte Stellen' } });
+    const list = el.createDiv({ cls: 'sa-msg__refs', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
     for (const reference of message.references) {
-      const chip = list.createEl('button', { cls: 'sa-chip sa-chip--compact', attr: { type: 'button', role: 'listitem', title: 'In der Notiz zeigen' } });
+      const chip = list.createEl('button', { cls: 'sa-chip sa-chip--compact', attr: { type: 'button', role: 'listitem', title: t('common.showInNote') } });
       icon(chip, 'text-quote', 'sa-chip__icon');
-      chip.createSpan({ cls: 'sa-chip__text', text: `„${shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 60)}“` });
+      chip.createSpan({ cls: 'sa-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 60) }) });
       if (reference.path !== ctx.session.originPath) {
         chip.createSpan({ cls: 'sa-chip__meta', text: noteTitle(reference.path) });
       }
@@ -80,41 +122,194 @@ function renderUser(ctx: MessageRenderContext, message: UserMessage): HTMLElemen
 }
 
 function renderAssistant(ctx: MessageRenderContext, message: AssistantMessage): HTMLElement | null {
-  if (!message.text.trim()) {
+  const research = message.research ?? [];
+  if (!message.text.trim() && research.length === 0) {
     return null;
   }
   const el = createDiv({ cls: 'sa-msg sa-msg--assistant' });
-  const header = el.createDiv({ cls: 'sa-msg__header' });
-  icon(header, 'bot', 'sa-msg__avatar');
-  header.createSpan({ cls: 'sa-msg__author', text: ctx.services.settings().agentName || 'Agent' });
-  header.createSpan({ cls: 'sa-msg__time', text: formatTime(message.createdAt) });
-  const body = el.createDiv({ cls: 'sa-msg__body markdown-rendered' });
-  void MarkdownRenderer.render(ctx.services.app, sanitizeChatMarkdown(message.text), body, ctx.session.originPath, ctx.component).then(() => {
-    // Defense in depth: drop anything that could load remote content.
-    body.querySelectorAll('img, iframe, video, audio, object, embed, script').forEach((node) => node.remove());
-  });
-  body.addEventListener('click', (event) => {
-    const target = event.target instanceof HTMLElement ? event.target.closest('a.internal-link') : null;
-    if (target instanceof HTMLAnchorElement) {
-      event.preventDefault();
-      const href = target.getAttribute('data-href') ?? target.getAttribute('href') ?? '';
-      void ctx.services.app.workspace.openLinkText(href, ctx.session.originPath, false);
+  if (research.length > 0) {
+    renderResearch(el, research);
+  }
+  if (message.text.trim()) {
+    const header = el.createDiv({ cls: 'sa-msg__header' });
+    icon(header, 'bot', 'sa-msg__avatar');
+    header.createSpan({ cls: 'sa-msg__author', text: ctx.services.settings().agentName || t('common.agent') });
+    header.createSpan({ cls: 'sa-msg__time', text: formatTime(message.createdAt) });
+    const body = el.createDiv({ cls: 'sa-msg__body markdown-rendered' });
+    void renderChatMarkdown(ctx, message.text, body, ctx.component);
+    wireInternalLinks(ctx, body);
+    const calls = ctx.stats.get(message.id);
+    if (ctx.services.settings().showStats && calls && calls.length > 0) {
+      renderStats(el, calls);
     }
-  });
+  }
   return el;
 }
 
+function renderResearch(parent: HTMLElement, items: ResearchItem[]): void {
+  const details = parent.createEl('details', { cls: 'sa-research' });
+  const summary = details.createEl('summary', { cls: 'sa-research__summary' });
+  icon(summary, 'globe', 'sa-research__icon');
+  const searches = items.filter((item) => item.kind === 'search').length;
+  const pages = items.filter((item) => item.kind === 'fetch').length;
+  summary.createSpan({ text: t('research.summary', { searches, pages }) });
+  const list = details.createDiv({ cls: 'sa-research__list' });
+  for (const item of items) {
+    const row = list.createDiv({ cls: `sa-research__item${item.error ? ' is-error' : ''}` });
+    icon(row, item.kind === 'search' ? 'search' : 'file-text', 'sa-research__item-icon');
+    const main = row.createDiv({ cls: 'sa-research__main' });
+    if (item.kind === 'search') {
+      main.createDiv({ cls: 'sa-research__query', text: t('common.quoted', { text: item.query ?? '' }) });
+    }
+    if (item.error) {
+      main.createDiv({ cls: 'sa-research__error', text: t('research.failed', { code: item.error }) });
+    }
+    renderLinks(main, item.kind === 'fetch' && item.results.length === 0 && item.url ? [{ title: item.url, url: item.url }] : item.results);
+  }
+}
+
+/**
+ * Renders a list of web links that open in the browser.
+ *
+ * @param parent - Container.
+ * @param links - Links with http(s) URLs; others are skipped.
+ */
+export function renderLinks(parent: HTMLElement, links: WebLink[]): void {
+  if (links.length === 0) {
+    return;
+  }
+  const list = parent.createEl('ul', { cls: 'sa-links' });
+  for (const link of links) {
+    let url: URL;
+    try {
+      url = new URL(link.url);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+      continue;
+    }
+    const item = list.createEl('li', { cls: 'sa-links__item' });
+    const anchor = item.createEl('a', {
+      cls: 'sa-links__link external-link',
+      text: shorten(link.title || link.url, 90),
+      attr: { href: url.toString(), target: '_blank', rel: 'noopener noreferrer', title: url.toString() },
+    });
+    anchor.addEventListener('click', (event) => event.stopPropagation());
+    item.createSpan({ cls: 'sa-links__host', text: url.hostname.replace(/^www\./, '') });
+  }
+}
+
+function renderStats(parent: HTMLElement, calls: CallStats[]): void {
+  const summary = summarizeStats(calls);
+  const details = parent.createEl('details', { cls: 'sa-stats' });
+  const line = details.createEl('summary', { cls: 'sa-stats__summary', attr: { 'aria-label': t('stats.aria') } });
+  const part = (iconName: string, text: string, title: string): void => {
+    const span = line.createSpan({ cls: 'sa-stats__part', attr: { title } });
+    icon(span, iconName, 'sa-stats__icon');
+    span.createSpan({ text });
+  };
+  if (summary.tokensPerSecond !== null) {
+    part('gauge', t('stats.tps', { value: formatNumber(summary.tokensPerSecond, 1) }), t('stats.tpsTitle'));
+  }
+  if (summary.prefillMs !== null) {
+    part('timer', t('stats.prefill', { value: formatDuration(summary.prefillMs) }), t('stats.prefillTitle'));
+  }
+  if (summary.cacheRatio !== null) {
+    part('database-zap', t('stats.cache', { value: formatNumber(summary.cacheRatio * 100) }), t('stats.cacheTitle', { cached: formatTokens(summary.cachedTokens ?? 0), total: formatTokens(summary.inputTokens ?? 0) }));
+  }
+  if (summary.outputTokens !== null) {
+    part('arrow-down-to-line', t('stats.output', { value: formatTokens(summary.outputTokens) }), t('stats.outputTitle'));
+  }
+  if (line.childElementCount === 0) {
+    part('clock', formatDuration(summary.durationMs), t('stats.durationTitle'));
+  }
+
+  const table = details.createEl('table', { cls: 'sa-stats__table' });
+  const head = table.createEl('thead').createEl('tr');
+  for (const label of [t('stats.col.call'), t('stats.col.input'), t('stats.col.cached'), t('stats.col.output'), t('stats.col.prefill'), t('stats.col.speed'), t('stats.col.total')]) {
+    head.createEl('th', { text: label, attr: { scope: 'col' } });
+  }
+  const body = table.createEl('tbody');
+  const dash = '–';
+  calls.forEach((stats, index) => {
+    const row = body.createEl('tr');
+    row.createEl('td', { text: String(index + 1) });
+    row.createEl('td', { text: stats.inputTokens !== null ? formatNumber(stats.inputTokens) : dash });
+    row.createEl('td', { text: stats.cachedTokens !== null ? formatNumber(stats.cachedTokens) : dash });
+    row.createEl('td', { text: stats.outputTokens !== null ? formatNumber(stats.outputTokens) : dash });
+    const prefill = stats.prefillMs !== null ? formatDuration(stats.prefillMs) + (stats.prefillSource === 'ttft' ? '*' : '') : dash;
+    row.createEl('td', { text: prefill });
+    row.createEl('td', { text: stats.tokensPerSecond !== null ? formatNumber(stats.tokensPerSecond, 1) : dash });
+    row.createEl('td', { text: formatDuration(stats.durationMs) });
+  });
+  if (calls.some((stats) => stats.prefillSource === 'ttft')) {
+    details.createDiv({ cls: 'sa-stats__note', text: t('stats.ttftNote') });
+  }
+  if (calls.some((stats) => !stats.streamed)) {
+    details.createDiv({ cls: 'sa-stats__note', text: t('stats.bufferedNote') });
+  }
+}
+
+/** State of the annotations a tool line refers to, so the line re-renders when the user decides. */
+function toolState(ctx: MessageRenderContext, message: ToolMessage): string {
+  const id = message.target?.annotationId;
+  if (!id) {
+    return '';
+  }
+  const owned = ctx.services.annotations.find(id);
+  if (!owned) {
+    return 'gone';
+  }
+  const annotation = owned.annotation;
+  if (annotation.kind === 'suggestion') {
+    const status = ctx.services.annotations.batchStatus(annotation.batchId);
+    return `s${status.pending}/${status.accepted}/${status.rejected}/${status.outdated}`;
+  }
+  return annotation.kind === 'change' || annotation.kind === 'comment' ? annotation.status : '';
+}
+
 function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElement {
-  const el = createDiv({ cls: `sa-activity${message.isError ? ' is-error' : ''}` });
+  const wrapper = createDiv({ cls: `sa-activity-wrap${message.isError ? ' is-error' : ''}` });
+  const el = wrapper.createDiv({ cls: `sa-activity${message.isError ? ' is-error' : ''}` });
   icon(el, message.icon || 'wrench', 'sa-activity__icon');
   el.createSpan({ cls: 'sa-activity__text', text: message.summary });
   const target = message.target;
+  const owned = target?.annotationId ? ctx.services.annotations.find(target.annotationId) : null;
+  if (owned && owned.annotation.kind === 'suggestion') {
+    const batchId = owned.annotation.batchId;
+    const status = ctx.services.annotations.batchStatus(batchId);
+    if (status.pending > 0) {
+      const actions = el.createDiv({ cls: 'sa-activity__actions' });
+      const many = status.pending > 1;
+      button(actions, { icon: 'check', label: many ? t('activity.acceptAll', { count: status.pending }) : t('activity.accept'), variant: 'accept', cls: 'sa-btn--small' }, () => {
+        void ctx.services.annotations.acceptBatch(batchId);
+      });
+      button(actions, { icon: 'x', ariaLabel: many ? t('activity.rejectAll') : t('activity.reject'), title: many ? t('activity.rejectAll') : t('activity.reject'), variant: 'reject', cls: 'sa-btn--small' }, () => {
+        ctx.services.annotations.rejectBatch(batchId);
+      });
+    } else if (status.accepted > 0 || status.rejected > 0) {
+      const text = status.rejected === 0 ? t('activity.accepted') : status.accepted === 0 ? t('activity.rejected') : t('activity.partly', { accepted: status.accepted, rejected: status.rejected });
+      badge(el, text, status.rejected === 0 ? 'success' : status.accepted === 0 ? 'neutral' : 'warning');
+    }
+  } else if (owned && owned.annotation.kind === 'change' && owned.annotation.status !== 'open') {
+    badge(el, owned.annotation.status === 'reverted' ? t('activity.reverted') : t('activity.kept'), 'neutral');
+  }
   if (target) {
-    button(el, { icon: 'arrow-up-right', ariaLabel: 'In der Notiz zeigen', variant: 'ghost', cls: 'sa-activity__jump', title: 'In der Notiz zeigen' }, () => {
+    button(el, { icon: 'arrow-up-right', ariaLabel: t('common.showInNote'), variant: 'ghost', cls: 'sa-activity__jump', title: t('common.showInNote') }, () => {
       void ctx.services.bridge.reveal(target);
     });
   }
-  return el;
+  if (message.links && message.links.length > 0) {
+    if (message.links.length === 1) {
+      renderLinks(wrapper, message.links);
+    } else {
+      const details = wrapper.createEl('details', { cls: 'sa-activity__links' });
+      details.createEl('summary', { text: t('activity.results', { count: message.links.length }) });
+      renderLinks(details, message.links);
+    }
+  }
+  return wrapper;
 }
 
 function renderEvent(message: EventMessage): HTMLElement {
@@ -126,18 +321,27 @@ function renderEvent(message: EventMessage): HTMLElement {
 
 function statusText(message: ConsentMessage): { text: string; tone: string; icon: string } {
   switch (message.status) {
-    case 'granted-read':
-      return { text: 'Freigegeben: nur lesen', tone: 'success', icon: 'eye' };
-    case 'granted-write':
-      return { text: 'Freigegeben: lesen & bearbeiten', tone: 'success', icon: 'pencil' };
+    case 'granted':
+      return { text: t('consent.status.granted'), tone: 'success', icon: 'check' };
     case 'approved':
-      return { text: 'Zugelassen', tone: 'warning', icon: 'check' };
+      return { text: t('consent.status.approved'), tone: 'warning', icon: 'check' };
     case 'denied':
-      return { text: 'Abgelehnt', tone: 'neutral', icon: 'x' };
+      return { text: t('consent.status.denied'), tone: 'neutral', icon: 'x' };
     case 'cancelled':
-      return { text: 'Abgebrochen', tone: 'neutral', icon: 'circle-slash' };
+      return { text: t('consent.status.cancelled'), tone: 'neutral', icon: 'circle-slash' };
     default:
-      return { text: 'Wartet auf deine Entscheidung', tone: 'agent', icon: 'hourglass' };
+      return { text: t('consent.status.pending'), tone: 'agent', icon: 'hourglass' };
+  }
+}
+
+function modeHint(session: Session): string {
+  switch (session.mode) {
+    case 'feedback':
+      return t('consent.mode.feedback');
+    case 'propose':
+      return t('consent.mode.propose');
+    case 'edit':
+      return t('consent.mode.edit');
   }
 }
 
@@ -150,50 +354,44 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
 
   if (message.kind === 'origin') {
     icon(header, 'shield-check', 'sa-consent__icon');
-    header.createSpan({ cls: 'sa-consent__title', text: 'Notiz für den Agenten freigeben?' });
+    header.createSpan({ cls: 'sa-consent__title', text: t('consent.origin.title') });
     const text = el.createDiv({ cls: 'sa-consent__text' });
-    text.appendText('Der Agent erhält Zugriff auf ');
+    text.appendText(t('consent.origin.before'));
     text.createEl('strong', { text: title });
-    text.appendText(' – und nur darauf. Weitere Notizen gibst du einzeln frei.');
+    text.appendText(t('consent.origin.after'));
+    el.createDiv({ cls: 'sa-consent__reason', text: modeHint(ctx.session) });
     if (pending) {
       const actions = el.createDiv({ cls: 'sa-consent__actions' });
-      const readFirst = ctx.session.mode === 'feedback';
-      button(actions, { label: 'Lesen & bearbeiten', icon: 'pencil', variant: readFirst ? 'secondary' : 'primary' }, () => decide('granted-write'));
-      button(actions, { label: 'Nur lesen', icon: 'eye', variant: readFirst ? 'primary' : 'secondary' }, () => decide('granted-read'));
-      button(actions, { label: 'Abbrechen', variant: 'ghost' }, () => decide('cancelled'));
+      button(actions, { label: t('consent.share'), icon: 'shield-check', variant: 'primary' }, () => decide('granted'));
+      button(actions, { label: t('common.cancel'), variant: 'ghost' }, () => decide('cancelled'));
     }
   } else if (message.kind === 'link') {
     icon(header, 'link', 'sa-consent__icon');
-    header.createSpan({ cls: 'sa-consent__title', text: 'Zugriff auf verlinkte Notiz?' });
+    header.createSpan({ cls: 'sa-consent__title', text: t('consent.link.title') });
     const text = el.createDiv({ cls: 'sa-consent__text' });
-    text.appendText('Der Agent möchte ');
+    text.appendText(t('consent.link.before'));
     text.createEl('strong', { text: title });
-    text.appendText(message.requestedAccess === 'write' ? ' lesen und bearbeiten' : ' lesen');
-    if (message.fromPath) {
-      text.appendText(` (verlinkt in „${noteTitle(message.fromPath)}“)`);
-    }
-    text.appendText('.');
+    text.appendText(message.fromPath ? t('consent.link.from', { from: noteTitle(message.fromPath) }) : t('consent.link.after'));
     if (message.reason) {
       el.createDiv({ cls: 'sa-consent__reason', text: message.reason });
     }
-    button(el, { label: 'Notiz selbst ansehen', icon: 'file-search', variant: 'ghost', cls: 'sa-consent__peek' }, () => {
+    el.createDiv({ cls: 'sa-consent__hint', text: modeHint(ctx.session) });
+    button(el, { label: t('consent.link.peek'), icon: 'file-search', variant: 'ghost', cls: 'sa-consent__peek' }, () => {
       void ctx.services.app.workspace.openLinkText(message.path, '', 'tab');
     });
     if (pending) {
       const actions = el.createDiv({ cls: 'sa-consent__actions' });
-      const wantsWrite = message.requestedAccess === 'write';
-      button(actions, { label: 'Nur lesen', icon: 'eye', variant: wantsWrite ? 'secondary' : 'primary' }, () => decide('granted-read'));
-      button(actions, { label: 'Lesen & bearbeiten', icon: 'pencil', variant: wantsWrite ? 'primary' : 'secondary' }, () => decide('granted-write'));
-      button(actions, { label: 'Ablehnen', icon: 'x', variant: 'ghost' }, () => decide('denied'));
+      button(actions, { label: t('consent.share'), icon: 'shield-check', variant: 'primary' }, () => decide('granted'));
+      button(actions, { label: t('consent.decline'), icon: 'x', variant: 'ghost' }, () => decide('denied'));
     }
   } else if (message.edit) {
     const edit = message.edit;
     icon(header, 'triangle-alert', 'sa-consent__icon sa-consent__icon--warning');
-    header.createSpan({ cls: 'sa-consent__title', text: 'Riskante Änderung bestätigen' });
+    header.createSpan({ cls: 'sa-consent__title', text: t('consent.risky.title') });
     const text = el.createDiv({ cls: 'sa-consent__text' });
-    text.appendText('Der Agent möchte ');
+    text.appendText(t('consent.risky.before'));
     text.createEl('strong', { text: noteTitle(edit.path) });
-    text.appendText(' so ändern, dass eine Bestätigung nötig ist:');
+    text.appendText(ctx.session.mode === 'propose' ? t('consent.risky.afterPropose') : t('consent.risky.afterEdit'));
     const list = el.createEl('ul', { cls: 'sa-consent__reasons' });
     for (const reason of edit.reasons) {
       list.createEl('li', { text: reason });
@@ -202,18 +400,18 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
       el.createDiv({ cls: 'sa-consent__reason', text: edit.summary });
     }
     const details = el.createEl('details', { cls: 'sa-diff' });
-    details.createEl('summary', { text: `${edit.hunks.length} ${edit.hunks.length === 1 ? 'Ersetzung' : 'Ersetzungen'} ansehen` });
+    details.createEl('summary', { text: t('consent.risky.hunks', { count: edit.hunks.length }) });
     for (const hunk of edit.hunks) {
       const block = details.createDiv({ cls: 'sa-diff__hunk' });
       if (hunk.oldText) {
         block.createDiv({ cls: 'sa-diff__line sa-diff__line--delete', text: shorten(hunk.oldText, 1200) });
       }
-      block.createDiv({ cls: 'sa-diff__line sa-diff__line--insert', text: hunk.newText ? shorten(hunk.newText, 1200) : '(nichts)' });
+      block.createDiv({ cls: 'sa-diff__line sa-diff__line--insert', text: hunk.newText ? shorten(hunk.newText, 1200) : t('consent.risky.nothing') });
     }
     if (pending) {
       const actions = el.createDiv({ cls: 'sa-consent__actions' });
-      button(actions, { label: 'Ablehnen', icon: 'x', variant: 'primary' }, () => decide('denied'));
-      button(actions, { label: 'Trotzdem zulassen', icon: 'check', variant: 'danger' }, () => decide('approved'));
+      button(actions, { label: t('consent.decline'), icon: 'x', variant: 'primary' }, () => decide('denied'));
+      button(actions, { label: t('consent.risky.allow'), icon: 'check', variant: 'danger' }, () => decide('approved'));
     }
   }
 

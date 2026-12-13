@@ -1,5 +1,7 @@
 import type { GuardSettings } from './core/editValidator';
-import type { SessionMode } from './types';
+import type { EffortSetting, SessionMode } from './types';
+
+export type { EffortSetting };
 
 /** API family a provider profile speaks. */
 export type ProviderKind = 'openai-compatible' | 'anthropic';
@@ -7,8 +9,9 @@ export type ProviderKind = 'openai-compatible' | 'anthropic';
 /** How tools are offered to the model. */
 export type ToolMode = 'native' | 'json';
 
-/** Effort setting for Anthropic models; `default` sends nothing. */
-export type EffortSetting = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Search backend used by the plugin's own web tools. */
+export type SearchProvider = 'none' | 'duckduckgo' | 'searxng' | 'brave' | 'tavily';
 
 /**
  * A configured model endpoint. API keys are not stored here but in
@@ -23,7 +26,7 @@ export interface ProviderProfile {
   kind: ProviderKind;
   /** Base URL, e.g. `http://127.0.0.1:8080/v1` or `https://api.anthropic.com`. */
   baseUrl: string;
-  /** Model id; may be empty for servers that serve a single model (llama.cpp). */
+  /** Model id; may be empty for servers that serve a single model (llama.cpp, Strata). */
   model: string;
   /** Name of the secret in Obsidian's secret storage holding the API key ('' = none). */
   apiKeySecret: string;
@@ -33,10 +36,40 @@ export interface ProviderProfile {
   temperature: number | null;
   /** Native tool calling or the JSON-in-text fallback for models without tool support. */
   toolMode: ToolMode;
-  /** Anthropic only: reasoning effort. */
+  /**
+   * Default reasoning effort of chats using this profile: Anthropic's
+   * `output_config.effort`, `reasoning_effort` for llama.cpp and Strata, or
+   * `reasoning.effort` for OpenRouter.
+   */
   effort: EffortSetting;
   /** Anthropic only: let the API retry a refused request on a fallback model. */
   refusalFallback: boolean;
+  /** Context window in tokens; 0 = ask the server. */
+  contextWindow: number;
+  /**
+   * Replace older copies of a note in the history with a placeholder once a
+   * newer copy follows. Saves context but changes earlier messages, which
+   * defeats prompt caching from that point on.
+   */
+  pruneOldNotes: boolean;
+  /** Anthropic only: use Anthropic's server-side web search and fetch instead of the plugin's search backend. */
+  nativeWebSearch: boolean;
+}
+
+/** Settings of the plugin's own web research tools. */
+export interface WebSettings {
+  /** Search backend. */
+  provider: SearchProvider;
+  /** Base URL of a SearXNG instance (JSON output must be enabled there). */
+  searxngUrl: string;
+  /** Secret name of the API key for Brave or Tavily. */
+  apiKeySecret: string;
+  /** Results returned per search. */
+  maxResults: number;
+  /** Characters of a web page handed to the model per fetch. */
+  maxPageChars: number;
+  /** Turn web research on for new sessions. */
+  enabledByDefault: boolean;
 }
 
 /** All plugin settings. */
@@ -55,6 +88,10 @@ export interface ScopedAgentSettings {
   maxNoteChars: number;
   /** Send the origin note with the first message and whenever it changed. */
   autoAttachOrigin: boolean;
+  /** Stream answers token by token where the server allows it. */
+  streaming: boolean;
+  /** Show token speed, prefill time and cache hits under answers. */
+  showStats: boolean;
   /** Highlight text the agent changed. */
   showChanges: boolean;
   /** Show comments expanded instead of as a compact marker. */
@@ -65,15 +102,55 @@ export interface ScopedAgentSettings {
   agentName: string;
   /** Scroll open notes to follow the agent's cursor. */
   followAgent: boolean;
-  /** Show the "Fragen" button next to text selections in the editor. */
+  /** Show the "Ask" button next to text selections in notes that belong to a chat. */
   selectionButton: boolean;
+  /** Web research. */
+  web: WebSettings;
+}
+
+/**
+ * Lists the effort levels a profile kind supports, lowest first (without `default`).
+ *
+ * @param kind - API family.
+ * @returns Selectable levels.
+ */
+export function effortLevels(kind: ProviderKind): EffortSetting[] {
+  // Current Claude models cannot turn thinking off; local servers rarely know levels above "high".
+  return kind === 'anthropic' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['none', 'low', 'medium', 'high'];
+}
+
+/**
+ * Maps an effort level to the closest one the profile kind supports.
+ *
+ * @param kind - API family.
+ * @param effort - Requested level.
+ * @returns A level from {@link effortLevels}, or `default`.
+ */
+export function effectiveEffort(kind: ProviderKind, effort: EffortSetting): EffortSetting {
+  if (effort === 'default') {
+    return effort;
+  }
+  if (kind === 'anthropic') {
+    return effort === 'none' ? 'low' : effort;
+  }
+  return effort === 'xhigh' || effort === 'max' ? 'high' : effort;
+}
+
+/**
+ * Tells whether a value is a known effort level.
+ *
+ * @param value - Any value.
+ * @returns `true` for an {@link EffortSetting}.
+ */
+export function isEffort(value: unknown): value is EffortSetting {
+  return typeof value === 'string' && ['default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(value);
 }
 
 /** Built-in profiles; the user can edit or delete them. */
 export const DEFAULT_PROFILES: ProviderProfile[] = [
   {
     id: 'llamacpp-local',
-    name: 'llama.cpp (lokal)',
+    name: 'llama.cpp',
     kind: 'openai-compatible',
     baseUrl: 'http://127.0.0.1:8080/v1',
     model: '',
@@ -83,6 +160,9 @@ export const DEFAULT_PROFILES: ProviderProfile[] = [
     toolMode: 'native',
     effort: 'default',
     refusalFallback: false,
+    contextWindow: 0,
+    pruneOldNotes: false,
+    nativeWebSearch: false,
   },
   {
     id: 'anthropic',
@@ -96,6 +176,9 @@ export const DEFAULT_PROFILES: ProviderProfile[] = [
     toolMode: 'native',
     effort: 'medium',
     refusalFallback: true,
+    contextWindow: 0,
+    pruneOldNotes: false,
+    nativeWebSearch: true,
   },
   {
     id: 'openrouter',
@@ -109,8 +192,28 @@ export const DEFAULT_PROFILES: ProviderProfile[] = [
     toolMode: 'native',
     effort: 'default',
     refusalFallback: false,
+    contextWindow: 0,
+    pruneOldNotes: false,
+    nativeWebSearch: false,
   },
 ];
+
+/** Profile template for a local Strata server. */
+export const STRATA_PROFILE: Omit<ProviderProfile, 'id'> = {
+  ...DEFAULT_PROFILES[0],
+  name: 'Strata',
+  baseUrl: 'http://127.0.0.1:8080/v1',
+};
+
+/** Default web research settings. */
+export const DEFAULT_WEB: WebSettings = {
+  provider: 'duckduckgo',
+  searxngUrl: 'http://127.0.0.1:8888',
+  apiKeySecret: '',
+  maxResults: 5,
+  maxPageChars: 12000,
+  enabledByDefault: false,
+};
 
 /** Default settings for a fresh install. */
 export const DEFAULT_SETTINGS: ScopedAgentSettings = {
@@ -126,12 +229,15 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
   maxSteps: 12,
   maxNoteChars: 60000,
   autoAttachOrigin: true,
+  streaming: true,
+  showStats: true,
   showChanges: true,
   commentsExpanded: false,
   pingSeconds: 60,
   agentName: 'Agent',
   followAgent: false,
   selectionButton: true,
+  web: DEFAULT_WEB,
 };
 
 /**
@@ -145,22 +251,26 @@ export function mergeSettings(stored: unknown): ScopedAgentSettings {
   const data = (typeof stored === 'object' && stored !== null ? stored : {}) as Partial<ScopedAgentSettings>;
   const profiles = Array.isArray(data.profiles) && data.profiles.length > 0 ? data.profiles.map(sanitizeProfile) : structuredClone(DEFAULT_PROFILES);
   const defaultProfileId = profiles.some((p) => p.id === data.defaultProfileId) ? (data.defaultProfileId as string) : profiles[0].id;
+  const storedMode = (data.defaultMode as string | undefined) === 'permissive' ? 'edit' : data.defaultMode;
   return {
     ...structuredClone(DEFAULT_SETTINGS),
     ...data,
     profiles,
     defaultProfileId,
-    defaultMode: isMode(data.defaultMode) ? data.defaultMode : DEFAULT_SETTINGS.defaultMode,
+    defaultMode: isMode(storedMode) ? storedMode : DEFAULT_SETTINGS.defaultMode,
     guard: { ...DEFAULT_SETTINGS.guard, ...(data.guard ?? {}) },
     maxSteps: clampNumber(data.maxSteps, 1, 40, DEFAULT_SETTINGS.maxSteps),
     maxNoteChars: clampNumber(data.maxNoteChars, 2000, 500000, DEFAULT_SETTINGS.maxNoteChars),
     pingSeconds: clampNumber(data.pingSeconds, 5, 3600, DEFAULT_SETTINGS.pingSeconds),
     selectionButton: typeof data.selectionButton === 'boolean' ? data.selectionButton : DEFAULT_SETTINGS.selectionButton,
+    streaming: typeof data.streaming === 'boolean' ? data.streaming : DEFAULT_SETTINGS.streaming,
+    showStats: typeof data.showStats === 'boolean' ? data.showStats : DEFAULT_SETTINGS.showStats,
+    web: sanitizeWeb(data.web),
   };
 }
 
 function sanitizeProfile(raw: Partial<ProviderProfile>): ProviderProfile {
-  const base = DEFAULT_PROFILES[0];
+  const base = raw.kind === 'anthropic' ? DEFAULT_PROFILES[1] : DEFAULT_PROFILES[0];
   return {
     ...base,
     ...raw,
@@ -168,11 +278,30 @@ function sanitizeProfile(raw: Partial<ProviderProfile>): ProviderProfile {
     kind: raw.kind === 'anthropic' ? 'anthropic' : 'openai-compatible',
     toolMode: raw.toolMode === 'json' ? 'json' : 'native',
     maxTokens: clampNumber(raw.maxTokens, 256, 128000, base.maxTokens),
+    contextWindow: clampNumber(raw.contextWindow, 0, 10_000_000, 0),
+    pruneOldNotes: raw.pruneOldNotes === true,
+    nativeWebSearch: typeof raw.nativeWebSearch === 'boolean' ? raw.nativeWebSearch : raw.kind === 'anthropic',
+    effort: isEffort(raw.effort) ? raw.effort : base.effort,
+  };
+}
+
+function sanitizeWeb(raw: Partial<WebSettings> | undefined): WebSettings {
+  const value = raw ?? {};
+  const providers: SearchProvider[] = ['none', 'duckduckgo', 'searxng', 'brave', 'tavily'];
+  return {
+    ...DEFAULT_WEB,
+    ...value,
+    provider: providers.includes(value.provider as SearchProvider) ? (value.provider as SearchProvider) : DEFAULT_WEB.provider,
+    searxngUrl: typeof value.searxngUrl === 'string' ? value.searxngUrl : DEFAULT_WEB.searxngUrl,
+    apiKeySecret: typeof value.apiKeySecret === 'string' ? value.apiKeySecret : '',
+    maxResults: clampNumber(value.maxResults, 1, 10, DEFAULT_WEB.maxResults),
+    maxPageChars: clampNumber(value.maxPageChars, 2000, 60000, DEFAULT_WEB.maxPageChars),
+    enabledByDefault: value.enabledByDefault === true,
   };
 }
 
 function isMode(value: unknown): value is SessionMode {
-  return value === 'feedback' || value === 'propose' || value === 'permissive';
+  return value === 'feedback' || value === 'propose' || value === 'edit';
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

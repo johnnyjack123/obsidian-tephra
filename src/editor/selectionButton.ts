@@ -1,11 +1,12 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, showTooltip, type PluginValue, type Tooltip, type ViewUpdate } from '@codemirror/view';
 import { setIcon } from 'obsidian';
+import { t } from '../i18n';
 
 /** Options for {@link selectionAskButton}. */
 export interface SelectionButtonOptions {
-  /** Whether the button is enabled in the settings. */
-  enabled: () => boolean;
+  /** Whether the button may appear in this editor (setting on and note linked to a chat). */
+  enabled: (view: EditorView) => boolean;
   /** Called when the user clicks the button for the current selection. */
   onAsk: (view: EditorView, from: number, to: number) => void;
 }
@@ -38,7 +39,7 @@ const askTargetField = StateField.define<AskTarget | null>({
 });
 
 /**
- * Shows a small "Fragen" button next to a text selection. Clicking it attaches
+ * Shows a small "Ask" button next to a text selection. Clicking it attaches
  * the selected passage to the chat so the user can ask the agent about it.
  * The button only appears once the selection has settled (not while dragging)
  * and never moves the editor focus.
@@ -63,10 +64,10 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
         dom.className = 'sa-ask-tooltip';
         const button = dom.createEl('button', {
           cls: 'sa-ask-btn',
-          attr: { type: 'button', 'aria-label': 'Markierte Stelle an den Agenten hängen und fragen', title: 'Agent zu dieser Stelle fragen' },
+          attr: { type: 'button', 'aria-label': t('selection.aria'), title: t('selection.title') },
         });
         setIcon(button.createSpan({ cls: 'sa-ask-btn__icon' }), 'bot');
-        button.createSpan({ cls: 'sa-ask-btn__label', text: 'Fragen' });
+        button.createSpan({ cls: 'sa-ask-btn__label', text: t('selection.label') });
         // Keep the editor selection and focus when the button is pressed.
         button.addEventListener('mousedown', (event) => event.preventDefault());
         button.addEventListener('click', (event) => {
@@ -124,7 +125,7 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
 
       private schedule(): void {
         this.clearTimer();
-        if (!options.enabled() || this.pointerDown) {
+        if (!options.enabled(this.view) || this.pointerDown) {
           return;
         }
         this.timer = window.setTimeout(() => {

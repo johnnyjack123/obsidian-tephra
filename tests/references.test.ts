@@ -59,8 +59,8 @@ test('no passages produce no block', () => {
 
 test('revoking a note also removes passages attached from it', () => {
   const session = createSession('a.md', 'propose', 'Test');
-  grantAccess(session, 'a.md', 'read', 'origin');
-  grantAccess(session, 'b.md', 'read', 'user');
+  grantAccess(session, 'a.md', 'origin');
+  grantAccess(session, 'b.md', 'user');
   const reference = refOn('Ein GEHEIMER Satz.', 'GEHEIMER Satz', 'b.md');
   const { text, embeddedPaths } = buildReferenceContext([{ reference, handle: 'n2', doc: 'Ein GEHEIMER Satz.' }]);
   session.messages.push({ id: 'm1', createdAt: 0, role: 'user', text: 'Was heißt das?', context: text, embeddedPaths });

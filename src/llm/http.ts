@@ -1,10 +1,17 @@
 import { requestUrl } from 'obsidian';
 
 /**
+ * Header added to responses that were buffered by {@link obsidianFetch}, so
+ * callers know the answer did not arrive token by token.
+ */
+export const BUFFERED_HEADER = 'x-scoped-agent-buffered';
+
+/**
  * A `fetch` replacement backed by Obsidian's `requestUrl`. It bypasses CORS
  * (so local servers like llama.cpp and custom gateways work without extra
- * configuration) and works on desktop and mobile. Responses are buffered,
- * which is fine because the plugin does not stream.
+ * configuration) and works on desktop and mobile. Responses are buffered, so
+ * it is used for short requests and as the last fallback when streaming
+ * transports are blocked (see `transport.ts`).
  *
  * @param input - URL or request.
  * @param init - Fetch options.
@@ -40,7 +47,9 @@ export async function obsidianFetch(input: string | URL | Request, init?: Reques
 
   const response = await requestUrl({ url, method, headers, body: await toRequestBody(body), throw: false });
   const noBody = response.status === 204 || response.status === 304 || method.toUpperCase() === 'HEAD';
-  return new Response(noBody ? null : response.arrayBuffer, { status: response.status, headers: response.headers });
+  const responseHeaders = new Headers(response.headers);
+  responseHeaders.set(BUFFERED_HEADER, '1');
+  return new Response(noBody ? null : response.arrayBuffer, { status: response.status, headers: responseHeaders });
 }
 
 async function toRequestBody(body: BodyInit | null | undefined): Promise<string | ArrayBuffer | undefined> {

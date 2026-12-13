@@ -1,5 +1,6 @@
 import type { EditorState, Extension, Range } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
+import { t } from '../i18n';
 import { annotationLayerField, setItemsEffect, type RenderItem } from './state';
 import {
   ChangeBadgeWidget,
@@ -80,7 +81,7 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
       case 'reference':
         if (to > from) {
           ranges.push(
-            Decoration.mark({ class: 'sa-mark sa-mark--reference', attributes: { 'data-sa-id': item.id, title: 'Im Chat an den Agenten angehängt' } }).range(from, to),
+            Decoration.mark({ class: 'sa-mark sa-mark--reference', attributes: { 'data-sa-id': item.id, title: t('reference.title') } }).range(from, to),
           );
         }
         break;
