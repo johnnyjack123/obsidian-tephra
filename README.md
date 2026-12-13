@@ -27,6 +27,14 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Formeln werden mit MathJax gerendert.
   - Unter jeder Antwort stehen die Ausgabegeschwindigkeit (tok/s), die Prefill-Zeit und der Anteil der Cache-Treffer. Aufgeklappt zeigt eine Tabelle die Werte für jeden einzelnen Modellaufruf.
 - **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, Anthropic über die Models-API). Du kannst sie auch im Profil eintragen.
+- **Lange Notizen abschnittsweise:** Ist eine Notiz länger als die Schwelle in den Einstellungen (Standard 16.000 Zeichen) und hat sie mindestens zwei Überschriften, bekommt der Agent zuerst nur ihre Gliederung: nummerierte Überschriften mit Größe.
+  - Er liest dann gezielt die Abschnitte, die er braucht. Reicht einer, liest er nicht weiter. Sagst du „Konzentrier dich auf X“, liest er nur X.
+  - Im Kontext sieht er, wie viel er von jeder Notiz kennt und welche gelesenen Abschnitte du seitdem geändert hast. So liest er nur diese neu.
+  - Hat er eine lange Notiz nur zum Teil gelesen, steht unter der Antwort, welche Abschnitte und wie viel Prozent. Außerdem soll er es in der Antwort selbst sagen.
+- **Automatisches Zusammenfassen:** Füllt sich das Kontextfenster (Standard 80 %), fasst das Modell die bisherige Unterhaltung zusammen und arbeitet mit der Zusammenfassung weiter. Das geht auch mitten in einer Aufgabe.
+  - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
+  - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
+  - Von Hand geht es mit `/kompakt`.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
 - **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/modell`).
 
@@ -40,6 +48,7 @@ Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der
 | `/web [an\|aus]` | Webrecherche umschalten |
 | `/denken [aus\|niedrig\|mittel\|hoch\|standard]` | Denkaufwand für diesen Chat |
 | `/modell [Name]` | Modellprofil wählen |
+| `/kompakt` | Unterhaltung zusammenfassen, um Kontext freizumachen |
 | `/neu`, `/verlauf` | Neuer Chat bzw. anderer Chat dieser Notiz |
 | `/freigeben` | Weitere Notiz freigeben |
 | `/pin` | Chat anheften oder lösen |
@@ -47,7 +56,7 @@ Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der
 | `/stop` | Agent stoppen |
 | `/einstellungen`, `/löschen`, `/hilfe` | Einstellungen, Chat löschen, alle Befehle |
 
-Englische Namen (`/suggest`, `/edit`, `/effort`, `/model`, `/new` …) funktionieren ebenfalls.
+Englische Namen (`/suggest`, `/edit`, `/effort`, `/model`, `/compact`, `/new` …) funktionieren ebenfalls.
 
 ## Prompt-Cache
 
@@ -57,6 +66,8 @@ Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts 
 - Ein Moduswechsel wird dem Agenten als Zeile in der nächsten Nachricht mitgeteilt, frühere Nachrichten bleiben unverändert.
 - „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
 - Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
+- Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
+- Fester Anfang jeder Anfrage: Systemprompt (etwa 7.200 Zeichen, rund 1.800 Tokens) und Werkzeugbeschreibungen (etwa 6.400 Zeichen, rund 1.700 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
 
 ## Sicherheitsmodell
 

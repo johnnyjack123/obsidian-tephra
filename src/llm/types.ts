@@ -109,13 +109,17 @@ export interface LlmProvider {
   contextWindow(): Promise<number | null>;
 }
 
+/** Machine-readable kind of an {@link LlmError}. `context_overflow`: the request did not fit the context window. */
+export type LlmErrorCode = 'context_overflow';
+
 /** Error with a message that can be shown to the user as-is. */
 export class LlmError extends Error {
   /**
    * @param message - User-facing message in the UI language.
    * @param cause - Underlying error, logged to the console.
+   * @param code - Kind of error the caller can react to, if known.
    */
-  constructor(message: string, readonly cause?: unknown) {
+  constructor(message: string, readonly cause?: unknown, readonly code?: LlmErrorCode) {
     super(message);
     this.name = 'LlmError';
   }

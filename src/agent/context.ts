@@ -1,7 +1,8 @@
-import { contentHash } from '../core/text';
+import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
+import { contentHash, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { ScopedAgentSettings } from '../settings';
-import type { Session } from '../types';
+import type { ScopeEntry, Session } from '../types';
 import { describeMode } from './prompt';
 
 /** Context that accompanies a user message. */
@@ -10,6 +11,8 @@ export interface TurnContext {
   context: string;
   /** Notes whose content is embedded in `context`. */
   embeddedPaths: string[];
+  /** Notes whose content or outline is attached to `context`. */
+  attachedPaths: string[];
 }
 
 /** How the session's web research is set up for this turn. */
@@ -20,22 +23,34 @@ export interface WebState {
   problem: string | null;
 }
 
+interface NoteInfo {
+  entry: ScopeEntry;
+  title: string;
+  content: string | null;
+  outline: NoteOutline | null;
+  attached: 'content' | 'outline' | null;
+}
+
+/** Most section titles listed per note in the context. */
+const MAX_LISTED_SECTIONS = 6;
+
 /**
  * Builds the context block for a new user message: current mode (and whether
- * it changed), web research state, shared notes (with "changed since you last
- * read it" markers), decisions the user made on suggestions and changes since
- * the last turn, and, if enabled, the origin note's content when the agent has
- * not seen its current version yet.
+ * it changed), web research state, the shared notes with their size and how
+ * much of each the agent has read, decisions the user made on suggestions and
+ * changes since the last turn, and, if enabled, the origin note when the
+ * agent has not seen its current version: short notes in full, long notes
+ * (see {@link readsBySection}) as an outline the agent can pick sections from.
  *
  * Everything that varies between turns lives here, inside the new user
  * message, so the system prompt and tool list stay byte-identical and the
  * provider's prompt cache survives mode switches.
  *
- * @param session - The session (its `lastSeen` map and `announcedMode` are updated).
+ * @param session - The session (its `lastSeen`, `coverage` and `announcedMode` are updated).
  * @param notes - Note reader.
  * @param settings - Current settings.
  * @param web - Web research state.
- * @returns The context block and the embedded notes.
+ * @returns The context block and the attached notes.
  */
 export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState): Promise<TurnContext> {
   const lastUserAt = [...session.messages].reverse().find((m) => m.role === 'user')?.createdAt ?? 0;
@@ -43,31 +58,60 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   const changed = session.announcedMode && session.announcedMode !== session.mode ? ` - changed from "${session.announcedMode}" since your last turn` : '';
   session.announcedMode = session.mode;
   const webLine = !web.enabled ? 'Web research: off' : web.problem ? `Web research: on, but unavailable (${web.problem})` : 'Web research: on';
-  const lines: string[] = ['<context>', modeLine + changed, webLine, 'Shared notes:'];
-  const contents = new Map<string, string>();
+  const coverage = (session.coverage ??= {});
 
+  const infos: NoteInfo[] = [];
   for (const entry of session.scope) {
     const content = await notes.readContent(entry.path);
-    const title = entry.path.split('/').pop()?.replace(/\.md$/, '') ?? entry.path;
-    const role = entry.path === session.originPath ? ' (origin)' : '';
-    let state = '';
-    if (content === null) {
-      state = ' - deleted';
+    infos.push({
+      entry,
+      title: entry.path.split('/').pop()?.replace(/\.md$/, '') ?? entry.path,
+      content,
+      outline: content === null ? null : parseOutline(content),
+      attached: null,
+    });
+  }
+
+  // Decide what of the origin note goes along with this message.
+  const attachments: string[] = [];
+  const embeddedPaths: string[] = [];
+  const origin = infos.find((info) => info.entry.path === session.originPath);
+  if (settings.autoAttachOrigin && origin?.content != null && origin.outline) {
+    const { entry, content, outline } = origin;
+    const name = escapeAttr(origin.title);
+    if (!readsBySection(outline, settings.outlineThreshold)) {
+      const hash = contentHash(content);
+      if (session.lastSeen[entry.path] !== hash) {
+        const chunk = content.slice(0, settings.maxNoteChars);
+        const more = chunk.length < content.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
+        attachments.push(`<note handle="${entry.handle}" title="${name}" chars="${content.length}">`, chunk, '</note>' + more);
+        session.lastSeen[entry.path] = hash;
+        coverage[entry.path] = recordRead(coverage[entry.path], content, outline, 0, chunk.length);
+        embeddedPaths.push(entry.path);
+        origin.attached = 'content';
+      }
     } else {
-      contents.set(entry.path, content);
-      const seen = session.lastSeen[entry.path];
-      const attached = settings.autoAttachOrigin && entry.path === session.originPath && seen !== contentHash(content);
-      if (attached) {
-        state = ' - current content attached below';
-      } else if (!seen) {
-        state = ' - not read yet';
-      } else if (seen !== contentHash(content)) {
-        state = ' - changed since you last read it';
+      const signature = outlineSignature(outline);
+      if (coverage[entry.path]?.outline !== signature) {
+        attachments.push(
+          `<outline handle="${entry.handle}" title="${name}" chars="${content.length}" sections="${outline.sections.length}">`,
+          ...formatOutline(outline, content),
+          '</outline>',
+          '(Long note: only its outline is attached. Read the sections you need with read_note and its section parameter.)',
+        );
+        coverage[entry.path] = { ...(coverage[entry.path] ?? { hash: contentHash(content), ranges: [], blocks: {} }), outline: signature };
+        // Headings are note content too: listed so a revoke removes the outline as well.
+        embeddedPaths.push(entry.path);
+        origin.attached = 'outline';
       }
     }
-    lines.push(`- ${entry.handle} "${title}"${role}${state}`);
   }
-  if (session.scope.length === 0) {
+
+  const lines: string[] = ['<context>', modeLine + changed, webLine, 'Shared notes:'];
+  for (const info of infos) {
+    lines.push(describeNote(session, info, settings));
+  }
+  if (infos.length === 0) {
     lines.push('- (none)');
   }
 
@@ -87,21 +131,58 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   if (decisions.length > 0) {
     lines.push(`Status changes since the last message: ${decisions.join(', ')}`);
   }
-  lines.push('</context>');
+  lines.push('</context>', ...attachments);
 
-  const embeddedPaths: string[] = [];
-  const origin = session.scope.find((entry) => entry.path === session.originPath);
-  const originContent = origin ? contents.get(origin.path) : undefined;
-  if (settings.autoAttachOrigin && origin && originContent !== undefined) {
-    const hash = contentHash(originContent);
-    if (session.lastSeen[origin.path] !== hash) {
-      const title = origin.path.split('/').pop()?.replace(/\.md$/, '') ?? origin.path;
-      const chunk = originContent.slice(0, settings.maxNoteChars);
-      const more = chunk.length < originContent.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
-      lines.push(`<note handle="${origin.handle}" title="${title.replace(/"/g, "'")}" chars="${originContent.length}">`, chunk, '</note>' + more);
-      session.lastSeen[origin.path] = hash;
-      embeddedPaths.push(origin.path);
+  const attachedPaths = infos.filter((info) => info.attached !== null).map((info) => info.entry.path);
+  return { context: lines.join('\n'), embeddedPaths, attachedPaths };
+}
+
+/** One line per shared note: handle, title, size and what the agent knows of it. */
+function describeNote(session: Session, info: NoteInfo, settings: ScopedAgentSettings): string {
+  const { entry, content, outline } = info;
+  const role = entry.path === session.originPath ? ' (origin)' : '';
+  const head = `- ${entry.handle} "${info.title}"${role}`;
+  if (content === null || outline === null) {
+    return `${head} - deleted`;
+  }
+  const long = readsBySection(outline, settings.outlineThreshold);
+  const size = long ? `${formatChars(content.length)} chars, about ${formatChars(Math.round(content.length / 4))} tokens, ${outline.sections.length} sections` : `${formatChars(content.length)} chars`;
+  const record = session.coverage?.[entry.path];
+  const seen = session.lastSeen[entry.path];
+  const parts: string[] = [];
+
+  if (info.attached === 'content') {
+    parts.push('current content attached below');
+  } else if (!record) {
+    // Sessions from before coverage tracking only know whether the whole note was seen.
+    parts.push(!seen ? 'not read yet' : seen === contentHash(content) ? 'fully read' : 'changed since you last read it');
+  } else {
+    const coverage = summarizeCoverage(record, content, outline);
+    if (coverage.complete && coverage.seenAny) {
+      parts.push('fully read, unchanged');
+    } else if (!coverage.seenAny) {
+      parts.push('not read yet');
+    } else {
+      const percent = coverage.total > 0 ? Math.min(99, Math.round((coverage.readChars / coverage.total) * 100)) : 0;
+      if (coverage.readSections.length > 0) {
+        const titles = coverage.readSections.slice(0, MAX_LISTED_SECTIONS).map((s) => `"${shorten(s.title || '(untitled)', 40)}"`);
+        const more = coverage.readSections.length > MAX_LISTED_SECTIONS ? ', ...' : '';
+        parts.push(`you have read ${percent}% (${coverage.readSections.length} of ${outline.sections.length} sections: ${titles.join(', ')}${more})`);
+      } else {
+        parts.push(`you have read ${percent}%`);
+      }
+    }
+    if (coverage.changed.length > 0) {
+      const titles = coverage.changed.slice(0, MAX_LISTED_SECTIONS).map((title) => `"${shorten(title, 40)}"`);
+      parts.push(`changed since you read them: ${titles.join(', ')}${coverage.changed.length > MAX_LISTED_SECTIONS ? ', ...' : ''}`);
+    }
+    if (info.attached === 'outline') {
+      parts.push('outline attached below');
     }
   }
-  return { context: lines.join('\n'), embeddedPaths };
+  return `${head}, ${size} - ${parts.join('; ')}`;
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }

@@ -1,3 +1,4 @@
+import { looksLikeContextOverflow } from '../core/compaction';
 import { newId } from '../core/session';
 import { t } from '../i18n';
 import { effectiveEffort, type ProviderProfile } from '../settings';
@@ -83,7 +84,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
     if (response.status === 400 && (body.reasoning_effort !== undefined || body.reasoning !== undefined)) {
       const text = await response.text().catch(() => '');
       if (!/reasoning|effort|thinking/i.test(text)) {
-        throw new LlmError(describeHttpError(response.status, text), text);
+        throw httpError(response.status, text);
       }
       // The model's template rejects this level (llama.cpp answers 400): retry once with the server's default.
       delete body.reasoning_effort;
@@ -92,7 +93,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
     }
     if (response.status >= 400) {
       const text = await response.text().catch(() => '');
-      throw new LlmError(describeHttpError(response.status, text), text);
+      throw httpError(response.status, text);
     }
 
     const accumulator = new ChatCompletionAccumulator();
@@ -145,7 +146,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
     const endedAt = Date.now();
 
     if (accumulator.error && !accumulator.content && accumulator.toolCalls().length === 0) {
-      throw new LlmError(t('llm.serverError', { detail: accumulator.error }));
+      throw new LlmError(t('llm.serverError', { detail: accumulator.error }), undefined, looksLikeContextOverflow(accumulator.error) ? 'context_overflow' : undefined);
     }
     if (!accumulator.finishReason && !accumulator.content && accumulator.toolCalls().length === 0) {
       throw new LlmError(t('llm.emptyResponse'));
@@ -254,9 +255,20 @@ export class OpenAICompatibleProvider implements LlmProvider {
 
 function encode(turns: Turn[], jsonMode: boolean): OpenAIMessage[] {
   const out: OpenAIMessage[] = [];
+  // Many chat templates reject two user messages in a row (e.g. after a run
+  // that failed before the answer, or a JSON-mode tool result followed by a
+  // user message), so consecutive user texts are joined.
+  const pushUser = (content: string): void => {
+    const last = out[out.length - 1];
+    if (last && last.role === 'user' && typeof last.content === 'string') {
+      last.content = `${last.content}\n\n${content}`;
+    } else {
+      out.push({ role: 'user', content });
+    }
+  };
   for (const turn of turns) {
     if (turn.role === 'user') {
-      out.push({ role: 'user', content: turn.text });
+      pushUser(turn.text);
     } else if (turn.role === 'assistant') {
       if (jsonMode) {
         const blocks = turn.toolCalls.map((call) => `\`\`\`tool\n${JSON.stringify({ name: call.name, arguments: call.arguments })}\n\`\`\``);
@@ -269,7 +281,7 @@ function encode(turns: Turn[], jsonMode: boolean): OpenAIMessage[] {
         });
       }
     } else if (jsonMode) {
-      out.push({ role: 'user', content: `TOOL RESULT for ${turn.name}${turn.isError ? ' (error)' : ''}:\n${turn.content}` });
+      pushUser(`TOOL RESULT for ${turn.name}${turn.isError ? ' (error)' : ''}:\n${turn.content}`);
     } else {
       out.push({ role: 'tool', tool_call_id: turn.toolCallId, content: turn.content });
     }
@@ -313,6 +325,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
       },
     );
   });
+}
+
+function httpError(status: number, body: string): LlmError {
+  const overflow = status === 413 || looksLikeContextOverflow(body);
+  return new LlmError(describeHttpError(status, body), body, overflow ? 'context_overflow' : undefined);
 }
 
 function describeHttpError(status: number, body: string): string {

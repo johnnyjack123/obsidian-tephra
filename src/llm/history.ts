@@ -1,4 +1,5 @@
-import type { ChatMessage, RawAssistantContent, ToolCall } from '../types';
+import { CONTINUE_AFTER_SUMMARY, lastSummaryIndex, summaryIntro } from '../core/compaction';
+import type { ChatMessage, RawAssistantContent, SummaryMessage, ToolCall } from '../types';
 
 /** Provider-neutral conversation turn. */
 export type Turn =
@@ -22,13 +23,18 @@ export interface BuildTurnsOptions {
  * Converts the session history into model turns: drops UI-only entries,
  * merges the plugin context into user messages and guarantees that every
  * tool call is answered (an aborted run may have left calls without results).
+ * When the conversation was compacted, only the entries after the latest
+ * summary are used and the summary opens the first user turn.
  *
- * @param history - Session messages in order.
+ * @param fullHistory - Session messages in order.
  * @param options - Conversion options.
  * @returns Turns ready for a provider-specific encoder.
  */
-export function buildTurns(history: ChatMessage[], options: BuildTurnsOptions): Turn[] {
-  const latestCopy = options.pruneStaleNotes ? latestEmbeddingIndex(history) : new Map<string, number>();
+export function buildTurns(fullHistory: ChatMessage[], options: BuildTurnsOptions): Turn[] {
+  const summaryIndex = lastSummaryIndex(fullHistory);
+  const summary = summaryIndex >= 0 ? (fullHistory[summaryIndex] as SummaryMessage) : null;
+  const history = summary ? fullHistory.slice(summaryIndex + 1) : fullHistory;
+  const latestCopy = options.pruneStaleNotes ? latestFullCopyIndex(history, options.handles) : new Map<string, number>();
   const turns: Turn[] = [];
   const answered = new Set<string>();
   for (const message of history) {
@@ -78,6 +84,15 @@ export function buildTurns(history: ChatMessage[], options: BuildTurnsOptions): 
         break;
     }
   });
+  if (summary) {
+    const intro = summaryIntro(summary.text);
+    const first = turns[0];
+    if (first?.role === 'user') {
+      turns[0] = { role: 'user', text: `${intro}\n\n${first.text}` };
+    } else {
+      turns.unshift({ role: 'user', text: `${intro}\n\n${CONTINUE_AFTER_SUMMARY}` });
+    }
+  }
   return reorderToolResults(turns);
 }
 
@@ -85,18 +100,32 @@ function staleNotice(handle: string): string {
   return `[Older copy of note ${handle} omitted to save space; a newer version appears later in the conversation.]`;
 }
 
-function latestEmbeddingIndex(history: ChatMessage[]): Map<string, number> {
+/**
+ * Index of the latest complete copy of each note. Outlines and copies of a
+ * single section or range do not count: they must not make an earlier full
+ * copy look outdated.
+ */
+function latestFullCopyIndex(history: ChatMessage[], handles: Record<string, string>): Map<string, number> {
   const latest = new Map<string, number>();
   history.forEach((message, index) => {
-    if (message.role === 'tool' && message.embeddedPath) {
+    if (message.role === 'tool' && message.embeddedPath && isFullCopy(message.content, handles[message.embeddedPath])) {
       latest.set(message.embeddedPath, index);
     } else if (message.role === 'user') {
       for (const path of message.embeddedPaths) {
-        latest.set(path, index);
+        if (isFullCopy(message.context, handles[path])) {
+          latest.set(path, index);
+        }
       }
     }
   });
   return latest;
+}
+
+function isFullCopy(text: string, handle: string | undefined): boolean {
+  if (!handle) {
+    return false;
+  }
+  return new RegExp(`<note handle="${handle}"(?![^>]*\\s(?:section|range)=)[^>]*>`).test(text);
 }
 
 /**

@@ -75,6 +75,9 @@ export function migrateSession(session: Session): Session {
   if (session.effort !== undefined && session.effort !== null && !efforts.includes(session.effort)) {
     delete session.effort;
   }
+  if (typeof session.coverage !== 'object' || session.coverage === null || Array.isArray(session.coverage)) {
+    delete session.coverage;
+  }
   return session;
 }
 
@@ -148,6 +151,7 @@ export function revokeAccess(session: Session, path: string): boolean {
   }
   redactPath(session.messages, path, session.handles[path] ?? '?');
   delete session.lastSeen[path];
+  delete session.coverage?.[path];
   session.historyEpoch++;
   return true;
 }
@@ -175,9 +179,10 @@ export function redactPath(messages: ChatMessage[], path: string, handle: string
 
 function stripEmbeddedNote(context: string, handle: string, placeholder: string): string {
   const pattern = new RegExp(`<note handle="${handle}"[\\s\\S]*?</note>`, 'g');
+  const outline = new RegExp(`<outline handle="${handle}"[\\s\\S]*?</outline>`, 'g');
   // Passages the user attached from this note are removed as well.
   const selection = new RegExp(`<selection [^>]*note="${handle}"[^>]*>[\\s\\S]*?</selection>`, 'g');
-  return context.replace(pattern, placeholder).replace(selection, placeholder);
+  return context.replace(pattern, placeholder).replace(outline, placeholder).replace(selection, placeholder);
 }
 
 /**
@@ -222,6 +227,10 @@ export function renamePath(session: Session, oldPath: string, newPath: string): 
     session.lastSeen[newPath] = session.lastSeen[oldPath];
     delete session.lastSeen[oldPath];
   }
+  if (session.coverage?.[oldPath]) {
+    session.coverage[newPath] = session.coverage[oldPath];
+    delete session.coverage[oldPath];
+  }
   session.deniedPaths = session.deniedPaths.map((p) => (p === oldPath ? newPath : p));
   for (const annotation of session.annotations) {
     if (annotation.path === oldPath) {
@@ -239,6 +248,12 @@ export function renamePath(session: Session, oldPath: string, newPath: string): 
       }
     } else if (message.role === 'user') {
       message.embeddedPaths = message.embeddedPaths.map((p) => (p === oldPath ? newPath : p));
+    } else if (message.role === 'assistant') {
+      for (const read of message.partialReads ?? []) {
+        if (read.path === oldPath) {
+          read.path = newPath;
+        }
+      }
     } else if (message.role === 'consent') {
       if (message.path === oldPath) {
         message.path = newPath;

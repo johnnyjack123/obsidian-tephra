@@ -1,11 +1,13 @@
 import { Events, type EventRef } from 'obsidian';
 import { resolveAnchor } from '../core/anchor';
+import { COMPACTION_REQUEST, lastSummaryIndex, slimHistory } from '../core/compaction';
+import { parseOutline, readsBySection, summarizeCoverage } from '../core/outline';
 import { buildReferenceContext, type ReferenceSource } from '../core/references';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { t } from '../i18n';
-import { isAbortError, LlmError, type LlmProvider, type StreamSink } from '../llm/types';
+import { isAbortError, LlmError, type LlmProvider, type LlmResult, type StreamSink } from '../llm/types';
 import type { ProviderProfile } from '../settings';
-import type { ChatMessage, ConsentMessage, ConsentStatus, PassageReference, ResearchItem, Session } from '../types';
+import type { ChatMessage, ConsentMessage, ConsentStatus, PartialRead, PassageReference, ResearchItem, Session, SummaryMessage, UserMessage } from '../types';
 import { buildTurnContext } from './context';
 import { SYSTEM_PROMPT } from './prompt';
 import { ToolExecutor, toolSpecs, type ToolContext } from './tools';
@@ -22,10 +24,13 @@ export interface RunnerContext extends Omit<ToolContext, 'askConsent'> {
 /** Outcome of {@link AgentRunner.send}. */
 export type SendResult = 'sent' | 'cancelled' | 'busy' | 'error';
 
+/** Outcome of {@link AgentRunner.compact}. */
+export type CompactResult = 'done' | 'nothing' | 'cancelled' | 'busy' | 'error';
+
 /** What the agent is doing right now, for the live view in the chat. */
 export interface LiveTurn {
   /** Current activity. */
-  phase: 'waiting' | 'thinking' | 'writing' | 'tool' | 'researching';
+  phase: 'waiting' | 'thinking' | 'writing' | 'tool' | 'researching' | 'compacting';
   /** Visible text of the answer being generated. */
   text: string;
   /** Tool being written or executed. */
@@ -51,8 +56,16 @@ interface RunState {
   controller: AbortController;
 }
 
+type ResolvedProvider = Extract<ProviderResolution, { ok: true }>;
+
 /** Maximum resumes of a paused server-side tool loop per message. */
 const MAX_PAUSE_RESUMES = 5;
+
+/** Maximum compactions per message, so a context that stays too large cannot loop. */
+const MAX_COMPACTIONS_PER_RUN = 2;
+
+/** Sink for the summary request: keeps streaming on (no timeouts on long prompts) without showing the text. */
+const SILENT_SINK: StreamSink = { text: () => undefined, thinking: () => undefined, tool: () => undefined, research: () => undefined };
 
 /**
  * Drives the conversation with the model for each session: asks for consent
@@ -198,7 +211,13 @@ export class AgentRunner extends Events {
       this.windowFor(resolution);
 
       const settings = this.ctx.settings();
-      const { context, embeddedPaths } = await buildTurnContext(session, this.ctx.notes, settings, {
+      const runStart = session.messages.length;
+      let compactions = 0;
+      if (this.shouldCompact(session, resolution, text.length)) {
+        compactions++;
+        await this.compactNow(session, resolution, run, 'auto', session.messages.length, false);
+      }
+      const { context, embeddedPaths, attachedPaths } = await buildTurnContext(session, this.ctx.notes, settings, {
         enabled: session.web === true,
         problem: resolution.nativeWeb ? null : this.ctx.web.problem(),
       });
@@ -209,8 +228,10 @@ export class AgentRunner extends Events {
         sources.push({ reference, handle: entry?.handle ?? null, doc: entry ? await this.ctx.notes.readContent(reference.path) : null });
       }
       const selections = buildReferenceContext(sources);
+      const userMessageId = newId('m');
+      const readPaths = new Set<string>(attachedPaths);
       this.push(session, {
-        id: newId('m'),
+        id: userMessageId,
         createdAt: Date.now(),
         role: 'user',
         text,
@@ -231,18 +252,32 @@ export class AgentRunner extends Events {
           break;
         }
         this.setLive(session.id, { phase: 'waiting', text: '', tool: null, research: [], callStartedAt: Date.now() });
-        const result = await resolution.provider.complete({
-          system: SYSTEM_PROMPT,
-          history: session.messages,
-          tools,
-          epoch: session.historyEpoch,
-          handles: session.handles,
-          sink: this.sinkFor(session.id),
-          signal: run.controller.signal,
-          nativeWeb: resolution.nativeWeb && session.web === true,
-          container,
-          effort: session.effort ?? undefined,
-        });
+        let result: LlmResult;
+        try {
+          result = await resolution.provider.complete({
+            system: SYSTEM_PROMPT,
+            history: session.messages,
+            tools,
+            epoch: session.historyEpoch,
+            handles: session.handles,
+            sink: this.sinkFor(session.id),
+            signal: run.controller.signal,
+            nativeWeb: resolution.nativeWeb && session.web === true,
+            container,
+            effort: session.effort ?? undefined,
+          });
+        } catch (error) {
+          if (!run.stopped && error instanceof LlmError && error.code === 'context_overflow' && compactions < MAX_COMPACTIONS_PER_RUN) {
+            compactions++;
+            // Nothing answered yet in this turn: summarize what came before the message and keep the message itself.
+            const userIndex = session.messages.findIndex((m) => m.id === userMessageId);
+            const answered = session.messages.slice(userIndex + 1).some((m) => m.role === 'assistant');
+            if (await this.compactNow(session, resolution, run, 'overflow', answered || userIndex < 0 ? session.messages.length : userIndex, true)) {
+              continue;
+            }
+          }
+          throw error;
+        }
         if (run.stopped) {
           break;
         }
@@ -269,6 +304,12 @@ export class AgentRunner extends Events {
           this.pushEvent(session, t('run.maxTokens'), 'warning');
         }
         if (result.stop === 'context') {
+          if (compactions < MAX_COMPACTIONS_PER_RUN) {
+            compactions++;
+            if (await this.compactNow(session, resolution, run, 'overflow', session.messages.length, true)) {
+              continue;
+            }
+          }
           this.pushEvent(session, t('run.contextFull'), 'warning');
           break;
         }
@@ -314,13 +355,21 @@ export class AgentRunner extends Events {
             target: outcome.target,
             links: outcome.links,
           });
+          if (outcome.readPath) {
+            readPaths.add(outcome.readPath);
+          }
           scopePaths = session.scope.map((entry) => entry.path);
           this.ctx.cursor.setRunning(scopePaths, true);
         }
         if (step === settings.maxSteps - 1) {
           this.pushEvent(session, t('run.stepLimit', { steps: settings.maxSteps }), 'warning');
+        } else if (!run.stopped && compactions < MAX_COMPACTIONS_PER_RUN && this.shouldCompact(session, resolution, 0)) {
+          // The task is not done yet but the window is filling up: summarize and carry on.
+          compactions++;
+          await this.compactNow(session, resolution, run, 'auto', session.messages.length, false);
         }
       }
+      await this.notePartialReads(session, runStart, readPaths);
       if (run.stopped) {
         this.pushEvent(session, t('run.stopped'), 'info');
       }
@@ -368,6 +417,47 @@ export class AgentRunner extends Events {
   }
 
   /**
+   * Summarizes the conversation on request (the `/compact` command), so the
+   * model sees the summary instead of the earlier messages from now on.
+   *
+   * @param session - The session.
+   * @returns What happened.
+   */
+  async compact(session: Session): Promise<CompactResult> {
+    if (this.runs.has(session.id)) {
+      return 'busy';
+    }
+    const start = lastSummaryIndex(session.messages) + 1;
+    if (session.messages.slice(start).filter((m) => m.role === 'user' || m.role === 'assistant').length < 2) {
+      return 'nothing';
+    }
+    const resolution = this.ctx.providerFor(session);
+    if (!resolution.ok) {
+      this.pushEvent(session, resolution.message, 'error');
+      return 'error';
+    }
+    const run: RunState = { stopped: false, controller: new AbortController() };
+    this.runs.set(session.id, run);
+    this.trigger('running', session.id, true);
+    try {
+      return (await this.compactNow(session, resolution, run, 'manual', session.messages.length, false)) ? 'done' : 'error';
+    } catch (error) {
+      if (run.stopped || isAbortError(error)) {
+        this.pushEvent(session, t('run.stopped'), 'info');
+        return 'cancelled';
+      }
+      console.error('[scoped-agent] Compaction failed', error);
+      this.pushEvent(session, error instanceof LlmError ? error.message : t('run.unexpected'), 'error');
+      return 'error';
+    } finally {
+      this.runs.delete(session.id);
+      this.clearLive(session.id);
+      this.ctx.sessions.touch(session);
+      this.trigger('running', session.id, false);
+    }
+  }
+
+  /**
    * Records the user's decision on a consent card.
    *
    * @param session - The session containing the card.
@@ -385,6 +475,138 @@ export class AgentRunner extends Events {
     if (waiter) {
       this.consentWaiters.delete(messageId);
       waiter.resolve(status);
+    }
+  }
+
+  /** Whether the context, plus `extraChars` about to be added, has reached the compaction threshold. */
+  private shouldCompact(session: Session, resolution: ResolvedProvider, extraChars: number): boolean {
+    const settings = this.ctx.settings();
+    if (!settings.autoCompact) {
+      return false;
+    }
+    const info = this.contextInfo(session, resolution);
+    if (info.used === null || !info.window) {
+      return false;
+    }
+    return info.used + extraChars / 4 >= (info.window * settings.compactAt) / 100;
+  }
+
+  /**
+   * Asks the model to summarize the conversation and inserts the summary at
+   * `before`, so later requests start with it instead of the entries it
+   * replaces. The request repeats the previous prompt and only appends the
+   * summary instruction, so providers can serve it from their prompt cache;
+   * after an overflow (`slim`), note contents and long tool results are left
+   * out so the request fits.
+   *
+   * @returns `true` if a summary was inserted.
+   * @throws The abort error when the run is stopped.
+   */
+  private async compactNow(session: Session, resolution: ResolvedProvider, run: RunState, trigger: SummaryMessage['trigger'], before: number, slim: boolean): Promise<boolean> {
+    const start = lastSummaryIndex(session.messages.slice(0, before)) + 1;
+    const segment = session.messages.slice(0, before);
+    const replaced = segment.slice(start).filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'tool').length;
+    if (replaced < 2) {
+      return false;
+    }
+    const tokensBefore = this.contextInfo(session, resolution).used;
+    const previous = this.live.get(session.id);
+    this.setLive(session.id, { phase: 'compacting', text: '', tool: null, research: [], callStartedAt: Date.now() });
+    const request: UserMessage = { id: newId('m'), createdAt: Date.now(), role: 'user', text: COMPACTION_REQUEST, context: '', embeddedPaths: [] };
+    let text: string;
+    try {
+      const result = await resolution.provider.complete({
+        system: SYSTEM_PROMPT,
+        history: [...(slim ? slimHistory(segment) : segment), request],
+        tools: toolSpecs({ clientWebTools: !resolution.nativeWeb }),
+        epoch: session.historyEpoch,
+        handles: session.handles,
+        sink: SILENT_SINK,
+        signal: run.controller.signal,
+        nativeWeb: resolution.nativeWeb && session.web === true,
+        effort: session.effort ?? undefined,
+      });
+      text = result.text.trim();
+    } catch (error) {
+      if (run.stopped || isAbortError(error)) {
+        throw error;
+      }
+      if (!slim && error instanceof LlmError && error.code === 'context_overflow') {
+        return this.compactNow(session, resolution, run, trigger, before, true);
+      }
+      console.warn('[scoped-agent] Compaction failed', error);
+      this.pushEvent(session, t('compact.failed', { detail: error instanceof LlmError ? error.message : String(error) }), 'warning');
+      return false;
+    } finally {
+      if (previous) {
+        this.setLive(session.id, previous);
+      }
+    }
+    if (!text) {
+      this.pushEvent(session, t('compact.failed', { detail: t('llm.emptyResponse') }), 'warning');
+      return false;
+    }
+
+    const summary: SummaryMessage = { id: newId('m'), createdAt: Date.now(), role: 'summary', text, replaced, tokensBefore, trigger };
+    session.messages.splice(before, 0, summary);
+    // Note copies before the summary are gone for the model: forget what it read, except notes
+    // attached to entries that stay after the summary (the current message when it was kept).
+    const kept = new Set<string>();
+    for (const message of session.messages.slice(before + 1)) {
+      if (message.role === 'user') {
+        message.embeddedPaths.forEach((path) => kept.add(path));
+      } else if (message.role === 'tool' && message.embeddedPath) {
+        kept.add(message.embeddedPath);
+      }
+    }
+    session.lastSeen = Object.fromEntries(Object.entries(session.lastSeen).filter(([path]) => kept.has(path)));
+    session.coverage = Object.fromEntries(Object.entries(session.coverage ?? {}).filter(([path]) => kept.has(path)));
+    session.usage = undefined;
+    this.ctx.sessions.touch(session);
+    this.trigger('context');
+    return true;
+  }
+
+  /**
+   * Notes under the run's final answer which long notes the agent had read
+   * only in part: every long note read in this run, and the chat's own note
+   * whenever it is long and not completely read.
+   */
+  private async notePartialReads(session: Session, runStart: number, readPaths: Set<string>): Promise<void> {
+    const answer = [...session.messages.slice(runStart)].reverse().find((m) => m.role === 'assistant' && m.text.trim());
+    if (!answer || answer.role !== 'assistant') {
+      return;
+    }
+    const settings = this.ctx.settings();
+    const paths = new Set(readPaths);
+    paths.add(session.originPath);
+    const partial: PartialRead[] = [];
+    for (const path of paths) {
+      if (!scopeEntryFor(session, path)) {
+        continue;
+      }
+      const content = await this.ctx.notes.readContent(path);
+      if (content === null) {
+        continue;
+      }
+      const outline = parseOutline(content);
+      if (!readsBySection(outline, settings.outlineThreshold) && content.length <= settings.maxNoteChars) {
+        continue;
+      }
+      const coverage = summarizeCoverage(session.coverage?.[path], content, outline);
+      if (coverage.complete) {
+        continue;
+      }
+      partial.push({
+        path,
+        percent: Math.min(99, Math.round((coverage.readChars / Math.max(1, coverage.total)) * 100)),
+        sections: coverage.readSections.map((section) => section.title || '…'),
+        sectionCount: outline.sections.length,
+      });
+    }
+    if (partial.length > 0) {
+      answer.partialReads = partial;
+      this.ctx.sessions.touch(session);
     }
   }
 
@@ -427,7 +649,7 @@ export class AgentRunner extends Events {
   /** Rough token estimate (about four characters per token) for sessions without a measurement. */
   private estimate(session: Session): number {
     let chars = SYSTEM_PROMPT.length + 6000;
-    for (const message of session.messages) {
+    for (const message of session.messages.slice(Math.max(0, lastSummaryIndex(session.messages)))) {
       chars += messageChars(message);
     }
     return Math.round(chars / 4);
@@ -520,6 +742,8 @@ function messageChars(message: ChatMessage): number {
       return message.text.length + JSON.stringify(message.toolCalls).length;
     case 'tool':
       return message.content.length;
+    case 'summary':
+      return message.text.length + 300;
     default:
       return 0;
   }

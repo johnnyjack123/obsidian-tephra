@@ -1791,6 +1791,116 @@ body.is-mobile .sa-context__text {
   line-height: var(--sa-line-tight);
 }
 
+/* Note under an answer when long notes were read only in part. */
+.sa-partial {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1);
+  font-size: var(--sa-font-xs);
+  color: var(--sa-text-muted);
+}
+
+.sa-partial__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sa-space-1-5);
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-partial__icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: var(--sa-space-hair);
+  color: var(--sa-warning-fg);
+}
+
+.sa-partial__main {
+  min-width: 0;
+  line-height: var(--sa-line-tight);
+}
+
+.sa-partial__list {
+  margin-top: var(--sa-space-hair);
+  color: var(--sa-text-faint);
+  overflow-wrap: anywhere;
+}
+
+/* Divider where the conversation was compacted. */
+.sa-summary {
+  font-size: var(--sa-font-xs);
+  color: var(--sa-text-muted);
+}
+
+.sa-summary__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sa-space-1) var(--sa-space-1-5);
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-1);
+  border-radius: var(--sa-radius-s);
+  cursor: pointer;
+  list-style: none;
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-summary__head::-webkit-details-marker {
+  display: none;
+}
+
+.sa-summary__head::before,
+.sa-summary__head::after {
+  content: '';
+  flex: 1 1 var(--sa-space-4);
+  border-top: var(--sa-border);
+}
+
+.sa-summary__head:hover {
+  background: var(--sa-surface-hover);
+  color: var(--sa-text);
+}
+
+.sa-summary__head:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-summary__icon {
+  display: inline-flex;
+  color: var(--sa-agent);
+}
+
+.sa-summary__title {
+  color: var(--sa-text);
+  font-weight: var(--sa-weight-strong);
+}
+
+.sa-summary__meta {
+  color: var(--sa-text-faint);
+}
+
+.sa-summary__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-2);
+  margin-top: var(--sa-space-1);
+  padding: var(--sa-space-2) var(--sa-space-3);
+  border-radius: var(--sa-radius-m);
+  background: var(--sa-surface-sunken);
+}
+
+.sa-summary__hint {
+  color: var(--sa-text-faint);
+  line-height: var(--sa-line-tight);
+}
+
+.sa-summary__body {
+  color: var(--sa-text);
+  font-size: var(--sa-font-s);
+  overflow-wrap: anywhere;
+}
+
 /* Tool lines with accept/reject actions and link details. */
 .sa-activity-wrap {
   display: flex;

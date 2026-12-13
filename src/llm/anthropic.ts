@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { looksLikeContextOverflow } from '../core/compaction';
 import { t } from '../i18n';
 import { effectiveEffort, type ProviderProfile } from '../settings';
 import type { ToolCall } from '../types';
@@ -343,6 +344,9 @@ function toLlmError(error: unknown, baseUrl: string): LlmError {
   }
   if (error instanceof Anthropic.RateLimitError) {
     return new LlmError(t('llm.anthropic.rateLimit'), error);
+  }
+  if (error instanceof Anthropic.APIError && looksLikeContextOverflow(error.message)) {
+    return new LlmError(t('llm.anthropic.badRequest', { detail: error.message }), error, 'context_overflow');
   }
   if (error instanceof Anthropic.BadRequestError) {
     return new LlmError(t('llm.anthropic.badRequest', { detail: error.message }), error);

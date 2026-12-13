@@ -88,6 +88,16 @@ export interface ScopedAgentSettings {
   maxNoteChars: number;
   /** Send the origin note with the first message and whenever it changed. */
   autoAttachOrigin: boolean;
+  /**
+   * Notes longer than this many characters (and with at least two headings)
+   * are read section by section: the agent gets their outline first and
+   * reads only the sections it needs. 0 always sends whole notes.
+   */
+  outlineThreshold: number;
+  /** Summarize the conversation automatically when the context window fills up. */
+  autoCompact: boolean;
+  /** Context usage in percent of the window at which the conversation is summarized. */
+  compactAt: number;
   /** Stream answers token by token where the server allows it. */
   streaming: boolean;
   /** Show token speed, prefill time and cache hits under answers. */
@@ -229,6 +239,9 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
   maxSteps: 12,
   maxNoteChars: 60000,
   autoAttachOrigin: true,
+  outlineThreshold: 16000,
+  autoCompact: true,
+  compactAt: 80,
   streaming: true,
   showStats: true,
   showChanges: true,
@@ -261,6 +274,9 @@ export function mergeSettings(stored: unknown): ScopedAgentSettings {
     guard: { ...DEFAULT_SETTINGS.guard, ...(data.guard ?? {}) },
     maxSteps: clampNumber(data.maxSteps, 1, 40, DEFAULT_SETTINGS.maxSteps),
     maxNoteChars: clampNumber(data.maxNoteChars, 2000, 500000, DEFAULT_SETTINGS.maxNoteChars),
+    outlineThreshold: data.outlineThreshold === 0 ? 0 : clampNumber(data.outlineThreshold, 2000, 1_000_000, DEFAULT_SETTINGS.outlineThreshold),
+    autoCompact: typeof data.autoCompact === 'boolean' ? data.autoCompact : DEFAULT_SETTINGS.autoCompact,
+    compactAt: clampNumber(data.compactAt, 50, 95, DEFAULT_SETTINGS.compactAt),
     pingSeconds: clampNumber(data.pingSeconds, 5, 3600, DEFAULT_SETTINGS.pingSeconds),
     selectionButton: typeof data.selectionButton === 'boolean' ? data.selectionButton : DEFAULT_SETTINGS.selectionButton,
     streaming: typeof data.streaming === 'boolean' ? data.streaming : DEFAULT_SETTINGS.streaming,

@@ -723,6 +723,8 @@ export class ChatView extends ItemView {
         return t('live.writing');
       case 'researching':
         return t('live.researching');
+      case 'compacting':
+        return t('live.compacting');
       case 'tool': {
         if (turn.tool === 'edit_note') {
           return session.mode === 'propose' ? t('live.tool.suggest') : session.mode === 'edit' ? t('live.tool.edit') : t('live.working');
@@ -1356,6 +1358,9 @@ export class ChatView extends ItemView {
         this.openModelMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.sa-pill--model'));
         return;
       }
+      case 'compact':
+        void this.compactSession();
+        return;
       case 'new':
         this.startNewSession();
         return;
@@ -1399,6 +1404,20 @@ export class ChatView extends ItemView {
       case 'help':
         this.openSlashHelp();
         return;
+    }
+  }
+
+  private async compactSession(): Promise<void> {
+    const session = this.currentSession();
+    if (!session) {
+      new Notice(t('notice.noSession'));
+      return;
+    }
+    const result = await this.services.runner.compact(session);
+    if (result === 'busy') {
+      new Notice(t('notice.busy'));
+    } else if (result === 'nothing') {
+      new Notice(t('notice.nothingToCompact'));
     }
   }
 

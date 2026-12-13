@@ -145,6 +145,40 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           }
         }),
       );
+    new Setting(containerEl)
+      .setName(t('settings.outlineThreshold'))
+      .setDesc(t('settings.outlineThreshold.description'))
+      .addText((text) =>
+        text.setValue(String(settings.outlineThreshold)).onChange(async (value) => {
+          const parsed = Number.parseInt(value, 10);
+          if (parsed === 0 || (Number.isFinite(parsed) && parsed >= 2000)) {
+            settings.outlineThreshold = parsed;
+            await save();
+          }
+        }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.autoCompact'))
+      .setDesc(t('settings.autoCompact.description'))
+      .addToggle((toggle) =>
+        toggle.setValue(settings.autoCompact).onChange(async (value) => {
+          settings.autoCompact = value;
+          await save();
+        }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.compactAt'))
+      .setDesc(t('settings.compactAt.description'))
+      .addSlider((slider) =>
+        slider
+          .setLimits(50, 95, 5)
+          .setValue(settings.compactAt)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            settings.compactAt = value;
+            await save();
+          }),
+      );
 
     this.renderWeb(containerEl, save);
 

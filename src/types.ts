@@ -2,6 +2,7 @@
  * Shared domain types for sessions, scope, annotations and chat history.
  * Everything in here is plain JSON so it can be persisted as-is.
  */
+import type { CoverageRecord } from './core/outline';
 
 /**
  * How much the agent may change notes in a session. The mode applies to every
@@ -214,6 +215,20 @@ export interface AssistantMessage extends ChatMessageBase {
   stats?: CallStats;
   /** Web research the provider ran server-side during this turn (Anthropic web tools). */
   research?: ResearchItem[];
+  /** Long notes the agent had only partly read when it gave this answer (set on the run's final answer). */
+  partialReads?: PartialRead[];
+}
+
+/** A note the agent had read only in part when it answered, shown under the answer. */
+export interface PartialRead {
+  /** Vault path of the note. */
+  path: string;
+  /** Share of the current version the agent had seen, 0 to 100. */
+  percent: number;
+  /** Titles of the sections it had read. */
+  sections: string[];
+  /** Number of headings in the note. */
+  sectionCount: number;
 }
 
 /** A web page shown as a source in the chat. */
@@ -297,6 +312,22 @@ export interface EventMessage extends ChatMessageBase {
   tone: 'info' | 'warning' | 'error';
 }
 
+/**
+ * Marks where the conversation was compacted: the model sees this summary
+ * instead of every entry before it. Earlier entries stay visible in the chat.
+ */
+export interface SummaryMessage extends ChatMessageBase {
+  role: 'summary';
+  /** The summary the model wrote. */
+  text: string;
+  /** Number of chat entries the summary replaces. */
+  replaced: number;
+  /** Context tokens before the compaction, if known. */
+  tokensBefore: number | null;
+  /** What started the compaction. */
+  trigger: 'auto' | 'manual' | 'overflow';
+}
+
 /** What a consent card asks for. */
 export type ConsentKind = 'origin' | 'link' | 'risky-edit';
 
@@ -333,7 +364,7 @@ export interface ConsentMessage extends ChatMessageBase {
 }
 
 /** Any entry in a session's chat history. */
-export type ChatMessage = UserMessage | AssistantMessage | ToolMessage | EventMessage | ConsentMessage;
+export type ChatMessage = UserMessage | AssistantMessage | ToolMessage | EventMessage | ConsentMessage | SummaryMessage;
 
 /**
  * A chat session. It is bound to the note it was started from (`originPath`)
@@ -372,6 +403,8 @@ export interface Session {
   historyEpoch: number;
   /** Content hash per path as last shown to the agent, for change notices. */
   lastSeen: Record<string, string>;
+  /** Which parts of each note the agent has read (missing in older sessions). */
+  coverage?: Record<string, CoverageRecord>;
   /** Link targets the user denied, so the agent is not allowed to nag. */
   deniedPaths: string[];
   /** Whether the agent may research on the web in this session (missing in older sessions = off). */

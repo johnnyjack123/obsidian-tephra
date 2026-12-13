@@ -1,6 +1,7 @@
 import { getLinkpath, type App } from 'obsidian';
 import { createAnchor } from '../core/anchor';
 import { resultRanges, validateEdits, type EditRequest } from '../core/editValidator';
+import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
 import { grantAccess, resolveHandle, scopeEntryFor } from '../core/session';
 import { contentHash, shorten } from '../core/text';
@@ -31,6 +32,8 @@ export interface ToolOutcome {
   embeddedPath?: string;
   /** Web pages to list under the activity line. */
   links?: WebLink[];
+  /** Note the agent read (fully, in part or just its outline) with this call. */
+  readPath?: string;
 }
 
 /** Dependencies of the tool executor. */
@@ -80,10 +83,15 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     {
       name: 'read_note',
       description:
-        'Read the current content of a shared note, plus your open annotations on it. Call it before quoting or editing a note you have not seen in its current version. Long notes are returned in chunks; pass offset to continue.',
+        'Read a shared note, plus your open annotations on it. Short notes come back whole. For a long note, a call without section returns its outline (numbered headings with sizes) instead of the content: then read only the sections you need by passing section. Pass full: true only when the task needs the entire note. Read the current version before quoting or editing a passage.',
       parameters: {
         type: 'object',
-        properties: { note: NOTE_PARAM, offset: { type: 'integer', description: 'Character offset to continue reading a long note. Default 0.' } },
+        properties: {
+          note: NOTE_PARAM,
+          section: { type: 'string', description: 'Section to read, including its sub-sections: its number from the outline (e.g. "3"; "0" is the text before the first heading) or its heading text (e.g. "Method"; "Results > Method" for repeated headings).' },
+          full: { type: 'boolean', description: 'Read the whole note even if it is long. Default false.' },
+          offset: { type: 'integer', description: 'Character offset to continue a read that was cut off, as the previous result says (counted within the section when section is given). Default 0.' },
+        },
         required: ['note'],
         additionalProperties: false,
       },
@@ -279,41 +287,117 @@ export class ToolExecutor {
     if (content === null) {
       return this.missing(entry);
     }
-    const max = this.ctx.settings().maxNoteChars;
-    const offset = typeof args.offset === 'number' && args.offset > 0 ? Math.min(Math.floor(args.offset), content.length) : 0;
-    const chunk = content.slice(offset, offset + max);
-    const end = offset + chunk.length;
+    const settings = this.ctx.settings();
+    const title = this.title(entry.path);
+    const outline = parseOutline(content);
+    const coverage = (session.coverage ??= {});
+    const sectionArg = typeof args.section === 'string' ? args.section.trim() : typeof args.section === 'number' ? String(args.section) : '';
+    const offsetArg = typeof args.offset === 'number' && args.offset > 0 ? Math.floor(args.offset) : 0;
+
+    if (!sectionArg && offsetArg === 0 && args.full !== true && readsBySection(outline, settings.outlineThreshold)) {
+      // A long note without a requested part: the outline first, so the agent can pick sections.
+      coverage[entry.path] = { ...(coverage[entry.path] ?? { hash: contentHash(content), ranges: [], blocks: {} }), outline: outlineSignature(outline) };
+      const parts = [
+        `<outline handle="${entry.handle}" title="${escapeAttr(title)}" chars="${content.length}" sections="${outline.sections.length}">`,
+        ...formatOutline(outline, content),
+        '</outline>',
+        `This note is long (about ${formatChars(Math.round(content.length / 4))} tokens), so you get its outline first. Read the sections you need with read_note and section (number or heading text). Pass full: true only if the task needs the whole note.`,
+      ];
+      const annotationLines = this.describeAnnotations(session, entry.path);
+      if (annotationLines.length > 0) {
+        parts.push('', 'Your annotations on this note:', ...annotationLines);
+      }
+      this.ctx.cursor.moveTo(entry.path, content, 0, 0, t('cursor.reading'), 'reading');
+      return {
+        content: parts.join('\n'),
+        isError: false,
+        summary: t('tool.readOutline', { title }),
+        icon: 'list-tree',
+        target: { path: entry.path },
+        embeddedPath: entry.path,
+        readPath: entry.path,
+      };
+    }
+
+    let from = 0;
+    let to = content.length;
+    let section: OutlineSection | null = null;
+    let sectionLabel = '';
+    if (sectionArg) {
+      if (/^(?:§|#)?0\.?$/.test(sectionArg)) {
+        if (outline.preambleEnd === 0 || outline.sections.length === 0) {
+          return fail(`Note ${entry.handle} has no text before its first heading.`, t('tool.sectionNotFound', { section: '0', title }));
+        }
+        to = outline.preambleEnd;
+        sectionLabel = '0. (before the first heading)';
+      } else {
+        const match = findSection(outline, sectionArg);
+        if (!match.ok) {
+          if (match.candidates.length > 1) {
+            const list = match.candidates.map((c) => `${c.index}. ${c.path.join(' > ')}`).join('; ');
+            return fail(`"${sectionArg}" matches several sections: ${list}. Pass the number instead.`, t('tool.sectionAmbiguous', { section: shorten(sectionArg, 40), title }));
+          }
+          const known = outline.sections.length > 0 ? `Sections of ${entry.handle}:\n${formatOutline(outline, content, 60).join('\n')}` : `Note ${entry.handle} has no headings; read it without section.`;
+          return fail(`No section "${sectionArg}" in ${entry.handle}. ${known}`, t('tool.sectionNotFound', { section: shorten(sectionArg, 40), title }));
+        }
+        section = match.section;
+        from = section.start;
+        to = section.end;
+        sectionLabel = `${section.index}. ${section.title || '(untitled)'}`;
+      }
+    }
+
+    const start = Math.min(from + offsetArg, to);
+    const end = Math.min(start + settings.maxNoteChars, to);
+    const chunk = content.slice(start, end);
     session.lastSeen[entry.path] = contentHash(content);
+    coverage[entry.path] = recordRead(coverage[entry.path], content, outline, start, end);
 
     const attributes = [
       `handle="${entry.handle}"`,
-      `title="${escapeAttr(this.title(entry.path))}"`,
+      `title="${escapeAttr(title)}"`,
+      sectionLabel ? `section="${escapeAttr(sectionLabel)}"` : '',
       `chars="${content.length}"`,
-      offset > 0 || end < content.length ? `range="${offset}-${end}"` : '',
+      start > 0 || end < content.length ? `range="${start}-${end}"` : '',
     ].filter(Boolean);
     const parts = [`<note ${attributes.join(' ')}>`, chunk, '</note>'];
-    if (end < content.length) {
-      parts.push(`(The note continues. Call read_note with offset ${end} to read more.)`);
+    if (end < to) {
+      parts.push(
+        sectionLabel
+          ? `(The section continues. Call read_note with section "${section ? section.index : 0}" and offset ${end - from} to read more.)`
+          : `(The note continues. Call read_note with offset ${end} to read more.)`,
+      );
     }
-    const annotationLines = this.describeAnnotations(session, entry.path);
+    if (sectionLabel) {
+      const read = summarizeCoverage(coverage[entry.path], content, outline);
+      if (!read.complete) {
+        const percent = Math.min(99, Math.round((read.readChars / Math.max(1, read.total)) * 100));
+        parts.push(`(Only this part is shown. You have now read ${percent}% of the note.)`);
+      }
+    }
+    const annotationLines = this.describeAnnotations(session, entry.path, sectionLabel ? [start, end] : undefined);
     if (annotationLines.length > 0) {
-      parts.push('', 'Your annotations on this note:', ...annotationLines);
+      parts.push('', sectionLabel ? 'Your annotations in this part:' : 'Your annotations on this note:', ...annotationLines);
     }
-    this.ctx.cursor.moveTo(entry.path, content, offset, offset, t('cursor.reading'), 'reading');
+    this.ctx.cursor.moveTo(entry.path, content, start, start, t('cursor.reading'), 'reading');
     return {
       content: parts.join('\n'),
       isError: false,
-      summary: t('tool.read', { title: this.title(entry.path) }),
+      summary: sectionLabel ? t('tool.readSection', { section: shorten(section?.title || sectionLabel, 50), title }) : t('tool.read', { title }),
       icon: 'book-open',
       target: { path: entry.path },
       embeddedPath: entry.path,
+      readPath: entry.path,
     };
   }
 
-  private describeAnnotations(session: Session, path: string): string[] {
+  private describeAnnotations(session: Session, path: string, range?: [number, number]): string[] {
     const lines: string[] = [];
     for (const annotation of session.annotations) {
       if (annotation.path !== path) {
+        continue;
+      }
+      if (range && (annotation.anchor.start < range[0] || annotation.anchor.start >= range[1])) {
         continue;
       }
       const quote = `"${shorten(annotation.anchor.exact, 60)}"`;
@@ -571,6 +655,11 @@ export class ToolExecutor {
     }
     const changes = this.ctx.annotations.addChanges(session, entry.path, written.content, resultRanges(plan.hunks), summary);
     session.lastSeen[entry.path] = contentHash(written.content);
+    const known = session.coverage?.[entry.path];
+    if (known) {
+      // The agent wrote the difference itself: what it knew before stays known.
+      session.coverage![entry.path] = carryOverEdit(known, planned, written.content);
+    }
     const first = changes[0];
     this.ctx.cursor.moveTo(entry.path, written.content, first.anchor.start, first.anchor.end, t('cursor.edited'), 'editing');
     return ok(

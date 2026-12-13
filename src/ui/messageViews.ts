@@ -4,7 +4,7 @@ import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatDuration, formatNumber, formatTokens, t } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
-import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, ResearchItem, Session, ToolMessage, UserMessage, WebLink } from '../types';
+import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, PartialRead, ResearchItem, Session, SummaryMessage, ToolMessage, UserMessage, WebLink } from '../types';
 import { badge, button, formatTime, icon, noteTitle } from './dom';
 
 /** Context passed to the message renderers. */
@@ -31,13 +31,15 @@ export function messageKey(ctx: MessageRenderContext, message: ChatMessage): str
     case 'user':
       return `u:${message.text.length}`;
     case 'assistant':
-      return `a:${message.text.length}:${message.research?.length ?? 0}:${ctx.services.settings().showStats ? ctx.stats.get(message.id)?.length ?? 0 : '-'}`;
+      return `a:${message.text.length}:${message.research?.length ?? 0}:${message.partialReads?.length ?? 0}:${ctx.services.settings().showStats ? ctx.stats.get(message.id)?.length ?? 0 : '-'}`;
     case 'tool':
       return `t:${message.summary}:${message.isError}:${toolState(ctx, message)}`;
     case 'event':
       return `e:${message.text}`;
     case 'consent':
       return `c:${message.status}`;
+    case 'summary':
+      return `s:${message.text.length}`;
   }
 }
 
@@ -60,6 +62,8 @@ export function renderMessage(ctx: MessageRenderContext, message: ChatMessage): 
       return renderEvent(message);
     case 'consent':
       return renderConsent(ctx, message);
+    case 'summary':
+      return renderSummary(ctx, message);
   }
 }
 
@@ -138,11 +142,57 @@ function renderAssistant(ctx: MessageRenderContext, message: AssistantMessage): 
     const body = el.createDiv({ cls: 'sa-msg__body markdown-rendered' });
     void renderChatMarkdown(ctx, message.text, body, ctx.component);
     wireInternalLinks(ctx, body);
+    if (message.partialReads && message.partialReads.length > 0) {
+      renderPartialReads(el, message.partialReads);
+    }
     const calls = ctx.stats.get(message.id);
     if (ctx.services.settings().showStats && calls && calls.length > 0) {
       renderStats(el, calls);
     }
   }
+  return el;
+}
+
+/** Says under an answer which long notes the agent had read only in part. */
+function renderPartialReads(parent: HTMLElement, reads: PartialRead[]): void {
+  const box = parent.createDiv({ cls: 'sa-partial', attr: { role: 'note' } });
+  for (const read of reads) {
+    const row = box.createDiv({ cls: 'sa-partial__row' });
+    icon(row, 'book-open', 'sa-partial__icon');
+    const main = row.createDiv({ cls: 'sa-partial__main' });
+    const title = noteTitle(read.path);
+    let text: string;
+    if (read.sections.length > 0) {
+      text = t('partial.sections', { title, count: read.sections.length, total: read.sectionCount, percent: read.percent });
+    } else if (read.percent > 0) {
+      text = t('partial.percent', { title, percent: read.percent });
+    } else {
+      text = t('partial.none', { title });
+    }
+    main.createDiv({ cls: 'sa-partial__text', text });
+    if (read.sections.length > 0) {
+      const shown = read.sections.slice(0, 4).map((section) => shorten(section, 40));
+      const list = shown.join(', ') + (read.sections.length > shown.length ? ', …' : '');
+      main.createDiv({ cls: 'sa-partial__list', text: t('partial.list', { sections: list }), attr: { title: read.sections.join('\n') } });
+    }
+  }
+}
+
+/** Divider where the conversation was compacted, with the summary to expand. */
+function renderSummary(ctx: MessageRenderContext, message: SummaryMessage): HTMLElement {
+  const el = createDiv({ cls: 'sa-summary', attr: { role: 'note' } });
+  const details = el.createEl('details', { cls: 'sa-summary__details' });
+  const head = details.createEl('summary', { cls: 'sa-summary__head' });
+  icon(head, 'fold-vertical', 'sa-summary__icon');
+  head.createSpan({ cls: 'sa-summary__title', text: t('summary.title') });
+  const meta =
+    message.tokensBefore !== null ? t('summary.metaTokens', { count: message.replaced, tokens: formatTokens(message.tokensBefore) }) : t('summary.meta', { count: message.replaced });
+  head.createSpan({ cls: 'sa-summary__meta', text: `${meta} · ${t(`summary.trigger.${message.trigger}`)}` });
+  const content = details.createDiv({ cls: 'sa-summary__content' });
+  content.createDiv({ cls: 'sa-summary__hint', text: t('summary.hint') });
+  const body = content.createDiv({ cls: 'sa-summary__body markdown-rendered' });
+  void renderChatMarkdown(ctx, message.text, body, ctx.component);
+  wireInternalLinks(ctx, body);
   return el;
 }
 
