@@ -483,7 +483,7 @@ export const de: Messages = {
   'settings.profile.key.description': 'Wähle oder erstelle einen Eintrag im Schlüsselbund. Leer lassen, wenn der Server keinen Schlüssel braucht.',
   'settings.profile.maxTokens': 'Max. Ausgabe-Tokens',
   'settings.profile.context': 'Kontextfenster (Tokens)',
-  'settings.profile.context.description': 'Leer lassen, um den Server zu fragen (llama.cpp und Strata melden es über /props, Anthropic über die Models-API).',
+  'settings.profile.context.description': 'Leer lassen, um den Server zu fragen (llama.cpp und Strata melden es über /props, OpenRouter und Anthropic über ihre Modelllisten); sonst schlägt das Plugin bei models.dev nach.',
   'settings.profile.context.auto': 'automatisch',
   'settings.profile.context.detect': 'Jetzt beim Server nachfragen',
   'settings.profile.context.detected': 'Erkannt: {size} Tokens.',
@@ -535,4 +535,8 @@ export const de: Messages = {
   'settings.autoCompact.description': 'Wenn die Unterhaltung das Kontextfenster fast füllt, fasst das Modell sie zusammen und arbeitet mit der Zusammenfassung weiter. Frühere Nachrichten bleiben im Chat sichtbar.',
   'settings.compactAt': 'Zusammenfassen ab (% des Kontexts)',
   'settings.compactAt.description': 'Braucht eine bekannte Fenstergröße (vom Server erkannt oder im Modellprofil gesetzt). Läuft eine Anfrage trotzdem über, fasst das Plugin zusammen und versucht es einmal neu.',
+  'context.fromCatalog': 'Fenstergröße von models.dev.',
+  'settings.profile.context.detectedCatalog': 'Laut models.dev: {size} Tokens (der Server hat keine Größe gemeldet).',
+  'settings.modelsDev': 'Kontextgrößen bei models.dev nachschlagen',
+  'settings.modelsDev.description': 'Für gehostete Modelle, deren Server die Kontextgröße nicht meldet (z. B. OpenAI, Mistral, Groq). Das Plugin lädt die öffentliche Modellliste (etwa 7 MB, wöchentlich aktualisiert) und durchsucht sie lokal: Weder Modellname noch Chat oder Notiz werden gesendet. Lokale Server werden nie nachgeschlagen.',
 };

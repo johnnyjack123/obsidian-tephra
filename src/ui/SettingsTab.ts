@@ -1,4 +1,5 @@
 import { Notice, PluginSettingTab, SecretComponent, Setting, type App, type Plugin } from 'obsidian';
+import { detectContextWindow } from '../agent/AgentRunner';
 import { newId } from '../core/session';
 import { formatNumber, t, type MessageKey } from '../i18n';
 import { createProvider } from '../llm/factory';
@@ -155,6 +156,16 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
             settings.outlineThreshold = parsed;
             await save();
           }
+        }),
+      );
+    new Setting(containerEl)
+      .setName(t('settings.modelsDev'))
+      .setDesc(t('settings.modelsDev.description'))
+      .addToggle((toggle) =>
+        toggle.setValue(settings.modelsDev).onChange(async (value) => {
+          settings.modelsDev = value;
+          this.services.runner.resetContextWindows();
+          await save();
         }),
       );
     new Setting(containerEl)
@@ -476,10 +487,12 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           .setIcon('scan-search')
           .setTooltip(t('settings.profile.context.detect'))
           .onClick(async () => {
-            const size = await createProvider(this.app, profile, false)
-              .contextWindow()
-              .catch(() => null);
-            const message = size ? t('settings.profile.context.detected', { size: formatNumber(size) }) : t('settings.profile.context.unknown');
+            const detected = await detectContextWindow(createProvider(this.app, profile, false), profile, this.services.catalog);
+            const message = !detected
+              ? t('settings.profile.context.unknown')
+              : detected.source === 'models.dev'
+                ? t('settings.profile.context.detectedCatalog', { size: formatNumber(detected.size) })
+                : t('settings.profile.context.detected', { size: formatNumber(detected.size) });
             new Notice(message);
             contextSetting.setDesc(`${t('settings.profile.context.description')} ${message}`);
           }),

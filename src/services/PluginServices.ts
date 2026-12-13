@@ -5,6 +5,7 @@ import type { ScopedAgentSettings } from '../settings';
 import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
+import type { ModelCatalog } from './ModelCatalog';
 import type { NoteAccess } from './NoteAccess';
 import type { ReferenceStore } from './ReferenceStore';
 import type { SessionManager } from './SessionManager';
@@ -31,6 +32,8 @@ export interface PluginServices {
   bridge: EditorBridge;
   /** Passages attached to the message being written. */
   references: ReferenceStore;
+  /** models.dev lookup of context windows. */
+  catalog: ModelCatalog;
   /** Opens the plugin's settings tab. */
   openSettings: () => void;
   /**

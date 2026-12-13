@@ -484,7 +484,7 @@ export const en = {
   'settings.profile.key.description': 'Pick or create an entry in the secret storage. Leave empty if the server needs no key.',
   'settings.profile.maxTokens': 'Max output tokens',
   'settings.profile.context': 'Context window (tokens)',
-  'settings.profile.context.description': 'Leave empty to ask the server (llama.cpp and Strata report it via /props, Anthropic via the models API).',
+  'settings.profile.context.description': 'Leave empty to ask the server (llama.cpp and Strata report it via /props, OpenRouter and Anthropic via their model lists); otherwise the plugin looks it up on models.dev.',
   'settings.profile.context.auto': 'automatic',
   'settings.profile.context.detect': 'Ask the server now',
   'settings.profile.context.detected': 'Detected: {size} tokens.',
@@ -536,6 +536,10 @@ export const en = {
   'settings.autoCompact.description': 'When the conversation nears the context window, the model summarizes it and continues with the summary. Earlier messages stay visible in the chat.',
   'settings.compactAt': 'Summarize at (% of the context)',
   'settings.compactAt.description': 'Needs a known window size (detected from the server or set in the model profile). If a request overflows anyway, the plugin summarizes and retries once.',
+  'context.fromCatalog': 'Window size from models.dev.',
+  'settings.profile.context.detectedCatalog': 'Listed on models.dev: {size} tokens (the server did not report a size).',
+  'settings.modelsDev': 'Look up context sizes on models.dev',
+  'settings.modelsDev.description': 'For hosted models whose server does not report the context window (e.g. OpenAI, Mistral, Groq). The plugin downloads the public model list (about 7 MB, refreshed weekly) and searches it locally: no model name, chat or note is sent. Local servers are never looked up.',
 };
 
 /** Shape of a UI dictionary: one string per key of the English dictionary. */

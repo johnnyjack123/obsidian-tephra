@@ -6,6 +6,7 @@ import { buildReferenceContext, type ReferenceSource } from '../core/references'
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { t } from '../i18n';
 import { isAbortError, LlmError, type LlmProvider, type LlmResult, type StreamSink } from '../llm/types';
+import type { ModelCatalog } from '../services/ModelCatalog';
 import type { ProviderProfile } from '../settings';
 import type { ChatMessage, ConsentMessage, ConsentStatus, PartialRead, PassageReference, ResearchItem, Session, SummaryMessage, UserMessage } from '../types';
 import { buildTurnContext } from './context';
@@ -19,6 +20,8 @@ export type ProviderResolution = { ok: true; provider: LlmProvider; profile: Pro
 export interface RunnerContext extends Omit<ToolContext, 'askConsent'> {
   /** Picks and configures the provider for a session. */
   providerFor: (session: Session) => ProviderResolution;
+  /** models.dev lookup for servers that do not report their context window. */
+  catalog: ModelCatalog;
 }
 
 /** Outcome of {@link AgentRunner.send}. */
@@ -49,7 +52,12 @@ export interface ContextInfo {
   window: number | null;
   /** `used` is an estimate (no measurement for this profile yet). */
   estimated: boolean;
+  /** Where the window size comes from, or `null` while unknown. */
+  source: WindowSource | null;
 }
+
+/** Origin of a context window size: set in the profile, reported by the server, or listed on models.dev. */
+export type WindowSource = 'profile' | 'server' | 'models.dev';
 
 interface RunState {
   stopped: boolean;
@@ -80,7 +88,7 @@ export class AgentRunner extends Events {
   private readonly live = new Map<string, LiveTurn>();
   private readonly liveTimers = new Map<string, number>();
   private readonly consentWaiters = new Map<string, { sessionId: string; resolve: (status: ConsentStatus) => void }>();
-  private readonly windows = new Map<string, number | null>();
+  private readonly windows = new Map<string, { size: number; source: WindowSource } | null>();
   private readonly windowRequests = new Set<string>();
   private readonly tools: ToolExecutor;
 
@@ -155,14 +163,16 @@ export class AgentRunner extends Events {
   contextInfo(session: Session, resolution?: ProviderResolution): ContextInfo {
     const resolved = resolution ?? this.ctx.providerFor(session);
     if (!resolved.ok) {
-      return { used: null, window: null, estimated: true };
+      return { used: null, window: null, estimated: true, source: null };
     }
-    const window = this.windowFor(resolved);
+    const detected = this.windowFor(resolved);
+    const window = detected?.size ?? null;
+    const source = detected?.source ?? null;
     const measured = session.usage && session.usage.profileId === resolved.profile.id ? session.usage : null;
     if (measured) {
-      return { used: measured.tokens + this.estimateSince(session, measured.at), window, estimated: false };
+      return { used: measured.tokens + this.estimateSince(session, measured.at), window, estimated: false, source };
     }
-    return { used: this.estimate(session), window, estimated: true };
+    return { used: this.estimate(session), window, estimated: true, source };
   }
 
   /** Forgets detected context windows, e.g. after the profiles changed. */
@@ -623,10 +633,10 @@ export class AgentRunner extends Events {
     }
   }
 
-  private windowFor(resolution: Extract<ProviderResolution, { ok: true }>): number | null {
+  private windowFor(resolution: ResolvedProvider): { size: number; source: WindowSource } | null {
     const profile = resolution.profile;
     if (profile.contextWindow > 0) {
-      return profile.contextWindow;
+      return { size: profile.contextWindow, source: 'profile' };
     }
     const key = `${profile.id}|${profile.baseUrl}|${profile.model}`;
     if (this.windows.has(key)) {
@@ -634,14 +644,11 @@ export class AgentRunner extends Events {
     }
     if (!this.windowRequests.has(key)) {
       this.windowRequests.add(key);
-      void resolution.provider
-        .contextWindow()
-        .catch(() => null)
-        .then((size) => {
-          this.windowRequests.delete(key);
-          this.windows.set(key, size);
-          this.trigger('context');
-        });
+      void detectContextWindow(resolution.provider, profile, this.ctx.catalog).then((detected) => {
+        this.windowRequests.delete(key);
+        this.windows.set(key, detected);
+        this.trigger('context');
+      });
     }
     return null;
   }
@@ -732,6 +739,25 @@ export class AgentRunner extends Events {
   private pushEvent(session: Session, text: string, tone: 'info' | 'warning' | 'error'): void {
     this.push(session, { id: newId('m'), createdAt: Date.now(), role: 'event', text, tone });
   }
+}
+
+/**
+ * Finds a profile's context window: asks the server first (llama.cpp and
+ * Strata via `/props`, OpenRouter and Anthropic via their model lists) and
+ * falls back to models.dev for servers that do not say.
+ *
+ * @param provider - The profile's provider.
+ * @param profile - The profile.
+ * @param catalog - models.dev lookup.
+ * @returns The window and where it came from, or `null` if nobody knows.
+ */
+export async function detectContextWindow(provider: LlmProvider, profile: ProviderProfile, catalog: ModelCatalog): Promise<{ size: number; source: WindowSource } | null> {
+  const reported = await provider.contextWindow().catch(() => null);
+  if (reported) {
+    return { size: reported, source: 'server' };
+  }
+  const listed = await catalog.lookup(profile).catch(() => null);
+  return listed ? { size: listed.window, source: 'models.dev' } : null;
 }
 
 function messageChars(message: ChatMessage): number {

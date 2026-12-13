@@ -98,6 +98,8 @@ export interface ScopedAgentSettings {
   autoCompact: boolean;
   /** Context usage in percent of the window at which the conversation is summarized. */
   compactAt: number;
+  /** Look up context windows on models.dev when the server does not report them. */
+  modelsDev: boolean;
   /** Stream answers token by token where the server allows it. */
   streaming: boolean;
   /** Show token speed, prefill time and cache hits under answers. */
@@ -242,6 +244,7 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
   outlineThreshold: 16000,
   autoCompact: true,
   compactAt: 80,
+  modelsDev: true,
   streaming: true,
   showStats: true,
   showChanges: true,
@@ -277,6 +280,7 @@ export function mergeSettings(stored: unknown): ScopedAgentSettings {
     outlineThreshold: data.outlineThreshold === 0 ? 0 : clampNumber(data.outlineThreshold, 2000, 1_000_000, DEFAULT_SETTINGS.outlineThreshold),
     autoCompact: typeof data.autoCompact === 'boolean' ? data.autoCompact : DEFAULT_SETTINGS.autoCompact,
     compactAt: clampNumber(data.compactAt, 50, 95, DEFAULT_SETTINGS.compactAt),
+    modelsDev: typeof data.modelsDev === 'boolean' ? data.modelsDev : DEFAULT_SETTINGS.modelsDev,
     pingSeconds: clampNumber(data.pingSeconds, 5, 3600, DEFAULT_SETTINGS.pingSeconds),
     selectionButton: typeof data.selectionButton === 'boolean' ? data.selectionButton : DEFAULT_SETTINGS.selectionButton,
     streaming: typeof data.streaming === 'boolean' ? data.streaming : DEFAULT_SETTINGS.streaming,

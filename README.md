@@ -26,7 +26,10 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Antworten erscheinen, während sie entstehen.
   - Formeln werden mit MathJax gerendert.
   - Unter jeder Antwort stehen die Ausgabegeschwindigkeit (tok/s), die Prefill-Zeit und der Anteil der Cache-Treffer. Aufgeklappt zeigt eine Tabelle die Werte für jeden einzelnen Modellaufruf.
-- **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, Anthropic über die Models-API). Du kannst sie auch im Profil eintragen.
+- **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, OpenRouter und Anthropic über ihre Modelllisten). Meldet der Server nichts (z. B. OpenAI, Mistral, Groq), schlägt das Plugin bei [models.dev](https://models.dev) nach. Du kannst die Größe auch im Profil eintragen.
+  - Für models.dev lädt das Plugin die ganze öffentliche Liste (etwa 7 MB, wöchentlich neu) und sucht lokal darin. Welches Modell du nutzt, erfährt models.dev also nicht.
+  - Lokale Server werden nie nachgeschlagen, denn ihr Fenster ist das, womit sie gestartet wurden.
+  - Abschaltbar in den Einstellungen.
 - **Lange Notizen abschnittsweise:** Ist eine Notiz länger als die Schwelle in den Einstellungen (Standard 16.000 Zeichen) und hat sie mindestens zwei Überschriften, bekommt der Agent zuerst nur ihre Gliederung: nummerierte Überschriften mit Größe.
   - Er liest dann gezielt die Abschnitte, die er braucht. Reicht einer, liest er nicht weiter. Sagst du „Konzentrier dich auf X“, liest er nur X.
   - Im Kontext sieht er, wie viel er von jeder Notiz kennt und welche gelesenen Abschnitte du seitdem geändert hast. So liest er nur diese neu.
@@ -112,6 +115,8 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 ## Wo die Daten liegen
 
 Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
+
+Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.
 
 ### Zuordnung bei geänderten Notizen
 

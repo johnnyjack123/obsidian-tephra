@@ -1184,7 +1184,8 @@ export class ChatView extends ItemView {
       info.window !== null
         ? t('context.title', { used: formatNumber(info.used), total: formatNumber(info.window), percent: formatNumber((ratio ?? 0) * 100) })
         : t('context.titleUnknown', { used: formatNumber(info.used) });
-    el.setAttr('aria-label', info.estimated ? `${label} ${t('context.estimated')}` : label);
+    const notes = [label, info.estimated ? t('context.estimated') : '', info.source === 'models.dev' ? t('context.fromCatalog') : ''].filter(Boolean);
+    el.setAttr('aria-label', notes.join(' '));
     el.setAttr('role', 'img');
     if (ratio !== null) {
       el.appendChild(contextRing(ratio));

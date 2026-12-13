@@ -11,6 +11,7 @@ import { setLanguage, t } from './i18n';
 import { createProvider, readApiKey } from './llm/factory';
 import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
+import { ModelCatalog } from './services/ModelCatalog';
 import { NoteAccess } from './services/NoteAccess';
 import type { PluginServices } from './services/PluginServices';
 import { ReferenceStore } from './services/ReferenceStore';
@@ -37,6 +38,7 @@ export default class ScopedAgentPlugin extends Plugin {
   private bridge!: EditorBridge;
   private references!: ReferenceStore;
   private web!: WebResearch;
+  private catalog!: ModelCatalog;
   private runner!: AgentRunner;
 
   /** Wires up services, views, editor extensions and commands. */
@@ -51,6 +53,7 @@ export default class ScopedAgentPlugin extends Plugin {
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
     this.web = new WebResearch(this.app, () => this.config);
+    this.catalog = new ModelCatalog(this.app.vault.adapter, `${pluginDir}/models-dev.json`, () => this.config.modelsDev);
     this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references, (path) => this.foreignAccess(path));
     this.runner = new AgentRunner({
       app: this.app,
@@ -61,6 +64,7 @@ export default class ScopedAgentPlugin extends Plugin {
       web: this.web,
       settings: () => this.config,
       providerFor: (session) => this.resolveProvider(session),
+      catalog: this.catalog,
     });
 
     const services: PluginServices = {
@@ -74,6 +78,7 @@ export default class ScopedAgentPlugin extends Plugin {
       notes: this.notes,
       bridge: this.bridge,
       references: this.references,
+      catalog: this.catalog,
       openSettings: () => this.openSettings(),
       webStatus: (session) => this.webStatus(session),
     };
