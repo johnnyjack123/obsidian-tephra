@@ -35,56 +35,45 @@ export interface SlashCommand {
   argument?: string;
 }
 
-/** All slash commands in display order. German aliases make them discoverable in both languages. */
+/** All slash commands in display order. Names are English in every UI language. */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { id: 'feedback', names: ['feedback', 'kommentieren', 'review'], icon: 'message-square-text', description: 'slash.feedback' },
-  { id: 'propose', names: ['suggest', 'vorschlagen', 'vorschläge', 'propose'], icon: 'git-pull-request-draft', description: 'slash.propose' },
-  { id: 'edit', names: ['edit', 'bearbeiten', 'direkt'], icon: 'pencil-line', description: 'slash.edit' },
-  { id: 'web', names: ['web', 'internet', 'recherche'], icon: 'globe', description: 'slash.web', argument: 'on|off' },
-  { id: 'effort', names: ['effort', 'denken', 'reasoning', 'thinking'], icon: 'brain', description: 'slash.effort', argument: 'none|low|medium|high' },
-  { id: 'model', names: ['model', 'modell'], icon: 'cpu', description: 'slash.model', argument: 'name' },
-  { id: 'compact', names: ['compact', 'kompakt', 'zusammenfassen', 'summarize'], icon: 'fold-vertical', description: 'slash.compact' },
-  { id: 'new', names: ['new', 'neu', 'clear'], icon: 'square-pen', description: 'slash.new' },
-  { id: 'sessions', names: ['sessions', 'chats', 'sitzungen', 'verlauf', 'history'], icon: 'history', description: 'slash.sessions' },
-  { id: 'share', names: ['share', 'freigeben', 'add'], icon: 'file-plus-2', description: 'slash.share' },
-  { id: 'pin', names: ['pin', 'anheften'], icon: 'pin', description: 'slash.pin' },
-  { id: 'accept', names: ['accept', 'annehmen'], icon: 'check-check', description: 'slash.accept' },
-  { id: 'reject', names: ['reject', 'ablehnen'], icon: 'x', description: 'slash.reject' },
-  { id: 'stop', names: ['stop', 'stopp', 'abbrechen'], icon: 'square', description: 'slash.stop' },
-  { id: 'settings', names: ['settings', 'einstellungen'], icon: 'settings', description: 'slash.settings' },
-  { id: 'delete', names: ['delete', 'löschen'], icon: 'trash-2', description: 'slash.delete' },
-  { id: 'help', names: ['help', 'hilfe', '?'], icon: 'circle-help', description: 'slash.help' },
+  { id: 'feedback', names: ['feedback', 'review'], icon: 'message-square-text', description: 'slash.feedback' },
+  { id: 'propose', names: ['suggest', 'propose'], icon: 'git-pull-request-draft', description: 'slash.propose' },
+  { id: 'edit', names: ['edit'], icon: 'pencil-line', description: 'slash.edit' },
+  { id: 'web', names: ['web'], icon: 'globe', description: 'slash.web', argument: 'on|off' },
+  { id: 'effort', names: ['effort', 'reasoning', 'thinking'], icon: 'brain', description: 'slash.effort', argument: 'off|low|medium|high|default' },
+  { id: 'model', names: ['model'], icon: 'cpu', description: 'slash.model', argument: 'name' },
+  { id: 'compact', names: ['compact', 'summarize'], icon: 'fold-vertical', description: 'slash.compact' },
+  { id: 'new', names: ['new', 'clear'], icon: 'square-pen', description: 'slash.new' },
+  { id: 'sessions', names: ['sessions', 'chats', 'history'], icon: 'history', description: 'slash.sessions' },
+  { id: 'share', names: ['share', 'add'], icon: 'file-plus-2', description: 'slash.share' },
+  { id: 'pin', names: ['pin'], icon: 'pin', description: 'slash.pin' },
+  { id: 'accept', names: ['accept'], icon: 'check-check', description: 'slash.accept' },
+  { id: 'reject', names: ['reject'], icon: 'x', description: 'slash.reject' },
+  { id: 'stop', names: ['stop'], icon: 'square', description: 'slash.stop' },
+  { id: 'settings', names: ['settings'], icon: 'settings', description: 'slash.settings' },
+  { id: 'delete', names: ['delete'], icon: 'trash-2', description: 'slash.delete' },
+  { id: 'help', names: ['help', '?'], icon: 'circle-help', description: 'slash.help' },
 ];
 
 const EFFORT_WORDS: Record<string, EffortSetting | null> = {
   default: null,
-  standard: null,
   auto: null,
   profile: null,
-  profil: null,
   model: 'default',
-  modell: 'default',
   none: 'none',
   off: 'none',
-  aus: 'none',
-  keins: 'none',
   low: 'low',
-  niedrig: 'low',
-  wenig: 'low',
   medium: 'medium',
-  mittel: 'medium',
   high: 'high',
-  hoch: 'high',
   xhigh: 'xhigh',
-  'sehr-hoch': 'xhigh',
   max: 'max',
-  maximal: 'max',
 };
 
 /**
  * Reads the argument of `/effort`.
  *
- * @param argument - Typed level, English or German (e.g. `high`, `mittel`, `aus`).
+ * @param argument - Typed level (e.g. `high`, `off`, `default`).
  * @returns The level, `null` for "use the profile's default", or `undefined` if not understood.
  */
 export function parseEffort(argument: string): EffortSetting | null | undefined {

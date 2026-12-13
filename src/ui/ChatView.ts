@@ -1326,8 +1326,8 @@ export class ChatView extends ItemView {
         return;
       case 'web': {
         const value = argument.toLowerCase();
-        const on = ['on', 'an', 'ein', '1', 'true', 'ja', 'yes'].includes(value);
-        const off = ['off', 'aus', '0', 'false', 'nein', 'no'].includes(value);
+        const on = ['on', '1', 'true', 'yes'].includes(value);
+        const off = ['off', '0', 'false', 'no'].includes(value);
         this.setWeb(on ? true : off ? false : !(session?.web ?? this.draftWeb));
         return;
       }

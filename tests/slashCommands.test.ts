@@ -10,11 +10,12 @@ test('parseSlash splits name and argument and rejects multi-line text', () => {
   assert.equal(parseSlash('no slash'), null);
 });
 
-test('German aliases resolve to the same commands', () => {
-  assert.equal(findCommand('vorschläge')?.id, 'propose');
-  assert.equal(findCommand('bearbeiten')?.id, 'edit');
-  assert.equal(findCommand('denken')?.id, 'effort');
-  assert.equal(findCommand('hilfe')?.id, 'help');
+test('commands are English only, with English synonyms', () => {
+  assert.equal(findCommand('suggest')?.id, 'propose');
+  assert.equal(findCommand('thinking')?.id, 'effort');
+  assert.equal(findCommand('summarize')?.id, 'compact');
+  assert.equal(findCommand('vorschläge'), undefined);
+  assert.equal(findCommand('hilfe'), undefined);
   assert.equal(findCommand('nope'), undefined);
 });
 
@@ -23,16 +24,16 @@ test('matching prefers prefixes and shows the typed alias', () => {
   assert.equal(matches[0].id, 'edit');
   const effort = findCommand('effort');
   assert.ok(effort);
-  assert.equal(displayName(effort, 'den'), 'denken');
+  assert.equal(displayName(effort, 'thi'), 'thinking');
   assert.equal(displayName(effort, ''), 'effort');
 });
 
-test('effort levels are read in English and German', () => {
-  assert.equal(parseEffort('high'), 'high');
-  assert.equal(parseEffort('Mittel'), 'medium');
-  assert.equal(parseEffort('aus'), 'none');
-  assert.equal(parseEffort('sehr hoch'), 'xhigh');
+test('effort levels are read in English', () => {
+  assert.equal(parseEffort('High'), 'high');
+  assert.equal(parseEffort('off'), 'none');
+  assert.equal(parseEffort('xhigh'), 'xhigh');
   assert.equal(parseEffort('default'), null);
+  assert.equal(parseEffort('mittel'), undefined);
   assert.equal(parseEffort('banana'), undefined);
 });
 

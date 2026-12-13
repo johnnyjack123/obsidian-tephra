@@ -6,12 +6,12 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 
 ## Funktionen
 
-- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/verlauf` wechselst.
+- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
 - **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
 - **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
 - **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
 - **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, zeigt der Editor oben einen Hinweis mit dem Namen dieses Chats und Schaltflächen zum Öffnen oder Entziehen. Arbeitet der Agent gerade, steht das ebenfalls dort.
-- **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/vorschläge`, `/bearbeiten`):
+- **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/suggest`, `/edit`):
   - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
   - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen.
   - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
@@ -21,7 +21,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.
   - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
 - **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
-- **Denkaufwand** (pro Chat mit `/denken` bzw. `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
+- **Denkaufwand** (pro Chat mit `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
 - **Streaming, Formeln, Statistik:**
   - Antworten erscheinen, während sie entstehen.
   - Formeln werden mit MathJax gerendert.
@@ -34,9 +34,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 - **Automatisches Zusammenfassen:** Füllt sich das Kontextfenster (Standard 80 %), fasst das Modell die bisherige Unterhaltung zusammen und arbeitet mit der Zusammenfassung weiter. Das geht auch mitten in einer Aufgabe.
   - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
-  - Von Hand geht es mit `/kompakt`.
+  - Von Hand geht es mit `/compact`.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
-- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/modell`).
+- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/model`).
 
 ## Slash-Befehle
 
@@ -44,19 +44,19 @@ Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der
 
 | Befehl | Wirkung |
 |---|---|
-| `/feedback`, `/vorschläge`, `/bearbeiten` | Modus wechseln |
-| `/web [an\|aus]` | Webrecherche umschalten |
-| `/denken [aus\|niedrig\|mittel\|hoch\|standard]` | Denkaufwand für diesen Chat |
-| `/modell [Name]` | Modellprofil wählen |
-| `/kompakt` | Unterhaltung zusammenfassen, um Kontext freizumachen |
-| `/neu`, `/verlauf` | Neuer Chat bzw. anderer Chat dieser Notiz |
-| `/freigeben` | Weitere Notiz freigeben |
+| `/feedback`, `/suggest`, `/edit` | Modus wechseln |
+| `/web [on\|off]` | Webrecherche umschalten |
+| `/effort [off\|low\|medium\|high\|default]` | Denkaufwand für diesen Chat |
+| `/model [Name]` | Modellprofil wählen |
+| `/compact` | Unterhaltung zusammenfassen, um Kontext freizumachen |
+| `/new`, `/sessions` | Neuer Chat bzw. anderer Chat dieser Notiz |
+| `/share` | Weitere Notiz freigeben |
 | `/pin` | Chat anheften oder lösen |
-| `/annehmen`, `/ablehnen` | Alle offenen Vorschläge annehmen oder ablehnen |
+| `/accept`, `/reject` | Alle offenen Vorschläge annehmen oder ablehnen |
 | `/stop` | Agent stoppen |
-| `/einstellungen`, `/löschen`, `/hilfe` | Einstellungen, Chat löschen, alle Befehle |
+| `/settings`, `/delete`, `/help` | Einstellungen, Chat löschen, alle Befehle |
 
-Englische Namen (`/suggest`, `/edit`, `/effort`, `/model`, `/compact`, `/new` …) funktionieren ebenfalls.
+Die Befehle heißen in jeder Sprache der Oberfläche gleich (englisch); nur ihre Beschreibungen sind übersetzt.
 
 ## Prompt-Cache
 
