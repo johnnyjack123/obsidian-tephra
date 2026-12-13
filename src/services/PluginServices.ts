@@ -5,6 +5,7 @@ import type { ScopedAgentSettings } from '../settings';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
 import type { NoteAccess } from './NoteAccess';
+import type { ReferenceStore } from './ReferenceStore';
 import type { SessionManager } from './SessionManager';
 
 /** Everything the UI needs from the plugin, without importing the plugin class. */
@@ -27,6 +28,8 @@ export interface PluginServices {
   notes: NoteAccess;
   /** Editor bridge (reveal, refresh). */
   bridge: EditorBridge;
+  /** Passages attached to the message being written. */
+  references: ReferenceStore;
   /** Opens the plugin's settings tab. */
   openSettings: () => void;
 }

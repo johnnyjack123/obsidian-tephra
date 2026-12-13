@@ -13,6 +13,12 @@ Ein KI-Agent in der rechten Seitenleiste von Obsidian, der **nur die Notizen sie
   - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal.
   - *Freizügig*: Änderungen werden sofort übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen. Die Hervorhebung lässt sich ein- und ausschalten.
 - **Inline-Kommentare:** Kommentare erscheinen als Markierung mit Kennung (z. B. `c3`). Ein Klick klappt sie auf, dort kannst du sie erledigen, löschen oder beantworten. In der Datei stehen sie nicht.
+- **Textstellen markieren und fragen:**
+  - Markiere Text in der Notiz und klicke auf die Schaltfläche **„Fragen“**, die daneben erscheint. Alternativ geht es per Rechtsklick → „Agent zu dieser Stelle fragen“ oder über den Befehl, dem du ein Tastenkürzel geben kannst.
+  - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst mehrere Stellen anhängen (bis zu 6).
+  - Der Agent bekommt die Stelle mit Notiz-Kürzel und Zeilenangabe und weiß damit, worauf sich „das hier“ bezieht. Er kann dort direkt kommentieren, pingen oder Änderungen vorschlagen, und sein Cursor springt zur Stelle.
+  - Tippst du nach dem Markieren noch in der Stelle, wird der aktuelle Text gesendet.
+  - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten. Titel, Pfad und umliegender Text gehen nicht mit, und lesen oder bearbeiten kann er diese Notiz nicht. Der Chip zeigt das als „nur Ausschnitt“ an.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit. Kennungen im Chat (`c3`, `p1`, `s2`, `e4`) springen beim Anklicken an die Stelle in der Notiz.
 - **Anbieter:** llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. Strata, LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung.
 
@@ -91,7 +97,7 @@ Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` fü
 
 - Chat öffnen
 - Neue Sitzung für die aktuelle Notiz
-- Auswahl im Chat zitieren
+- Markierte Stelle an den Agenten hängen und fragen
 - Alle Vorschläge annehmen / ablehnen
 - Hervorhebung der Agent-Änderungen umschalten
 - Aktuelle Notiz für die Sitzung im Chat freigeben

@@ -161,6 +161,16 @@ interface ChatMessageBase {
   createdAt: number;
 }
 
+/** A passage the user selected in a note and attached to a chat message. */
+export interface PassageReference {
+  /** Unique id (also used as the editor highlight id). */
+  id: string;
+  /** Vault path of the note the passage is in. */
+  path: string;
+  /** Location and text of the passage at the time it was selected. */
+  anchor: TextAnchor;
+}
+
 /** A message the user typed. */
 export interface UserMessage extends ChatMessageBase {
   role: 'user';
@@ -173,6 +183,8 @@ export interface UserMessage extends ChatMessageBase {
   context: string;
   /** Paths whose content is embedded in `context`, used for redaction on revoke. */
   embeddedPaths: string[];
+  /** Passages the user attached to this message (optional for older sessions). */
+  references?: PassageReference[];
 }
 
 /** Raw provider payload kept so the assistant turn can be replayed byte-for-byte. */

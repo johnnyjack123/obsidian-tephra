@@ -14,14 +14,14 @@ export interface DisplayOptions {
   agentName: string;
 }
 
-/** Something the editor should draw: an annotation or the agent cursor. */
+/** Something the editor should draw: an annotation, the agent cursor or a passage attached to the chat. */
 export interface RenderItem {
   /** Annotation id, or {@link CURSOR_ID} for the agent cursor. */
   id: string;
   /** Short label such as `c3`. */
   label: string;
   /** What to draw. */
-  kind: AnnotationKind | 'cursor';
+  kind: AnnotationKind | 'cursor' | 'reference';
   /** Start offset in the current document. */
   from: number;
   /** End offset in the current document. */

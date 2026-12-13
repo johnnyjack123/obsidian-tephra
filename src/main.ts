@@ -1,15 +1,17 @@
-import { MarkdownView, Notice, Plugin, TFile } from 'obsidian';
+import { MarkdownView, Notice, Plugin, TFile, type Editor } from 'obsidian';
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
+import { createAnchor } from './core/anchor';
 import { grantAccess, newId } from './core/session';
 import { shorten } from './core/text';
 import { EditorBridge } from './editor/EditorBridge';
-import { buildEditorExtension } from './editor/extension';
+import { buildEditorExtension, pathOf } from './editor/extension';
 import type { EditorActions } from './editor/widgets';
 import { createProvider, readApiKey } from './llm/factory';
 import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
 import { NoteAccess } from './services/NoteAccess';
 import type { PluginServices } from './services/PluginServices';
+import { ReferenceStore } from './services/ReferenceStore';
 import { SessionManager } from './services/SessionManager';
 import { mergeSettings, type ScopedAgentSettings } from './settings';
 import { SessionStore } from './store/SessionStore';
@@ -30,6 +32,7 @@ export default class ScopedAgentPlugin extends Plugin {
   private annotations!: AnnotationService;
   private cursor!: CursorService;
   private bridge!: EditorBridge;
+  private references!: ReferenceStore;
   private runner!: AgentRunner;
 
   /** Wires up services, views, editor extensions and commands. */
@@ -41,7 +44,8 @@ export default class ScopedAgentPlugin extends Plugin {
     this.notes = new NoteAccess(this.app);
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
-    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config);
+    this.references = new ReferenceStore();
+    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references);
     this.runner = new AgentRunner({
       app: this.app,
       notes: this.notes,
@@ -62,22 +66,58 @@ export default class ScopedAgentPlugin extends Plugin {
       cursor: this.cursor,
       notes: this.notes,
       bridge: this.bridge,
+      references: this.references,
       openSettings: () => this.openSettings(),
     };
 
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, services));
-    this.registerEditorExtension(buildEditorExtension(this.bridge, this.editorActions()));
+    this.registerEditorExtension(
+      buildEditorExtension(this.bridge, this.editorActions(), {
+        enabled: () => this.config.selectionButton,
+        onAsk: (view, from, to) => {
+          const path = pathOf(view);
+          if (path) {
+            void this.attachPassage(path, view.state.doc.toString(), from, to);
+          }
+        },
+      }),
+    );
     this.bridge.start();
     this.register(() => this.bridge.stop());
 
     this.registerEvent(this.annotations.onChanged((path) => this.bridge.refreshPath(path)));
     this.registerEvent(this.cursor.onChanged((path) => this.bridge.refreshPath(path)));
+    this.registerEvent(
+      this.references.onChanged((paths) => {
+        for (const path of paths) {
+          this.bridge.refreshPath(path);
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.workspace.on('editor-menu', (menu, editor, info) => {
+        const file = info.file;
+        if (!file || file.extension !== 'md' || !editor.somethingSelected()) {
+          return;
+        }
+        menu.addItem((item) =>
+          item
+            .setTitle('Agent zu dieser Stelle fragen')
+            .setIcon('bot')
+            .setSection('selection')
+            .onClick(() => {
+              void this.attachEditorSelection(editor, file.path);
+            }),
+        );
+      }),
+    );
     this.registerEvent(this.sessions.onSessionsChanged(() => this.bridge.refreshAll()));
     this.registerEvent(
       this.app.vault.on('rename', (file, oldPath) => {
         if (file instanceof TFile) {
           this.sessions.handleRename(oldPath, file.path);
           this.cursor.rename(oldPath, file.path);
+          this.references.rename(oldPath, file.path);
           this.bridge.refreshAll();
         }
       }),
@@ -169,6 +209,24 @@ export default class ScopedAgentPlugin extends Plugin {
     view.setDraft(`Zu ${owned.annotation.label} („${shorten(owned.annotation.anchor.exact, 60)}“): `);
   }
 
+  private async attachEditorSelection(editor: Editor, path: string): Promise<void> {
+    const from = editor.posToOffset(editor.getCursor('from'));
+    const to = editor.posToOffset(editor.getCursor('to'));
+    await this.attachPassage(path, editor.getValue(), from, to);
+  }
+
+  /**
+   * Attaches a selected passage to the chat's next message and focuses the
+   * message box, so the user can ask about it right away.
+   */
+  private async attachPassage(path: string, doc: string, from: number, to: number): Promise<void> {
+    if (to <= from || doc.slice(from, to).trim().length === 0) {
+      return;
+    }
+    const view = await this.activateView();
+    view?.attachPassage({ id: newId('r'), path, anchor: createAnchor(doc, from, to) });
+  }
+
   private async activateView(): Promise<ChatView | null> {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)[0];
     if (!leaf) {
@@ -204,21 +262,15 @@ export default class ScopedAgentPlugin extends Plugin {
       },
     });
     this.addCommand({
-      id: 'quote-selection',
-      name: 'Auswahl im Chat zitieren',
-      editorCheckCallback: (checking, editor) => {
-        const selection = editor.getSelection();
-        if (!selection.trim()) {
+      id: 'attach-selection',
+      name: 'Markierte Stelle an den Agenten hängen und fragen',
+      editorCheckCallback: (checking, editor, info) => {
+        const file = info.file;
+        if (!file || file.extension !== 'md' || !editor.somethingSelected()) {
           return false;
         }
         if (!checking) {
-          void this.activateView().then((view) => {
-            const quoted = selection
-              .split('\n')
-              .map((line) => `> ${line}`)
-              .join('\n');
-            view?.setDraft(`${quoted}\n\n`, true);
-          });
+          void this.attachEditorSelection(editor, file.path);
         }
         return true;
       },

@@ -4,6 +4,7 @@ import { resolveAnchor } from '../core/anchor';
 import type { AnnotationService, ReportedPosition } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
 import type { NoteAccess } from '../services/NoteAccess';
+import type { ReferenceStore } from '../services/ReferenceStore';
 import type { ScopedAgentSettings } from '../settings';
 import type { ChatTarget } from '../types';
 import { annotationLayerField, CURSOR_ID, flashEffect, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
@@ -40,6 +41,7 @@ export class EditorBridge {
     private readonly cursor: CursorService,
     private readonly notes: NoteAccess,
     private readonly settings: () => ScopedAgentSettings,
+    private readonly references: ReferenceStore,
   ) {}
 
   /** Starts the timer that expires pings and fades the cursor. */
@@ -162,6 +164,7 @@ export class EditorBridge {
     if (cursorItem) {
       items.push(cursorItem);
     }
+    items.push(...this.referenceItems(entry.path, doc, mapped));
     const options = this.options();
     const signature = JSON.stringify([entry.path, items, options]);
     if (signature === entry.signature && !layerState.needsReanchor) {
@@ -205,6 +208,52 @@ export class EditorBridge {
     };
   }
 
+  private referenceItems(path: string, doc: string, mapped: Map<string, ReportedPosition>): RenderItem[] {
+    const items: RenderItem[] = [];
+    for (const reference of this.references.forNote(path)) {
+      // Mapped positions follow the user's typing; the anchor is the fallback.
+      const range = mapped.get(reference.id) ?? resolveAnchor(doc, reference.anchor);
+      if (!range) {
+        continue;
+      }
+      items.push({
+        id: reference.id,
+        label: '',
+        kind: 'reference',
+        from: range.from,
+        to: range.to,
+        revision: 0,
+        text: '',
+        secondary: '',
+        note: '',
+        outdated: false,
+        revertible: false,
+        idle: false,
+      });
+    }
+    return items;
+  }
+
+  /**
+   * Returns the current range of a pending passage in an open editor.
+   *
+   * @param path - Note path.
+   * @param id - Passage id.
+   * @returns The range as drawn in the editor, or `null` if the note is not open.
+   */
+  referenceRange(path: string, id: string): { from: number; to: number } | null {
+    for (const [view, entry] of this.views) {
+      if (entry.path !== path) {
+        continue;
+      }
+      const item = view.state.field(annotationLayerField, false)?.items.find((candidate) => candidate.id === id);
+      if (item) {
+        return { from: item.from, to: item.to };
+      }
+    }
+    return null;
+  }
+
   private reportNow(view: EditorView): void {
     const entry = this.views.get(view);
     const layerState = view.state.field(annotationLayerField, false);
@@ -216,7 +265,7 @@ export class EditorBridge {
     for (const item of layerState.items) {
       if (item.id === CURSOR_ID) {
         this.cursor.updatePosition(entry.path, doc, item.from, item.to, item.revision);
-      } else {
+      } else if (item.kind !== 'reference') {
         positions.push({ id: item.id, from: item.from, to: item.to, revision: item.revision });
       }
     }

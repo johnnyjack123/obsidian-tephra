@@ -1,8 +1,10 @@
 import { Events, type EventRef } from 'obsidian';
+import { buildReferenceContext, type ReferenceSource } from '../core/references';
+import { resolveAnchor } from '../core/anchor';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { LlmError, type LlmProvider } from '../llm/types';
 import type { ProviderProfile } from '../settings';
-import type { ChatMessage, ConsentMessage, ConsentStatus, Session } from '../types';
+import type { ChatMessage, ConsentMessage, ConsentStatus, PassageReference, Session } from '../types';
 import { buildTurnContext } from './context';
 import { SYSTEM_PROMPT } from './prompt';
 import { ToolExecutor, toolSpecs, type ToolContext } from './tools';
@@ -43,6 +45,19 @@ export class AgentRunner extends Events {
     this.tools = new ToolExecutor({ ...ctx, askConsent: (session, card) => this.askConsent(session, card) });
   }
 
+  private pointAtFirstReference(sources: ReferenceSource[]): void {
+    for (const source of sources) {
+      if (!source.handle || source.doc === null) {
+        continue;
+      }
+      const range = resolveAnchor(source.doc, source.reference.anchor);
+      if (range) {
+        this.ctx.cursor.moveTo(source.reference.path, source.doc, range.from, range.to, 'schaut hin', 'reading');
+        return;
+      }
+    }
+  }
+
   /**
    * Subscribes to runs starting and ending.
    *
@@ -70,9 +85,10 @@ export class AgentRunner extends Events {
    *
    * @param session - The session.
    * @param text - The user's message.
+   * @param references - Passages the user selected and attached to the message.
    * @returns What happened.
    */
-  async send(session: Session, text: string): Promise<SendResult> {
+  async send(session: Session, text: string, references: PassageReference[] = []): Promise<SendResult> {
     if (this.runs.has(session.id)) {
       return 'busy';
     }
@@ -102,7 +118,23 @@ export class AgentRunner extends Events {
 
       const settings = this.ctx.settings();
       const { context, embeddedPaths } = await buildTurnContext(session, this.ctx.notes, settings);
-      this.push(session, { id: newId('m'), createdAt: Date.now(), role: 'user', text, context, embeddedPaths });
+      const sources: ReferenceSource[] = [];
+      for (const reference of references) {
+        // Only shared notes are read; for other notes just the selected text is used.
+        const entry = scopeEntryFor(session, reference.path);
+        sources.push({ reference, handle: entry?.handle ?? null, doc: entry ? await this.ctx.notes.readContent(reference.path) : null });
+      }
+      const selections = buildReferenceContext(sources);
+      this.push(session, {
+        id: newId('m'),
+        createdAt: Date.now(),
+        role: 'user',
+        text,
+        context: [context, selections.text].filter((part) => part.length > 0).join('\n\n'),
+        embeddedPaths: [...new Set([...embeddedPaths, ...selections.embeddedPaths])],
+        references: references.length > 0 ? references : undefined,
+      });
+      this.pointAtFirstReference(sources);
 
       scopePaths = session.scope.map((entry) => entry.path);
       this.ctx.cursor.setRunning(scopePaths, true);

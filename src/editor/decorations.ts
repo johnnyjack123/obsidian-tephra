@@ -77,6 +77,13 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
           ranges.push(mark('sa-mark sa-mark--spotlight', item).range(from, to));
         }
         break;
+      case 'reference':
+        if (to > from) {
+          ranges.push(
+            Decoration.mark({ class: 'sa-mark sa-mark--reference', attributes: { 'data-sa-id': item.id, title: 'Im Chat an den Agenten angehängt' } }).range(from, to),
+          );
+        }
+        break;
     }
   }
 

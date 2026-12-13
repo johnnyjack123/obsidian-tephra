@@ -198,6 +198,15 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           await save();
         }),
       );
+    new Setting(containerEl)
+      .setName('Schaltfläche „Fragen“ an Markierungen')
+      .setDesc('Zeigt neben markiertem Text eine Schaltfläche, die die Stelle an den Chat hängt. Alternativ: Rechtsklick → „Agent zu dieser Stelle fragen“ oder der Befehl dazu, dem du ein Tastenkürzel geben kannst.')
+      .addToggle((toggle) =>
+        toggle.setValue(settings.selectionButton).onChange(async (value) => {
+          settings.selectionButton = value;
+          await save();
+        }),
+      );
 
     new Setting(containerEl).setName('Daten').setHeading();
     new Setting(containerEl)

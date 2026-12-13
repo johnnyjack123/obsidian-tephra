@@ -1,8 +1,10 @@
 import { ItemView, MarkdownView, Menu, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
-import { grantAccess, newId, revokeAccess } from '../core/session';
+import { createAnchor } from '../core/anchor';
+import { MAX_REFERENCES } from '../core/references';
+import { grantAccess, newId, revokeAccess, scopeEntryFor } from '../core/session';
 import { shorten } from '../core/text';
 import type { PluginServices } from '../services/PluginServices';
-import type { AccessLevel, Annotation, Session, SessionMode } from '../types';
+import type { AccessLevel, Annotation, PassageReference, Session, SessionMode } from '../types';
 import { badge, button, icon, noteTitle } from './dom';
 import { messageKey, renderMessage, type MessageRenderContext } from './messageViews';
 import { ConfirmModal, NotePickerModal } from './modals';
@@ -43,6 +45,7 @@ export class ChatView extends ItemView {
   private emptyEl!: HTMLElement;
   private typingEl!: HTMLElement;
   private composerEl!: HTMLElement;
+  private refsEl!: HTMLElement;
   private textarea!: HTMLTextAreaElement;
   private sendButton!: HTMLButtonElement;
 
@@ -136,6 +139,7 @@ export class ChatView extends ItemView {
         }
       }),
     );
+    this.registerEvent(this.services.references.onChanged(() => this.renderReferences()));
     this.registerEvent(this.services.annotations.onChanged(() => this.renderAnnotationParts()));
     this.registerEvent(this.services.annotations.onMeta(() => this.renderAnnotationParts()));
     this.registerEvent(
@@ -222,6 +226,28 @@ export class ChatView extends ItemView {
     this.focusComposer();
   }
 
+  /**
+   * Attaches a passage the user selected to the next message and focuses the
+   * message box, so the user can ask about it right away.
+   *
+   * @param reference - The selected passage.
+   */
+  attachPassage(reference: PassageReference): void {
+    if (!this.notePath) {
+      this.followNote(reference.path);
+    }
+    const key = this.notePath ?? reference.path;
+    const result = this.services.references.add(key, reference);
+    if (result === 'full') {
+      new Notice(`Höchstens ${MAX_REFERENCES} Stellen pro Nachricht.`);
+    }
+    this.tab = 'chat';
+    this.renderTabs();
+    this.showPanel();
+    this.renderReferences();
+    this.focusComposer();
+  }
+
   /** Focuses the message box and moves the caret to the end. */
   focusComposer(): void {
     this.textarea.focus();
@@ -243,6 +269,7 @@ export class ChatView extends ItemView {
   }
 
   private renderAll(): void {
+    this.renderReferences();
     this.renderHeader();
     this.renderToolbar();
     this.renderTabs();
@@ -253,6 +280,7 @@ export class ChatView extends ItemView {
   }
 
   private renderSessionParts(): void {
+    this.renderReferences();
     this.renderHeader();
     this.renderToolbar();
     this.renderTabs();
@@ -532,6 +560,7 @@ export class ChatView extends ItemView {
 
   private buildComposer(): void {
     const composer = this.composerEl;
+    this.refsEl = composer.createDiv({ cls: 'sa-composer__refs is-hidden', attr: { role: 'list', 'aria-label': 'Angehängte Stellen' } });
     const field = composer.createDiv({ cls: 'sa-composer__field' });
     this.textarea = field.createEl('textarea', { cls: 'sa-composer__input', attr: { rows: '1', 'aria-label': 'Nachricht an den Agenten' } });
     this.textarea.addEventListener('keydown', (event) => {
@@ -555,12 +584,77 @@ export class ChatView extends ItemView {
     const session = this.currentSession();
     const running = session ? this.services.runner.isRunning(session.id) : false;
     this.textarea.disabled = !this.notePath;
-    this.textarea.placeholder = this.notePath ? `Frag den Agenten zu „${noteTitle(this.notePath)}“ …` : 'Öffne eine Notiz …';
+    this.updatePlaceholder();
     this.sendButton.empty();
     icon(this.sendButton, running ? 'square' : 'arrow-up', 'sa-btn__icon');
     this.sendButton.setAttr('aria-label', running ? 'Agent stoppen' : 'Senden');
     this.sendButton.toggleClass('is-stop', running);
     this.sendButton.disabled = !this.notePath;
+  }
+
+  private updatePlaceholder(): void {
+    const hasReferences = !!this.notePath && this.services.references.list(this.notePath).length > 0;
+    if (!this.notePath) {
+      this.textarea.placeholder = 'Öffne eine Notiz …';
+    } else if (hasReferences) {
+      this.textarea.placeholder = 'Was möchtest du zur markierten Stelle wissen?';
+    } else {
+      this.textarea.placeholder = `Frag den Agenten zu „${noteTitle(this.notePath)}“ …`;
+    }
+  }
+
+  private renderReferences(): void {
+    if (!this.refsEl) {
+      return;
+    }
+    const container = this.refsEl;
+    container.empty();
+    const key = this.notePath;
+    const references = key ? this.services.references.list(key) : [];
+    container.toggleClass('is-hidden', references.length === 0);
+    this.updatePlaceholder();
+    if (!key) {
+      return;
+    }
+    const session = this.currentSession();
+    for (const reference of references) {
+      // The origin note is requested on send; other notes must already be shared.
+      const shared = reference.path === key || (!!session && !!scopeEntryFor(session, reference.path));
+      const chip = container.createDiv({ cls: `sa-chip${shared ? '' : ' is-unshared'}`, attr: { role: 'listitem' } });
+      const main = chip.createEl('button', {
+        cls: 'sa-chip__main',
+        attr: {
+          type: 'button',
+          title: shared ? 'In der Notiz zeigen' : 'Diese Notiz ist nicht freigegeben: Der Agent erhält nur den markierten Text.',
+        },
+      });
+      icon(main, shared ? 'text-quote' : 'eye-off', 'sa-chip__icon');
+      main.createSpan({ cls: 'sa-chip__text', text: `„${shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 48)}“` });
+      if (reference.path !== key) {
+        main.createSpan({ cls: 'sa-chip__meta', text: shared ? noteTitle(reference.path) : `${noteTitle(reference.path)} · nur Ausschnitt` });
+      }
+      main.addEventListener('click', () => {
+        void this.services.bridge.reveal({ path: reference.path, anchor: reference.anchor });
+      });
+      button(chip, { icon: 'x', ariaLabel: 'Stelle entfernen', variant: 'ghost', cls: 'sa-chip__remove' }, () => {
+        this.services.references.remove(key, reference.id);
+      });
+    }
+  }
+
+  /** Updates attached passages to the text the user sees now (they may have typed inside them). */
+  private async currentReferences(references: PassageReference[]): Promise<PassageReference[]> {
+    const result: PassageReference[] = [];
+    for (const reference of references) {
+      const range = this.services.bridge.referenceRange(reference.path, reference.id);
+      const doc = range ? await this.services.notes.readContent(reference.path) : null;
+      if (range && doc !== null && range.to > range.from && range.to <= doc.length) {
+        result.push({ ...reference, anchor: createAnchor(doc, range.from, range.to) });
+      } else {
+        result.push(reference);
+      }
+    }
+    return result;
   }
 
   private async send(): Promise<void> {
@@ -578,12 +672,18 @@ export class ChatView extends ItemView {
       this.renderAll();
     }
     const userMessagesBefore = session.messages.filter((m) => m.role === 'user').length;
+    const key = this.notePath;
+    const attached = await this.currentReferences(this.services.references.list(key));
+    const taken = this.services.references.take(key);
     this.textarea.value = '';
-    const result = await this.services.runner.send(session, text);
+    const result = await this.services.runner.send(session, text, attached);
     const userMessagesAfter = session.messages.filter((m) => m.role === 'user').length;
-    if (userMessagesAfter === userMessagesBefore && !this.textarea.value) {
+    if (userMessagesAfter === userMessagesBefore) {
       // The message was not sent (consent declined or configuration error): keep the draft.
-      this.textarea.value = text;
+      if (!this.textarea.value) {
+        this.textarea.value = text;
+      }
+      this.services.references.restore(key, taken);
     }
     if (result === 'busy') {
       new Notice('Der Agent arbeitet noch.');

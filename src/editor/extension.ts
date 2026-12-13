@@ -3,24 +3,33 @@ import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from '
 import { editorInfoField } from 'obsidian';
 import { agentCursorLayer, annotationDecorations } from './decorations';
 import type { EditorBridge } from './EditorBridge';
+import { selectionAskButton, type SelectionButtonOptions } from './selectionButton';
 import { annotationLayerField } from './state';
 import type { EditorActions } from './widgets';
 
-function pathOf(view: EditorView): string | null {
+/**
+ * Returns the vault path of the note an editor shows.
+ *
+ * @param view - The editor.
+ * @returns Vault path, or `null` for editors without a file.
+ */
+export function pathOf(view: EditorView): string | null {
   const info = view.state.field(editorInfoField, false);
   return info?.file?.path ?? null;
 }
 
 /**
  * Builds the editor extension: the annotation state, decorations, the agent
- * cursor layer and a plugin that keeps each editor registered with the bridge
+ * cursor layer, the "Fragen" button at selections and a plugin that keeps
+ * each editor registered with the bridge
  * (including when Obsidian reuses an editor for a different note).
  *
  * @param bridge - The editor bridge.
  * @param actions - Callbacks for widget buttons.
+ * @param selection - Options of the "Fragen" button at text selections.
  * @returns Extensions to register with `registerEditorExtension`.
  */
-export function buildEditorExtension(bridge: EditorBridge, actions: EditorActions): Extension[] {
+export function buildEditorExtension(bridge: EditorBridge, actions: EditorActions, selection: SelectionButtonOptions): Extension[] {
   const sync = ViewPlugin.fromClass(
     class implements PluginValue {
       private path: string | null;
@@ -50,5 +59,5 @@ export function buildEditorExtension(bridge: EditorBridge, actions: EditorAction
       }
     },
   );
-  return [annotationLayerField, annotationDecorations(actions), agentCursorLayer(), sync];
+  return [annotationLayerField, annotationDecorations(actions), agentCursorLayer(), selectionAskButton(selection), sync];
 }

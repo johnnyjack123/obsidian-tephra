@@ -46,7 +46,7 @@ export function messageKey(message: ChatMessage): string {
 export function renderMessage(ctx: MessageRenderContext, message: ChatMessage): HTMLElement | null {
   switch (message.role) {
     case 'user':
-      return renderUser(message);
+      return renderUser(ctx, message);
     case 'assistant':
       return renderAssistant(ctx, message);
     case 'tool':
@@ -58,8 +58,22 @@ export function renderMessage(ctx: MessageRenderContext, message: ChatMessage): 
   }
 }
 
-function renderUser(message: UserMessage): HTMLElement {
+function renderUser(ctx: MessageRenderContext, message: UserMessage): HTMLElement {
   const el = createDiv({ cls: 'sa-msg sa-msg--user' });
+  if (message.references && message.references.length > 0) {
+    const list = el.createDiv({ cls: 'sa-msg__refs', attr: { role: 'list', 'aria-label': 'Angehängte Stellen' } });
+    for (const reference of message.references) {
+      const chip = list.createEl('button', { cls: 'sa-chip sa-chip--compact', attr: { type: 'button', role: 'listitem', title: 'In der Notiz zeigen' } });
+      icon(chip, 'text-quote', 'sa-chip__icon');
+      chip.createSpan({ cls: 'sa-chip__text', text: `„${shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 60)}“` });
+      if (reference.path !== ctx.session.originPath) {
+        chip.createSpan({ cls: 'sa-chip__meta', text: noteTitle(reference.path) });
+      }
+      chip.addEventListener('click', () => {
+        void ctx.services.bridge.reveal({ path: reference.path, anchor: reference.anchor });
+      });
+    }
+  }
   el.createDiv({ cls: 'sa-msg__bubble', text: message.text });
   el.createDiv({ cls: 'sa-msg__time', text: formatTime(message.createdAt) });
   return el;

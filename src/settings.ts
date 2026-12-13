@@ -65,6 +65,8 @@ export interface ScopedAgentSettings {
   agentName: string;
   /** Scroll open notes to follow the agent's cursor. */
   followAgent: boolean;
+  /** Show the "Fragen" button next to text selections in the editor. */
+  selectionButton: boolean;
 }
 
 /** Built-in profiles; the user can edit or delete them. */
@@ -129,6 +131,7 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
   pingSeconds: 60,
   agentName: 'Agent',
   followAgent: false,
+  selectionButton: true,
 };
 
 /**
@@ -152,6 +155,7 @@ export function mergeSettings(stored: unknown): ScopedAgentSettings {
     maxSteps: clampNumber(data.maxSteps, 1, 40, DEFAULT_SETTINGS.maxSteps),
     maxNoteChars: clampNumber(data.maxNoteChars, 2000, 500000, DEFAULT_SETTINGS.maxNoteChars),
     pingSeconds: clampNumber(data.pingSeconds, 5, 3600, DEFAULT_SETTINGS.pingSeconds),
+    selectionButton: typeof data.selectionButton === 'boolean' ? data.selectionButton : DEFAULT_SETTINGS.selectionButton,
   };
 }
 

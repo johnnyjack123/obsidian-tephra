@@ -20,6 +20,7 @@ body {
   --sa-agent-soft: rgba(var(--sa-agent-rgb), 0.16);
   --sa-agent-strong: rgba(var(--sa-agent-rgb), 0.32);
   --sa-agent-line: rgba(var(--sa-agent-rgb), 0.55);
+  --sa-agent-hover: rgba(var(--sa-agent-rgb), 0.85);
   --sa-agent-text: var(--text-normal);
 
   --sa-insert-bg: rgba(var(--sa-insert-rgb), 0.16);
@@ -162,6 +163,9 @@ body.is-mobile {
 .sa-segmented__option:focus-visible,
 .sa-inline-marker:focus-visible,
 .sa-row__link:focus-visible,
+.sa-chip__main:focus-visible,
+.sa-chip--compact:focus-visible,
+.sa-ask-btn:focus-visible,
 .sa-group__summary:focus-visible,
 .sa-diff summary:focus-visible {
   outline: none;
@@ -359,6 +363,11 @@ body.is-mobile {
   box-shadow: 0 0 0 var(--sa-space-hair) var(--sa-agent-soft);
   border-radius: var(--sa-radius-s);
   transition: background-color var(--sa-duration-move) var(--sa-ease);
+}
+
+.sa-mark--reference {
+  background: var(--sa-agent-tint);
+  border-bottom: var(--sa-mark-line) dashed var(--sa-agent-line);
 }
 
 .sa-mark--flash {
@@ -1525,6 +1534,138 @@ body.is-mobile .sa-composer__hint {
 }
 
 /* ==========================================================================
+   Attached passages: "Fragen" button at selections and chips
+   ========================================================================== */
+
+.cm-tooltip.sa-ask-tooltip {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sa-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1);
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-2);
+  border: none;
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-agent);
+  color: var(--sa-agent-on);
+  box-shadow: var(--sa-elevation-floating);
+  font-family: var(--font-interface);
+  font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-strong);
+  cursor: pointer;
+  animation: sa-pop-in var(--sa-duration-in) var(--sa-ease);
+  transition: background-color var(--sa-duration-in) var(--sa-ease);
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-ask-btn:hover {
+  background: var(--sa-agent-hover);
+}
+
+.sa-ask-btn__icon {
+  display: inline-flex;
+}
+
+.sa-composer__refs,
+.sa-msg__refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sa-space-1);
+}
+
+.sa-composer__refs {
+  margin-bottom: var(--sa-space-2);
+}
+
+.sa-msg__refs {
+  justify-content: flex-end;
+  max-width: var(--sa-bubble-max);
+}
+
+.sa-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  border: var(--sa-border-width) solid var(--sa-agent-soft);
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-agent-tint);
+  color: var(--sa-text);
+  font-size: var(--sa-font-xs);
+  animation: sa-pop-in var(--sa-duration-in) var(--sa-ease);
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-chip.is-unshared {
+  border-style: dashed;
+  border-color: var(--sa-border-strong);
+  background: var(--sa-surface-sunken);
+}
+
+.sa-chip__main,
+.sa-chip--compact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1);
+  min-width: 0;
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-2);
+  border-radius: var(--sa-radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sa-text);
+  font-size: var(--sa-font-xs);
+  cursor: pointer;
+}
+
+.sa-chip__main {
+  border: none;
+}
+
+.sa-chip--compact {
+  border: var(--sa-border-width) solid var(--sa-agent-soft);
+  background: var(--sa-agent-tint);
+}
+
+.sa-chip__main:hover,
+.sa-chip--compact:hover {
+  background: var(--sa-agent-soft);
+}
+
+.sa-chip__icon {
+  color: var(--sa-agent);
+}
+
+.sa-chip.is-unshared .sa-chip__icon {
+  color: var(--sa-text-muted);
+}
+
+.sa-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-chip__meta {
+  flex: none;
+  color: var(--sa-text-muted);
+  white-space: nowrap;
+}
+
+.sa-chip__remove {
+  width: var(--sa-hit-small);
+  min-height: var(--sa-hit-small);
+  border-radius: var(--sa-radius-pill);
+}
+
+/* ==========================================================================
    Reduced motion: no movement, no pulsing; state changes stay instant.
    ========================================================================== */
 
@@ -1536,14 +1677,17 @@ body.is-mobile .sa-composer__hint {
   .sa-inline-marker,
   .sa-mark--comment,
   .sa-mark--spotlight,
-  .sa-composer__field {
+  .sa-composer__field,
+  .sa-ask-btn {
     transition: none;
   }
 
   .sa-card,
   .sa-msg,
   .sa-consent,
-  .sa-ping__bubble {
+  .sa-ping__bubble,
+  .sa-ask-btn,
+  .sa-chip {
     animation: none;
   }
 

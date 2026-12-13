@@ -141,7 +141,9 @@ export function redactPath(messages: ChatMessage[], path: string, handle: string
 
 function stripEmbeddedNote(context: string, handle: string, placeholder: string): string {
   const pattern = new RegExp(`<note handle="${handle}"[\\s\\S]*?</note>`, 'g');
-  return context.replace(pattern, placeholder);
+  // Passages the user attached from this note are removed as well.
+  const selection = new RegExp(`<selection [^>]*note="${handle}"[^>]*>[\\s\\S]*?</selection>`, 'g');
+  return context.replace(pattern, placeholder).replace(selection, placeholder);
 }
 
 /**
