@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createSession, grantAccess, nextLabel, renamePath, resolveHandle, revokeAccess } from '../src/core/session';
+
+test('handles are stable and reused after revoking and re-granting', () => {
+  const session = createSession('a.md', 'propose', 'Test');
+  const first = grantAccess(session, 'a.md', 'write', 'origin');
+  const second = grantAccess(session, 'b.md', 'read', 'link-request');
+  assert.equal(first.handle, 'n1');
+  assert.equal(second.handle, 'n2');
+  revokeAccess(session, 'b.md');
+  assert.equal(resolveHandle(session, 'n2'), null, 'revoked notes are unreachable');
+  const again = grantAccess(session, 'b.md', 'read', 'user');
+  assert.equal(again.handle, 'n2');
+});
+
+test('resolveHandle accepts tolerant spellings but nothing outside the scope', () => {
+  const session = createSession('a.md', 'propose', 'Test');
+  grantAccess(session, 'a.md', 'read', 'origin');
+  assert.equal(resolveHandle(session, '[N1]')?.path, 'a.md');
+  assert.equal(resolveHandle(session, 'a.md'), null, 'paths are not accepted as handles');
+  assert.equal(resolveHandle(session, 'n9'), null);
+  assert.equal(resolveHandle(session, 42), null);
+});
+
+test('revoking redacts embedded content and bumps the epoch', () => {
+  const session = createSession('a.md', 'propose', 'Test');
+  grantAccess(session, 'a.md', 'read', 'origin');
+  grantAccess(session, 'b.md', 'read', 'user');
+  session.messages.push({ id: 'm1', createdAt: 0, role: 'user', text: 'x', context: '<note handle="n2" title="B">GEHEIM</note>', embeddedPaths: ['b.md'] });
+  session.messages.push({ id: 'm2', createdAt: 0, role: 'tool', toolCallId: 'c1', name: 'read_note', content: 'GEHEIM', isError: false, embeddedPath: 'b.md', summary: '', icon: '' });
+  const epoch = session.historyEpoch;
+  revokeAccess(session, 'b.md');
+  assert.equal(session.historyEpoch, epoch + 1);
+  assert.ok(!JSON.stringify(session.messages).includes('GEHEIM'));
+});
+
+test('labels count up per kind', () => {
+  const session = createSession('a.md', 'propose', 'Test');
+  assert.equal(nextLabel(session, 'c'), 'c1');
+  assert.equal(nextLabel(session, 'c'), 'c2');
+  assert.equal(nextLabel(session, 's'), 's1');
+});
+
+test('renamePath updates the scope and handles', () => {
+  const session = createSession('a.md', 'propose', 'Test');
+  grantAccess(session, 'a.md', 'read', 'origin');
+  assert.equal(renamePath(session, 'a.md', 'ordner/a.md'), true);
+  assert.equal(session.originPath, 'ordner/a.md');
+  assert.equal(resolveHandle(session, 'n1')?.path, 'ordner/a.md');
+});

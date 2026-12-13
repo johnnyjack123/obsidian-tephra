@@ -1,0 +1,81 @@
+import { FuzzySuggestModal, Modal, type App, type TFile } from 'obsidian';
+import { button } from './dom';
+
+/** Lets the user pick a Markdown note to share with the agent. */
+export class NotePickerModal extends FuzzySuggestModal<TFile> {
+  /**
+   * @param app - The Obsidian app.
+   * @param exclude - Paths that are already shared.
+   * @param onChoose - Called with the chosen note.
+   */
+  constructor(app: App, private readonly exclude: Set<string>, private readonly onChoose: (file: TFile) => void) {
+    super(app);
+    this.setPlaceholder('Notiz für den Agenten freigeben …');
+  }
+
+  /**
+   * Lists all Markdown notes that are not shared yet.
+   *
+   * @returns Candidate notes.
+   */
+  getItems(): TFile[] {
+    return this.app.vault.getMarkdownFiles().filter((file) => !this.exclude.has(file.path));
+  }
+
+  /**
+   * Text used for fuzzy matching and display.
+   *
+   * @param file - A note.
+   * @returns Its vault path.
+   */
+  getItemText(file: TFile): string {
+    return file.path;
+  }
+
+  /**
+   * Hands the chosen note to the callback.
+   *
+   * @param file - The chosen note.
+   */
+  onChooseItem(file: TFile): void {
+    this.onChoose(file);
+  }
+}
+
+/** Simple yes/no confirmation dialog. */
+export class ConfirmModal extends Modal {
+  /**
+   * @param app - The Obsidian app.
+   * @param heading - Dialog title.
+   * @param message - Explanation.
+   * @param confirmLabel - Label of the confirming button.
+   * @param onConfirm - Called when the user confirms.
+   */
+  constructor(
+    app: App,
+    private readonly heading: string,
+    private readonly message: string,
+    private readonly confirmLabel: string,
+    private readonly onConfirm: () => void,
+  ) {
+    super(app);
+  }
+
+  /** Builds the dialog content. */
+  onOpen(): void {
+    this.titleEl.setText(this.heading);
+    this.contentEl.addClass('sa-modal');
+    this.contentEl.createEl('p', { text: this.message });
+    const actions = this.contentEl.createDiv({ cls: 'sa-modal__actions' });
+    button(actions, { label: 'Abbrechen', variant: 'secondary' }, () => this.close());
+    button(actions, { label: this.confirmLabel, variant: 'danger' }, () => {
+      this.close();
+      this.onConfirm();
+    });
+  }
+
+  /** Clears the dialog content. */
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}

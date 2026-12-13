@@ -1,0 +1,691 @@
+import { Events, Notice, type EventRef } from 'obsidian';
+import { createAnchor, resolveAnchor } from '../core/anchor';
+import type { PlannedHunk } from '../core/editValidator';
+import { newId, nextLabel } from '../core/session';
+import type { RenderItem } from '../editor/state';
+import type { ScopedAgentSettings } from '../settings';
+import type { Annotation, ChangeAnnotation, CommentAnnotation, PingAnnotation, Session, SuggestionAnnotation } from '../types';
+import type { NoteAccess } from './NoteAccess';
+import type { SessionManager } from './SessionManager';
+
+/** An annotation together with the session that owns it. */
+export interface OwnedAnnotation {
+  /** Owning session. */
+  session: Session;
+  /** The annotation. */
+  annotation: Annotation;
+}
+
+/** A position reported by an editor for an item it is tracking. */
+export interface ReportedPosition {
+  /** Annotation id. */
+  id: string;
+  /** Mapped start. */
+  from: number;
+  /** Mapped end. */
+  to: number;
+  /** Revision the editor's item had. */
+  revision: number;
+}
+
+/**
+ * Creates, locates and resolves annotations (comments, pings, suggestions and
+ * tracked changes). Annotations are stored in the session files, never in
+ * the note; this service keeps their anchors in sync with the note text.
+ *
+ * Events:
+ * - `changed` (path): editors showing the note must redraw.
+ * - `meta` (): status flags (orphaned, outdated) changed; lists should refresh.
+ */
+export class AnnotationService extends Events {
+  private metaTimer: number | null = null;
+
+  /**
+   * @param sessions - Session storage.
+   * @param notes - Note reader/writer.
+   * @param settings - Returns the current settings.
+   */
+  constructor(
+    private readonly sessions: SessionManager,
+    private readonly notes: NoteAccess,
+    private readonly settings: () => ScopedAgentSettings,
+  ) {
+    super();
+  }
+
+  /**
+   * Subscribes to annotation changes on a note.
+   *
+   * @param callback - Receives the note path.
+   * @returns Reference for `registerEvent` / `offref`.
+   */
+  onChanged(callback: (path: string) => void): EventRef {
+    return this.on('changed', (...data: unknown[]) => callback(data[0] as string));
+  }
+
+  /**
+   * Subscribes to status flag changes (orphaned, outdated).
+   *
+   * @param callback - Called without arguments.
+   * @returns Reference for `registerEvent` / `offref`.
+   */
+  onMeta(callback: () => void): EventRef {
+    return this.on('meta', () => callback());
+  }
+
+  /**
+   * Finds an annotation by id across all sessions.
+   *
+   * @param id - Annotation id.
+   * @returns The annotation and its session, or `null`.
+   */
+  find(id: string): OwnedAnnotation | null {
+    for (const session of this.sessions.all()) {
+      const annotation = session.annotations.find((a) => a.id === id);
+      if (annotation) {
+        return { session, annotation };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Finds an annotation by its short label within one session.
+   *
+   * @param session - The session.
+   * @param label - Label such as `c3`.
+   * @returns The annotation or `undefined`.
+   */
+  findByLabel(session: Session, label: string): Annotation | undefined {
+    const normalized = label.trim().toLowerCase();
+    return session.annotations.find((a) => a.label === normalized);
+  }
+
+  /**
+   * Lists every annotation on a note, from all sessions.
+   *
+   * @param path - Vault path.
+   * @returns Annotations with their sessions.
+   */
+  forPath(path: string): OwnedAnnotation[] {
+    const result: OwnedAnnotation[] = [];
+    for (const session of this.sessions.all()) {
+      for (const annotation of session.annotations) {
+        if (annotation.path === path) {
+          result.push({ session, annotation });
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Tells whether an annotation should currently be drawn in the editor.
+   *
+   * @param annotation - The annotation.
+   * @param now - Current time.
+   * @returns `true` if it is active.
+   */
+  isActive(annotation: Annotation, now = Date.now()): boolean {
+    switch (annotation.kind) {
+      case 'comment':
+        return annotation.status === 'open';
+      case 'ping':
+        return annotation.status === 'open' && annotation.expiresAt > now;
+      case 'suggestion':
+        return annotation.status === 'pending';
+      case 'change':
+        return annotation.status === 'open';
+    }
+  }
+
+  /**
+   * Computes what an editor should draw for a note. Positions the editor
+   * already tracks are reused when their revision is current; everything else
+   * is located from its stored anchor. Annotations that cannot be located are
+   * flagged as orphaned instead of being drawn at a wrong place.
+   *
+   * @param path - Vault path.
+   * @param doc - Current editor text.
+   * @param mapped - Positions the editor currently tracks, by id.
+   * @returns Items to draw (without the cursor).
+   */
+  renderItems(path: string, doc: string, mapped: Map<string, ReportedPosition>): RenderItem[] {
+    const now = Date.now();
+    const items: RenderItem[] = [];
+    const dirty = new Set<Session>();
+    let metaChanged = false;
+
+    for (const { session, annotation } of this.forPath(path)) {
+      if (!this.isActive(annotation, now)) {
+        continue;
+      }
+      const tracked = mapped.get(annotation.id);
+      let range: { from: number; to: number } | null = tracked && tracked.revision === annotation.updatedAt ? tracked : null;
+      if (!range) {
+        range = resolveAnchor(doc, annotation.anchor);
+      }
+      const collapsed = range !== null && range.from === range.to && annotation.anchor.exact.length > 0 && annotation.kind === 'comment';
+      const orphaned = range === null || collapsed;
+      if (annotation.orphaned !== orphaned) {
+        annotation.orphaned = orphaned;
+        metaChanged = true;
+        dirty.add(session);
+      }
+      if (!range || orphaned) {
+        continue;
+      }
+      const current = doc.slice(range.from, range.to);
+      const item: RenderItem = {
+        id: annotation.id,
+        label: annotation.label,
+        kind: annotation.kind,
+        from: range.from,
+        to: range.to,
+        revision: annotation.updatedAt,
+        text: '',
+        secondary: '',
+        note: '',
+        outdated: false,
+        revertible: false,
+        idle: false,
+      };
+      switch (annotation.kind) {
+        case 'comment':
+          item.text = annotation.body;
+          break;
+        case 'ping':
+          item.text = annotation.text;
+          break;
+        case 'suggestion': {
+          item.text = annotation.newText;
+          item.secondary = annotation.oldText;
+          item.note = annotation.reason;
+          const outdated = current !== annotation.oldText;
+          item.outdated = outdated;
+          if (annotation.outdated !== outdated) {
+            annotation.outdated = outdated;
+            metaChanged = true;
+            dirty.add(session);
+          }
+          break;
+        }
+        case 'change':
+          item.text = annotation.oldText;
+          item.secondary = annotation.newText;
+          item.note = annotation.reason;
+          item.revertible = current === annotation.newText;
+          break;
+      }
+      items.push(item);
+    }
+
+    for (const session of dirty) {
+      this.sessions.persistQuietly(session);
+    }
+    if (metaChanged) {
+      this.scheduleMeta();
+    }
+    return items;
+  }
+
+  /**
+   * Stores positions an editor mapped through user edits, so the anchors stay
+   * accurate even if the note is changed outside Obsidian later.
+   *
+   * @param path - Vault path.
+   * @param doc - Current editor text.
+   * @param positions - Mapped positions.
+   */
+  reportPositions(path: string, doc: string, positions: ReportedPosition[]): void {
+    const dirty = new Set<Session>();
+    for (const position of positions) {
+      const owned = this.find(position.id);
+      if (!owned || owned.annotation.path !== path || owned.annotation.updatedAt !== position.revision) {
+        continue;
+      }
+      const { annotation } = owned;
+      if (annotation.anchor.start === position.from && annotation.anchor.end === position.to && doc.slice(position.from, position.to) === annotation.anchor.exact) {
+        continue;
+      }
+      annotation.anchor = createAnchor(doc, position.from, position.to);
+      dirty.add(owned.session);
+    }
+    for (const session of dirty) {
+      this.sessions.persistQuietly(session);
+    }
+  }
+
+  /**
+   * Adds a comment.
+   *
+   * @param session - Owning session.
+   * @param path - Vault path.
+   * @param doc - Current note text.
+   * @param from - Start of the commented passage.
+   * @param to - End of the commented passage.
+   * @param body - Plain-text comment.
+   * @returns The new comment.
+   */
+  addComment(session: Session, path: string, doc: string, from: number, to: number, body: string): CommentAnnotation {
+    const now = Date.now();
+    const comment: CommentAnnotation = {
+      id: newId('a'),
+      label: nextLabel(session, 'c'),
+      sessionId: session.id,
+      path,
+      anchor: createAnchor(doc, from, to),
+      createdAt: now,
+      updatedAt: now,
+      orphaned: false,
+      kind: 'comment',
+      body,
+      status: 'open',
+    };
+    this.add(session, comment);
+    return comment;
+  }
+
+  /**
+   * Adds a ping that is visible for the configured duration.
+   *
+   * @param session - Owning session.
+   * @param path - Vault path.
+   * @param doc - Current note text.
+   * @param from - Start of the marked passage.
+   * @param to - End of the marked passage.
+   * @param text - Short label.
+   * @returns The new ping.
+   */
+  addPing(session: Session, path: string, doc: string, from: number, to: number, text: string): PingAnnotation {
+    const now = Date.now();
+    const ping: PingAnnotation = {
+      id: newId('a'),
+      label: nextLabel(session, 'p'),
+      sessionId: session.id,
+      path,
+      anchor: createAnchor(doc, from, to),
+      createdAt: now,
+      updatedAt: now,
+      orphaned: false,
+      kind: 'ping',
+      text,
+      expiresAt: now + this.settings().pingSeconds * 1000,
+      status: 'open',
+    };
+    this.add(session, ping);
+    return ping;
+  }
+
+  /**
+   * Turns validated hunks into pending suggestions (mode `propose`).
+   *
+   * @param session - Owning session.
+   * @param path - Vault path.
+   * @param doc - Note text the hunks were planned against.
+   * @param hunks - Validated hunks.
+   * @param reason - The agent's summary.
+   * @returns The new suggestions in document order.
+   */
+  addSuggestions(session: Session, path: string, doc: string, hunks: PlannedHunk[], reason: string): SuggestionAnnotation[] {
+    const now = Date.now();
+    const batchId = newId('b');
+    const created = [...hunks]
+      .sort((a, b) => a.from - b.from)
+      .map(
+        (hunk): SuggestionAnnotation => ({
+          id: newId('a'),
+          label: nextLabel(session, 's'),
+          sessionId: session.id,
+          path,
+          anchor: createAnchor(doc, hunk.from, hunk.to),
+          createdAt: now,
+          updatedAt: now,
+          orphaned: false,
+          kind: 'suggestion',
+          oldText: hunk.oldText,
+          newText: hunk.newText,
+          reason,
+          batchId,
+          status: 'pending',
+          outdated: false,
+        }),
+      );
+    for (const suggestion of created) {
+      session.annotations.push(suggestion);
+    }
+    this.sessions.touch(session);
+    this.trigger('changed', path);
+    return created;
+  }
+
+  /**
+   * Records edits that were already applied, so they can be highlighted and reverted.
+   *
+   * @param session - Owning session.
+   * @param path - Vault path.
+   * @param newDoc - Note text after the edit.
+   * @param applied - Each hunk with the range of its new text in `newDoc`.
+   * @param reason - The agent's summary.
+   * @returns The new change records in document order.
+   */
+  addChanges(session: Session, path: string, newDoc: string, applied: Array<{ hunk: PlannedHunk; from: number; to: number }>, reason: string): ChangeAnnotation[] {
+    const now = Date.now();
+    const batchId = newId('b');
+    const created = applied.map(
+      ({ hunk, from, to }): ChangeAnnotation => ({
+        id: newId('a'),
+        label: nextLabel(session, 'e'),
+        sessionId: session.id,
+        path,
+        anchor: createAnchor(newDoc, from, to),
+        createdAt: now,
+        updatedAt: now,
+        orphaned: false,
+        kind: 'change',
+        oldText: hunk.oldText,
+        newText: hunk.newText,
+        reason,
+        batchId,
+        status: 'open',
+      }),
+    );
+    for (const change of created) {
+      session.annotations.push(change);
+    }
+    this.sessions.touch(session);
+    this.trigger('changed', path);
+    return created;
+  }
+
+  /**
+   * Returns the current ranges of pending suggestions on a note, used to keep
+   * new edits from overlapping them.
+   *
+   * @param path - Vault path.
+   * @param doc - Current note text.
+   * @returns Located ranges with labels.
+   */
+  pendingRanges(path: string, doc: string): Array<{ from: number; to: number; label: string }> {
+    const ranges: Array<{ from: number; to: number; label: string }> = [];
+    for (const { annotation } of this.forPath(path)) {
+      if (annotation.kind === 'suggestion' && annotation.status === 'pending') {
+        const range = resolveAnchor(doc, annotation.anchor);
+        if (range) {
+          ranges.push({ from: range.from, to: range.to, label: annotation.label });
+        }
+      }
+    }
+    return ranges;
+  }
+
+  /**
+   * Applies a pending suggestion after verifying the note still contains the
+   * exact text it was made for.
+   *
+   * @param id - Suggestion id.
+   * @param hint - Position the editor currently shows, if known.
+   * @returns `true` if the suggestion was applied.
+   */
+  async acceptSuggestion(id: string, hint?: { from: number; to: number }): Promise<boolean> {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+      return false;
+    }
+    const { session, annotation } = owned;
+    const content = await this.notes.readContent(annotation.path);
+    const range = content === null ? null : this.locate(content, annotation, annotation.oldText, hint);
+    if (content === null || !range) {
+      annotation.outdated = true;
+      this.sessions.touch(session);
+      this.trigger('changed', annotation.path);
+      new Notice(`Vorschlag ${annotation.label} kann nicht angewendet werden: Der Text wurde inzwischen verändert.`);
+      return false;
+    }
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText);
+    if (!result.ok) {
+      new Notice(`Vorschlag ${annotation.label} konnte nicht angewendet werden (${result.reason === 'changed' ? 'Text verändert' : 'Schreibfehler'}).`);
+      return false;
+    }
+    const now = Date.now();
+    annotation.status = 'accepted';
+    annotation.updatedAt = now;
+    const change: ChangeAnnotation = {
+      id: newId('a'),
+      label: nextLabel(session, 'e'),
+      sessionId: session.id,
+      path: annotation.path,
+      anchor: createAnchor(result.content, range.from, range.from + annotation.newText.length),
+      createdAt: now,
+      updatedAt: now,
+      orphaned: false,
+      kind: 'change',
+      oldText: annotation.oldText,
+      newText: annotation.newText,
+      reason: annotation.reason,
+      batchId: annotation.batchId,
+      status: 'open',
+    };
+    session.annotations.push(change);
+    this.sessions.touch(session);
+    this.trigger('changed', annotation.path);
+    return true;
+  }
+
+  /**
+   * Rejects a pending suggestion. The note is not touched.
+   *
+   * @param id - Suggestion id.
+   */
+  rejectSuggestion(id: string): void {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+      return;
+    }
+    owned.annotation.status = 'rejected';
+    owned.annotation.updatedAt = Date.now();
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+  }
+
+  /**
+   * Accepts every pending, applicable suggestion on a note.
+   *
+   * @param path - Vault path.
+   * @returns Number of applied suggestions.
+   */
+  async acceptAll(path: string): Promise<number> {
+    let applied = 0;
+    const pending = this.forPath(path).filter(({ annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending');
+    for (const { annotation } of pending) {
+      if (await this.acceptSuggestion(annotation.id)) {
+        applied++;
+      }
+    }
+    return applied;
+  }
+
+  /**
+   * Rejects every pending suggestion on a note.
+   *
+   * @param path - Vault path.
+   * @returns Number of rejected suggestions.
+   */
+  rejectAll(path: string): number {
+    const pending = this.forPath(path).filter(({ annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending');
+    for (const { annotation } of pending) {
+      this.rejectSuggestion(annotation.id);
+    }
+    return pending.length;
+  }
+
+  /**
+   * Restores the text from before an agent change, if the changed text is still untouched.
+   *
+   * @param id - Change id.
+   * @param hint - Position the editor currently shows, if known.
+   * @returns `true` if the change was reverted.
+   */
+  async revertChange(id: string, hint?: { from: number; to: number }): Promise<boolean> {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== 'change' || owned.annotation.status !== 'open') {
+      return false;
+    }
+    const { session, annotation } = owned;
+    const content = await this.notes.readContent(annotation.path);
+    const range = content === null ? null : this.locate(content, annotation, annotation.newText, hint);
+    if (!range) {
+      new Notice(`Änderung ${annotation.label} lässt sich nicht automatisch zurücknehmen: Der Text wurde seitdem verändert.`);
+      return false;
+    }
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText);
+    if (!result.ok) {
+      new Notice(`Änderung ${annotation.label} konnte nicht zurückgenommen werden.`);
+      return false;
+    }
+    annotation.status = 'reverted';
+    annotation.updatedAt = Date.now();
+    this.sessions.touch(session);
+    this.trigger('changed', annotation.path);
+    return true;
+  }
+
+  /**
+   * Acknowledges a change: it stays in the note and is no longer highlighted.
+   *
+   * @param id - Change id.
+   */
+  keepChange(id: string): void {
+    this.setStatus(id, 'change', 'kept');
+  }
+
+  /**
+   * Acknowledges all open changes on a note.
+   *
+   * @param path - Vault path.
+   */
+  keepAll(path: string): void {
+    for (const { annotation } of this.forPath(path)) {
+      if (annotation.kind === 'change' && annotation.status === 'open') {
+        this.keepChange(annotation.id);
+      }
+    }
+  }
+
+  /**
+   * Marks a comment as resolved.
+   *
+   * @param id - Comment id.
+   */
+  resolveComment(id: string): void {
+    this.setStatus(id, 'comment', 'resolved');
+  }
+
+  /**
+   * Re-opens a resolved comment.
+   *
+   * @param id - Comment id.
+   */
+  reopenComment(id: string): void {
+    this.setStatus(id, 'comment', 'open');
+  }
+
+  /**
+   * Hides a ping.
+   *
+   * @param id - Ping id.
+   */
+  dismissPing(id: string): void {
+    this.setStatus(id, 'ping', 'dismissed');
+  }
+
+  /**
+   * Shows an expired or dismissed ping again for the configured duration.
+   *
+   * @param id - Ping id.
+   */
+  reshowPing(id: string): void {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== 'ping') {
+      return;
+    }
+    owned.annotation.status = 'open';
+    owned.annotation.expiresAt = Date.now() + this.settings().pingSeconds * 1000;
+    owned.annotation.updatedAt = Date.now();
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+  }
+
+  /**
+   * Deletes a comment or ping (suggestions and changes are kept as history).
+   *
+   * @param id - Annotation id.
+   */
+  deleteAnnotation(id: string): void {
+    const owned = this.find(id);
+    if (!owned || (owned.annotation.kind !== 'comment' && owned.annotation.kind !== 'ping')) {
+      return;
+    }
+    owned.session.annotations = owned.session.annotations.filter((a) => a.id !== id);
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+  }
+
+  /**
+   * Re-attaches an orphaned annotation to a new passage.
+   *
+   * @param id - Annotation id.
+   * @param doc - Current note text.
+   * @param from - New start.
+   * @param to - New end.
+   */
+  reattach(id: string, doc: string, from: number, to: number): void {
+    const owned = this.find(id);
+    if (!owned) {
+      return;
+    }
+    owned.annotation.anchor = createAnchor(doc, from, to);
+    owned.annotation.orphaned = false;
+    owned.annotation.updatedAt = Date.now();
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+  }
+
+  private add(session: Session, annotation: Annotation): void {
+    session.annotations.push(annotation);
+    this.sessions.touch(session);
+    this.trigger('changed', annotation.path);
+  }
+
+  private setStatus<K extends Annotation['kind']>(id: string, kind: K, status: Extract<Annotation, { kind: K }>['status']): void {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== kind) {
+      return;
+    }
+    (owned.annotation as Extract<Annotation, { kind: K }>).status = status;
+    owned.annotation.updatedAt = Date.now();
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+  }
+
+  private locate(content: string, annotation: Annotation, expected: string, hint?: { from: number; to: number }): { from: number; to: number } | null {
+    if (hint && content.slice(hint.from, hint.to) === expected) {
+      return hint;
+    }
+    const range = resolveAnchor(content, { ...annotation.anchor, exact: expected });
+    if (range && content.slice(range.from, range.to) === expected) {
+      return range;
+    }
+    return null;
+  }
+
+  private scheduleMeta(): void {
+    if (this.metaTimer !== null) {
+      return;
+    }
+    this.metaTimer = window.setTimeout(() => {
+      this.metaTimer = null;
+      this.trigger('meta');
+    }, 300);
+  }
+}

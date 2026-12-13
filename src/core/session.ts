@@ -1,0 +1,216 @@
+import type { AccessLevel, ChatMessage, ScopeEntry, ScopeSource, Session, SessionMode } from '../types';
+
+/**
+ * Creates a random id with a readable prefix.
+ *
+ * @param prefix - Short prefix such as `s` (session) or `m` (message).
+ * @returns An id like `m-3f9c2a…`.
+ */
+export function newId(prefix: string): string {
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(16).slice(2) + Date.now().toString(16);
+  return `${prefix}-${random.slice(0, 20)}`;
+}
+
+/**
+ * Creates an empty session bound to a note. The note is not shared yet: the
+ * user is asked for consent with the first message.
+ *
+ * @param originPath - Vault path of the note the session belongs to.
+ * @param mode - Initial edit mode.
+ * @param title - Display title.
+ * @returns A new session object (not persisted yet).
+ */
+export function createSession(originPath: string, mode: SessionMode, title: string): Session {
+  const now = Date.now();
+  return {
+    schema: 1,
+    id: newId('s'),
+    originPath,
+    title,
+    createdAt: now,
+    updatedAt: now,
+    mode,
+    profileId: null,
+    scope: [],
+    handles: {},
+    nextHandle: 1,
+    labelCounters: {},
+    messages: [],
+    annotations: [],
+    historyEpoch: 0,
+    lastSeen: {},
+    deniedPaths: [],
+  };
+}
+
+/**
+ * Looks up a scope entry by the handle the model used. This is the only way a
+ * model-supplied identifier is turned into a vault path.
+ *
+ * @param session - The session.
+ * @param handle - Handle such as `n1`; surrounding whitespace and brackets are tolerated.
+ * @returns The scope entry, or `null` if the handle is unknown or no longer shared.
+ */
+export function resolveHandle(session: Session, handle: unknown): ScopeEntry | null {
+  if (typeof handle !== 'string') {
+    return null;
+  }
+  const normalized = handle.trim().replace(/^\[+|\]+$/g, '').toLowerCase();
+  return session.scope.find((entry) => entry.handle === normalized) ?? null;
+}
+
+/**
+ * Finds the scope entry for a vault path.
+ *
+ * @param session - The session.
+ * @param path - Vault path.
+ * @returns The entry, or `null` if the note is not shared.
+ */
+export function scopeEntryFor(session: Session, path: string): ScopeEntry | null {
+  return session.scope.find((entry) => entry.path === path) ?? null;
+}
+
+/**
+ * Shares a note with the agent or changes its access level. A note that was
+ * shared before gets its previous handle back so earlier chat references stay valid.
+ *
+ * @param session - The session to modify.
+ * @param path - Vault path of the note.
+ * @param access - Granted access level.
+ * @param source - How the grant came about.
+ * @returns The resulting scope entry.
+ */
+export function grantAccess(session: Session, path: string, access: AccessLevel, source: ScopeSource): ScopeEntry {
+  const existing = scopeEntryFor(session, path);
+  if (existing) {
+    existing.access = access;
+    return existing;
+  }
+  let handle = session.handles[path];
+  if (!handle) {
+    handle = `n${session.nextHandle++}`;
+    session.handles[path] = handle;
+  }
+  const entry: ScopeEntry = { handle, path, access, grantedAt: Date.now(), source };
+  session.scope.push(entry);
+  session.deniedPaths = session.deniedPaths.filter((p) => p !== path);
+  return entry;
+}
+
+/**
+ * Removes a note from the scope and redacts its content from the history, so
+ * it is not sent to the model again. Bumps the history epoch because the
+ * history the model saw before has changed.
+ *
+ * @param session - The session to modify.
+ * @param path - Vault path of the note to unshare.
+ * @returns `true` if the note was shared before.
+ */
+export function revokeAccess(session: Session, path: string): boolean {
+  const before = session.scope.length;
+  session.scope = session.scope.filter((entry) => entry.path !== path);
+  if (session.scope.length === before) {
+    return false;
+  }
+  redactPath(session.messages, path, session.handles[path] ?? '?');
+  delete session.lastSeen[path];
+  session.historyEpoch++;
+  return true;
+}
+
+/**
+ * Replaces every embedded copy of a note's content in the history with a placeholder.
+ *
+ * @param messages - Chat history to modify in place.
+ * @param path - Vault path whose content must be removed.
+ * @param handle - Handle of the note, used in the placeholder text.
+ */
+export function redactPath(messages: ChatMessage[], path: string, handle: string): void {
+  const placeholder = `[Content of note ${handle} removed: the user revoked access.]`;
+  for (const message of messages) {
+    if (message.role === 'tool' && message.embeddedPath === path) {
+      message.content = placeholder;
+      message.embeddedPath = undefined;
+    }
+    if (message.role === 'user' && message.embeddedPaths.includes(path)) {
+      message.context = stripEmbeddedNote(message.context, handle, placeholder);
+      message.embeddedPaths = message.embeddedPaths.filter((p) => p !== path);
+    }
+  }
+}
+
+function stripEmbeddedNote(context: string, handle: string, placeholder: string): string {
+  const pattern = new RegExp(`<note handle="${handle}"[\\s\\S]*?</note>`, 'g');
+  return context.replace(pattern, placeholder);
+}
+
+/**
+ * Hands out the next short label for an annotation kind, e.g. `c4` for comments.
+ *
+ * @param session - The session to modify.
+ * @param prefix - One-letter prefix: `c` comment, `p` ping, `s` suggestion, `e` change.
+ * @returns The new label.
+ */
+export function nextLabel(session: Session, prefix: string): string {
+  const next = (session.labelCounters[prefix] ?? 0) + 1;
+  session.labelCounters[prefix] = next;
+  return `${prefix}${next}`;
+}
+
+/**
+ * Updates all stored paths after a note was renamed or moved.
+ *
+ * @param session - The session to modify.
+ * @param oldPath - Previous vault path.
+ * @param newPath - New vault path.
+ * @returns `true` if anything in the session referred to the old path.
+ */
+export function renamePath(session: Session, oldPath: string, newPath: string): boolean {
+  let touched = false;
+  if (session.originPath === oldPath) {
+    session.originPath = newPath;
+    touched = true;
+  }
+  for (const entry of session.scope) {
+    if (entry.path === oldPath) {
+      entry.path = newPath;
+      touched = true;
+    }
+  }
+  if (session.handles[oldPath]) {
+    session.handles[newPath] = session.handles[oldPath];
+    delete session.handles[oldPath];
+    touched = true;
+  }
+  if (session.lastSeen[oldPath]) {
+    session.lastSeen[newPath] = session.lastSeen[oldPath];
+    delete session.lastSeen[oldPath];
+  }
+  session.deniedPaths = session.deniedPaths.map((p) => (p === oldPath ? newPath : p));
+  for (const annotation of session.annotations) {
+    if (annotation.path === oldPath) {
+      annotation.path = newPath;
+      touched = true;
+    }
+  }
+  for (const message of session.messages) {
+    if (message.role === 'tool') {
+      if (message.embeddedPath === oldPath) {
+        message.embeddedPath = newPath;
+      }
+      if (message.target?.path === oldPath) {
+        message.target.path = newPath;
+      }
+    } else if (message.role === 'user') {
+      message.embeddedPaths = message.embeddedPaths.map((p) => (p === oldPath ? newPath : p));
+    } else if (message.role === 'consent') {
+      if (message.path === oldPath) {
+        message.path = newPath;
+      }
+      if (message.fromPath === oldPath) {
+        message.fromPath = newPath;
+      }
+    }
+  }
+  return touched;
+}

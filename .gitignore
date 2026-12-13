@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build output (released as assets, not committed)
+main.js
+*.js.map
+.test-build/
+
+# Obsidian plugin runtime data
+data.json
+sessions/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

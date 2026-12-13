@@ -1,0 +1,310 @@
+/**
+ * Shared domain types for sessions, scope, annotations and chat history.
+ * Everything in here is plain JSON so it can be persisted as-is.
+ */
+
+/**
+ * How much the agent may change notes in a session.
+ * - `feedback`: read-only, the agent can only talk, comment, ping and point.
+ * - `propose`: edits become inline suggestions that the user accepts or rejects.
+ * - `permissive`: edits are applied directly but tracked and revertible.
+ */
+export type SessionMode = 'feedback' | 'propose' | 'permissive';
+
+/** Access level the user granted for a single note. */
+export type AccessLevel = 'read' | 'write';
+
+/** How a note ended up in the session scope. */
+export type ScopeSource = 'origin' | 'user' | 'link-request';
+
+/**
+ * One note the agent may access in a session. The agent only ever sees the
+ * handle (e.g. `n2`), never a raw vault path it could manipulate.
+ */
+export interface ScopeEntry {
+  /** Short, session-local identifier the model uses to address the note. */
+  handle: string;
+  /** Vault path of the note, kept up to date on renames. */
+  path: string;
+  /** Whether the agent may also edit the note (still subject to the session mode). */
+  access: AccessLevel;
+  /** Epoch milliseconds when the grant was given. */
+  grantedAt: number;
+  /** How the grant came about, shown in the scope panel. */
+  source: ScopeSource;
+}
+
+/**
+ * Text-quote anchor in the style of the W3C Web Annotation model: the quoted
+ * text plus some context on both sides and a position hint. Used to find the
+ * annotated passage again after the note changed.
+ */
+export interface TextAnchor {
+  /** The annotated text itself (may be empty for point anchors). */
+  exact: string;
+  /** Up to {@link ANCHOR_CONTEXT} characters directly before `exact`. */
+  prefix: string;
+  /** Up to {@link ANCHOR_CONTEXT} characters directly after `exact`. */
+  suffix: string;
+  /** Last known start offset (hint only). */
+  start: number;
+  /** Last known end offset (hint only). */
+  end: number;
+}
+
+/** Number of context characters stored on each side of an anchor. */
+export const ANCHOR_CONTEXT = 48;
+
+/** The kinds of annotations the agent can leave in a note. */
+export type AnnotationKind = 'comment' | 'ping' | 'suggestion' | 'change';
+
+/** Fields shared by all annotation kinds. */
+export interface AnnotationBase {
+  /** Globally unique id, e.g. `c-k3j2…`. */
+  id: string;
+  /** Short id shown to the model and user, e.g. `c3`, `s1`. */
+  label: string;
+  /** Session that created the annotation. */
+  sessionId: string;
+  /** Vault path of the annotated note. */
+  path: string;
+  /** Where the annotation sits in the note. */
+  anchor: TextAnchor;
+  /** Epoch milliseconds. */
+  createdAt: number;
+  /** Epoch milliseconds of the last change. */
+  updatedAt: number;
+  /** True when the anchor could not be found in the current note text. */
+  orphaned: boolean;
+}
+
+/** A remark the agent attached to a passage. Rendered inline, never written to the file. */
+export interface CommentAnnotation extends AnnotationBase {
+  kind: 'comment';
+  /** Plain-text comment body. */
+  body: string;
+  /** `open` comments are shown inline, `resolved` ones only in the list. */
+  status: 'open' | 'resolved';
+}
+
+/** A short-lived marker the agent placed to draw attention to a spot. */
+export interface PingAnnotation extends AnnotationBase {
+  kind: 'ping';
+  /** Short label shown next to the marker. */
+  text: string;
+  /** Epoch milliseconds after which the ping is no longer shown inline. */
+  expiresAt: number;
+  /** `dismissed` pings were closed by the user. */
+  status: 'open' | 'dismissed';
+}
+
+/** A proposed edit waiting for the user's decision (mode `propose`). */
+export interface SuggestionAnnotation extends AnnotationBase {
+  kind: 'suggestion';
+  /** Text that will be replaced; the anchor's `exact` tracks it. */
+  oldText: string;
+  /** Replacement text. */
+  newText: string;
+  /** The agent's short explanation for this edit batch. */
+  reason: string;
+  /** Edit batch this suggestion belongs to. */
+  batchId: string;
+  /** Lifecycle of the suggestion. */
+  status: 'pending' | 'accepted' | 'rejected';
+  /** True when the anchored text no longer equals `oldText`, so it cannot be applied. */
+  outdated: boolean;
+}
+
+/** An edit that was already applied (mode `permissive` or an accepted suggestion). */
+export interface ChangeAnnotation extends AnnotationBase {
+  kind: 'change';
+  /** Text before the edit, kept for reverting. */
+  oldText: string;
+  /** Text after the edit; the anchor tracks it. */
+  newText: string;
+  /** The agent's short explanation for this edit batch. */
+  reason: string;
+  /** Edit batch this change belongs to. */
+  batchId: string;
+  /** `open` changes are highlighted, `kept` were acknowledged, `reverted` were undone. */
+  status: 'open' | 'kept' | 'reverted';
+}
+
+/** Any annotation kind. */
+export type Annotation = CommentAnnotation | PingAnnotation | SuggestionAnnotation | ChangeAnnotation;
+
+/** A tool invocation requested by the model. */
+export interface ToolCall {
+  /** Provider-assigned id used to match the result. */
+  id: string;
+  /** Tool name. */
+  name: string;
+  /** Parsed arguments (validated before execution). */
+  arguments: Record<string, unknown>;
+}
+
+/** Link from a chat entry to something in a note, rendered as a clickable chip. */
+export interface ChatTarget {
+  /** Vault path of the note. */
+  path: string;
+  /** Annotation to reveal, if any. */
+  annotationId?: string;
+  /** Passage to highlight when there is no annotation (e.g. a cursor move). */
+  anchor?: TextAnchor;
+}
+
+/** Fields shared by all chat entries. */
+interface ChatMessageBase {
+  /** Unique id. */
+  id: string;
+  /** Epoch milliseconds. */
+  createdAt: number;
+}
+
+/** A message the user typed. */
+export interface UserMessage extends ChatMessageBase {
+  role: 'user';
+  /** What the user typed (shown in the UI). */
+  text: string;
+  /**
+   * Plugin-generated context (scope list, mode, change notices, auto-attached
+   * note) sent to the model together with `text` but not shown as chat text.
+   */
+  context: string;
+  /** Paths whose content is embedded in `context`, used for redaction on revoke. */
+  embeddedPaths: string[];
+}
+
+/** Raw provider payload kept so the assistant turn can be replayed byte-for-byte. */
+export interface RawAssistantContent {
+  /** Provider family that produced the payload. */
+  provider: 'anthropic';
+  /** Model id that produced it; raw blocks are only replayed to the same model. */
+  model: string;
+  /** History epoch at creation; bumped whenever earlier history gets redacted. */
+  epoch: number;
+  /** The provider's content blocks, unchanged. */
+  content: unknown[];
+}
+
+/** A reply from the model, possibly with tool calls. */
+export interface AssistantMessage extends ChatMessageBase {
+  role: 'assistant';
+  /** Visible text of the reply. */
+  text: string;
+  /** Tool calls requested in this turn. */
+  toolCalls: ToolCall[];
+  /** Raw provider content for exact replay (Anthropic only). */
+  raw?: RawAssistantContent;
+}
+
+/** The result of one tool call. */
+export interface ToolMessage extends ChatMessageBase {
+  role: 'tool';
+  /** Id of the tool call this result answers. */
+  toolCallId: string;
+  /** Tool name. */
+  name: string;
+  /** Text sent back to the model. */
+  content: string;
+  /** Whether the call failed or was refused. */
+  isError: boolean;
+  /** Note whose content is embedded in `content`, if any (for redaction). */
+  embeddedPath?: string;
+  /** Short line shown in the chat for this action. */
+  summary: string;
+  /** Lucide icon name for the activity line. */
+  icon: string;
+  /** Optional link into a note. */
+  target?: ChatTarget;
+}
+
+/** A UI-only notice (errors, mode switches, …); never sent to the model. */
+export interface EventMessage extends ChatMessageBase {
+  role: 'event';
+  /** Notice text. */
+  text: string;
+  /** Visual tone. */
+  tone: 'info' | 'warning' | 'error';
+}
+
+/** What a consent card asks for. */
+export type ConsentKind = 'origin' | 'link' | 'risky-edit';
+
+/** Possible outcomes of a consent card. */
+export type ConsentStatus = 'pending' | 'granted-read' | 'granted-write' | 'approved' | 'denied' | 'cancelled';
+
+/** Details shown on a risky-edit card. */
+export interface RiskyEditDetails {
+  /** Vault path of the note. */
+  path: string;
+  /** Human-readable reasons why the edit needs confirmation. */
+  reasons: string[];
+  /** Replacements as they would be applied. */
+  hunks: Array<{ oldText: string; newText: string }>;
+  /** The agent's summary for the batch. */
+  summary: string;
+}
+
+/** An interactive card in the chat asking the user for a decision. */
+export interface ConsentMessage extends ChatMessageBase {
+  role: 'consent';
+  /** What is being asked. */
+  kind: ConsentKind;
+  /** Current state of the decision. */
+  status: ConsentStatus;
+  /** Path of the note the card is about. */
+  path: string;
+  /** For link requests: the note that contains the link. */
+  fromPath?: string;
+  /** The agent's stated reason (link requests). */
+  reason?: string;
+  /** Access level the agent asked for (link requests). */
+  requestedAccess?: AccessLevel;
+  /** Details for risky edits. */
+  edit?: RiskyEditDetails;
+}
+
+/** Any entry in a session's chat history. */
+export type ChatMessage = UserMessage | AssistantMessage | ToolMessage | EventMessage | ConsentMessage;
+
+/**
+ * A chat session. It is bound to the note it was started from (`originPath`)
+ * and holds its own scope, history and annotations.
+ */
+export interface Session {
+  /** Schema version for future migrations. */
+  schema: 1;
+  /** Unique id. */
+  id: string;
+  /** Note the session was started from; follows renames. */
+  originPath: string;
+  /** Display title (defaults to the note name and date). */
+  title: string;
+  /** Epoch milliseconds. */
+  createdAt: number;
+  /** Epoch milliseconds of the last change. */
+  updatedAt: number;
+  /** Edit mode. */
+  mode: SessionMode;
+  /** Provider profile used for this session (`null` = default profile). */
+  profileId: string | null;
+  /** Notes the agent may currently access. */
+  scope: ScopeEntry[];
+  /** Stable handle per path, so a re-shared note gets its old handle back. */
+  handles: Record<string, string>;
+  /** Counter for new handles. */
+  nextHandle: number;
+  /** Counters for annotation labels per kind prefix. */
+  labelCounters: Record<string, number>;
+  /** Chat history. */
+  messages: ChatMessage[];
+  /** Annotations created in this session. */
+  annotations: Annotation[];
+  /** Bumped whenever earlier history is redacted, which invalidates raw replays. */
+  historyEpoch: number;
+  /** Content hash per path as last shown to the agent, for change notices. */
+  lastSeen: Record<string, string>;
+  /** Link targets the user denied, so the agent is not allowed to nag. */
+  deniedPaths: string[];
+}
