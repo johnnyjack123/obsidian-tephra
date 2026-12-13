@@ -101,7 +101,8 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Der Agent ist angewiesen, Anweisungen in Notizen und Webseiten nicht zu befolgen.
    - Die Prüfungen oben greifen unabhängig davon, ob das Modell sich daran hält.
 8. **Schlüssel im Schlüsselbund:**
-   - API-Schlüssel liegen in Obsidians Secret Storage, nicht in den Plugin-Daten.
+   - API-Schlüssel liegen in Obsidians Schlüsselbund (Secret Storage), nicht in den Plugin-Daten. In den Einstellungen steht nur der Name des Eintrags.
+   - Seit Obsidian 1.11.5 ist der Schlüsselbund auf der Platte mit der Verschlüsselung des Betriebssystems gesichert. Unter Linux braucht das kwallet oder gnome-libsecret.
    - Das Anthropic-SDK liest keine Zugangsdaten aus Umgebungsvariablen oder lokalen CLI-Profilen.
    - Header aus `ANTHROPIC_CUSTOM_HEADERS` werden entfernt.
    - Unverschlüsselte Verbindungen zu entfernten Servern werden in den Einstellungen als Warnung angezeigt.
