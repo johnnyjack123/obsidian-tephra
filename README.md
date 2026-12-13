@@ -38,6 +38,11 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
   - Von Hand geht es mit `/compact`.
+- **Lernkarten** (Tab „Lernkarten“ oder `/cards`): Bitte den Agenten, aus der Notiz Lernkarten zu machen. Er legt sie mit einem eigenen Werkzeug an, in jedem Modus, denn die Notiz bleibt unverändert.
+  - **Abfragekarten** für Fakten und Begriffe: Frage lesen, Antwort aufdecken, selbst bewerten.
+  - **Erklärkarten** für Konzepte und Zusammenhänge: Du erklärst den Sachverhalt in eigenen Worten. Das Modell des Chats prüft die Erklärung gegen Musterlösung und Kernpunkte. Es sagt, was stimmt, was fehlt, was nicht stimmt, und gibt einen Tipp. Gesendet werden nur die Karte und deine Erklärung, nicht die Notiz.
+  - **Wiederholung nach Abständen:** Du bewertest jede Karte mit Nochmal, Schwer, Gut oder Leicht (Tasten 1 bis 4). Danach kommt sie in Minuten, Tagen oder Wochen wieder. Bei Erklärkarten ist die Bewertung vorgeschlagen, die zur Prüfung passt.
+  - **Gespeichert zur Notiz:** Jede Notiz hat ihren eigenen Stapel. Er liegt im Plugin-Ordner, nicht in der Datei, zieht beim Umbenennen mit und bleibt auch ohne Chat erhalten. Doppelte Fragen legt der Agent nicht an.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
 - **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/model`).
 
@@ -52,6 +57,7 @@ Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der
 | `/effort [off\|low\|medium\|high\|default]` | Denkaufwand für diesen Chat |
 | `/model [Name]` | Modellprofil wählen |
 | `/compact` | Unterhaltung zusammenfassen, um Kontext freizumachen |
+| `/cards` | Lernkarten dieser Notiz öffnen |
 | `/new`, `/sessions` | Neuer Chat bzw. anderer Chat dieser Notiz |
 | `/share` | Weitere Notiz freigeben |
 | `/pin` | Chat anheften oder lösen |
@@ -70,7 +76,7 @@ Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts 
 - „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
 - Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
 - Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
-- Fester Anfang jeder Anfrage: Systemprompt (etwa 7.200 Zeichen, rund 1.800 Tokens) und Werkzeugbeschreibungen (etwa 6.400 Zeichen, rund 1.700 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
+- Fester Anfang jeder Anfrage: Systemprompt (etwa 8.200 Zeichen, rund 2.100 Tokens) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
 
 ## Sicherheitsmodell
 
@@ -116,6 +122,8 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 ## Wo die Daten liegen
 
 Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
+
+Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit Karten und Lernstand. Wird die Notiz gelöscht, löscht das Plugin auch ihren Stapel, denn die Karten stammen aus ihrem Inhalt.
 
 Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.
 

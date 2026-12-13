@@ -227,10 +227,13 @@ export class AgentRunner extends Events {
         compactions++;
         await this.compactNow(session, resolution, run, 'auto', session.messages.length, false);
       }
-      const { context, embeddedPaths, attachedPaths } = await buildTurnContext(session, this.ctx.notes, settings, {
-        enabled: session.web === true,
-        problem: resolution.nativeWeb ? null : this.ctx.web.problem(),
-      });
+      const { context, embeddedPaths, attachedPaths } = await buildTurnContext(
+        session,
+        this.ctx.notes,
+        settings,
+        { enabled: session.web === true, problem: resolution.nativeWeb ? null : this.ctx.web.problem() },
+        this.ctx.flashcards.stats(session.originPath),
+      );
       const sources: ReferenceSource[] = [];
       for (const reference of references) {
         // Only shared notes are read; for other notes just the selected text is used.

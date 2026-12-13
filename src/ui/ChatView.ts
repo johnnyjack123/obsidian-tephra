@@ -11,13 +11,14 @@ import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings
 import type { Annotation, EffortSetting, PassageReference, Session, SessionMode } from '../types';
 import { badge, button, icon, noteTitle } from './dom';
 import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
+import { FlashcardPanel } from './FlashcardPanel';
 import { ConfirmModal, NotePickerModal } from './modals';
 import { describeCommand, displayName, findCommand, matchCommands, parseEffort, parseSlash, type SlashCommand, type SlashCommandId } from './slashCommands';
 
 /** View type id of the chat sidebar. */
 export const VIEW_TYPE_CHAT = 'scoped-agent-chat';
 
-type Tab = 'chat' | 'scope' | 'annotations';
+type Tab = 'chat' | 'scope' | 'annotations' | 'cards';
 
 interface ModeInfo {
   mode: SessionMode;
@@ -42,6 +43,8 @@ const TOOL_LABELS: Record<string, MessageKey> = {
   request_note_access: 'live.tool.access',
   web_search: 'live.tool.search',
   web_fetch: 'live.tool.fetch',
+  create_flashcards: 'live.tool.cards',
+  list_flashcards: 'live.tool.cardsList',
 };
 
 const EFFORT_LABELS: Record<EffortSetting, MessageKey> = {
@@ -84,6 +87,8 @@ export class ChatView extends ItemView {
   private chatPanel!: HTMLElement;
   private scopePanel!: HTMLElement;
   private annotationsPanel!: HTMLElement;
+  private cardsPanel!: HTMLElement;
+  private cards!: FlashcardPanel;
   private messagesEl!: HTMLElement;
   private emptyEl!: HTMLElement;
   private liveEl!: HTMLElement;
@@ -150,6 +155,15 @@ export class ChatView extends ItemView {
 
     this.scopePanel = root.createDiv({ cls: 'sa-panel sa-panel--scope is-hidden', attr: { role: 'tabpanel' } });
     this.annotationsPanel = root.createDiv({ cls: 'sa-panel sa-panel--annotations is-hidden', attr: { role: 'tabpanel' } });
+    this.cardsPanel = root.createDiv({ cls: 'sa-panel sa-panel--cards is-hidden', attr: { role: 'tabpanel' } });
+    this.cards = new FlashcardPanel(this.cardsPanel, {
+      services: this.services,
+      component: this,
+      notePath: () => this.notePath,
+      session: () => this.currentSession(),
+      askAgent: (text) => this.setDraft(text),
+    });
+    this.register(() => this.cards.destroy());
     this.composerEl = root.createDiv({ cls: 'sa-composer' });
     this.buildComposer();
 
@@ -203,6 +217,16 @@ export class ChatView extends ItemView {
       }),
     );
     this.registerEvent(this.services.annotations.onMeta(() => this.renderAnnotationParts()));
+    this.registerEvent(
+      this.services.flashcards.onChanged((path) => {
+        if (path === this.notePath) {
+          this.renderTabs();
+          if (this.tab === 'cards') {
+            this.cards.onDeckChanged(path);
+          }
+        }
+      }),
+    );
     this.registerEvent(
       this.services.runner.onRunningChanged((sessionId) => {
         if (sessionId === this.sessionId) {
@@ -458,19 +482,23 @@ export class ChatView extends ItemView {
       chat: 0,
       scope: session?.scope.length ?? 0,
       annotations: session ? session.annotations.filter((a) => this.needsAttention(a)).length : 0,
+      cards: this.notePath ? this.services.flashcards.stats(this.notePath).due : 0,
     };
     const entries: Array<{ tab: Tab; label: MessageKey; icon: string }> = [
       { tab: 'chat', label: 'tab.chat', icon: 'message-circle' },
       { tab: 'scope', label: 'tab.scope', icon: 'shield' },
       { tab: 'annotations', label: 'tab.annotations', icon: 'list-checks' },
+      { tab: 'cards', label: 'tab.cards', icon: 'layers' },
     ];
     for (const entry of entries) {
       const selected = entry.tab === this.tab;
-      const el = tabs.createEl('button', { cls: `sa-tab${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(selected) } });
+      const label = t(entry.label);
+      // The label may be hidden in narrow sidebars, so the tab also carries it as its name and tooltip.
+      const el = tabs.createEl('button', { cls: `sa-tab${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(selected), 'aria-label': label, title: label } });
       icon(el, entry.icon);
-      el.createSpan({ cls: 'sa-tab__label', text: t(entry.label) });
+      el.createSpan({ cls: 'sa-tab__label', text: label });
       if (counts[entry.tab] > 0) {
-        badge(el, String(counts[entry.tab]), entry.tab === 'annotations' ? 'agent' : 'neutral');
+        badge(el, String(counts[entry.tab]), entry.tab === 'annotations' || entry.tab === 'cards' ? 'agent' : 'neutral');
       }
       el.addEventListener('click', () => this.switchTab(entry.tab));
     }
@@ -506,6 +534,7 @@ export class ChatView extends ItemView {
     this.chatPanel.toggleClass('is-hidden', this.tab !== 'chat');
     this.scopePanel.toggleClass('is-hidden', this.tab !== 'scope');
     this.annotationsPanel.toggleClass('is-hidden', this.tab !== 'annotations');
+    this.cardsPanel.toggleClass('is-hidden', this.tab !== 'cards');
     this.composerEl.toggleClass('is-hidden', this.tab !== 'chat');
   }
 
@@ -514,6 +543,8 @@ export class ChatView extends ItemView {
       this.renderScopePanel();
     } else if (this.tab === 'annotations') {
       this.renderAnnotationsPanel();
+    } else if (this.tab === 'cards') {
+      this.cards.render();
     }
   }
 
@@ -559,7 +590,7 @@ export class ChatView extends ItemView {
     }
 
     const nearBottom = this.isNearBottom();
-    const ctx: MessageRenderContext = { services: this.services, session, component: this, stats: statsByAnswer(session.messages) };
+    const ctx: MessageRenderContext = { services: this.services, session, component: this, stats: statsByAnswer(session.messages), openCards: () => this.switchTab('cards') };
     const seen = new Set<string>();
     let previous: HTMLElement | null = null;
 
@@ -1361,6 +1392,9 @@ export class ChatView extends ItemView {
       }
       case 'compact':
         void this.compactSession();
+        return;
+      case 'cards':
+        this.switchTab('cards');
         return;
       case 'new':
         this.startNewSession();

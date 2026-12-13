@@ -1,5 +1,6 @@
 import { getLinkpath, type App } from 'obsidian';
 import { createAnchor } from '../core/anchor';
+import { MAX_CARDS_PER_CALL, parseCardInputs } from '../core/flashcards';
 import { resultRanges, validateEdits, type EditRequest } from '../core/editValidator';
 import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
@@ -10,6 +11,7 @@ import { t } from '../i18n';
 import type { ToolSpec } from '../llm/types';
 import type { AnnotationService } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
+import type { FlashcardService } from '../services/FlashcardService';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { SessionManager } from '../services/SessionManager';
 import { WebError, type WebResearch } from '../services/WebResearch';
@@ -50,6 +52,8 @@ export interface ToolContext {
   sessions: SessionManager;
   /** The plugin's own web research. */
   web: WebResearch;
+  /** Flashcard decks per note. */
+  flashcards: FlashcardService;
   /** Current settings. */
   settings: () => ScopedAgentSettings;
   /**
@@ -177,6 +181,37 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
         additionalProperties: false,
       },
     },
+    {
+      name: 'create_flashcards',
+      description: `Add flashcards to the deck of this chat's note, for the user to study in the flashcards tab of the sidebar. Stored outside the note; allowed in every mode. Base cards only on notes you have read (and web pages you read, if research is on), in the language of the notes. One idea per card. Use "basic" for facts, terms and definitions (short question, concise answer) and "explain" for concepts, processes and reasons the user should explain in their own words (back: a model explanation of a few sentences; points: the 2-6 key points a good explanation covers; the model checks the user's explanation against them). Questions the deck already has are skipped. At most ${MAX_CARDS_PER_CALL} cards per call.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          cards: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['basic', 'explain'], description: 'Card type.' },
+                front: { type: 'string', description: 'Question or task, e.g. "What is X?" or "Explain why Y happens." Markdown and $LaTeX$ allowed.' },
+                back: { type: 'string', description: 'Answer (basic) or model explanation (explain).' },
+                points: { type: 'array', items: { type: 'string' }, description: 'Explain cards only: key points a good explanation covers.' },
+                section: { type: 'string', description: 'Heading of the section the card is based on (optional).' },
+              },
+              required: ['type', 'front', 'back'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['cards'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'list_flashcards',
+      description: "List the flashcards in the deck of this chat's note with their study status. Use it before adding more cards to a deck that is not empty, or when the user asks about their cards.",
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+    },
   ];
   if (options.clientWebTools) {
     tools.push(
@@ -248,6 +283,10 @@ export class ToolExecutor {
           return this.resolveAnnotation(session, call.arguments);
         case 'edit_note':
           return await this.editNote(session, call.arguments);
+        case 'create_flashcards':
+          return this.createFlashcards(session, call.arguments);
+        case 'list_flashcards':
+          return this.listFlashcards(session);
         case 'web_search':
           return await this.webSearch(session, call.arguments);
         case 'web_fetch':
@@ -668,6 +707,50 @@ export class ToolExecutor {
       'pencil',
       { path: entry.path, annotationId: first.id },
     );
+  }
+
+  private createFlashcards(session: Session, args: Record<string, unknown>): ToolOutcome {
+    const entry = scopeEntryFor(session, session.originPath);
+    if (!entry) {
+      return fail("This chat's note is no longer shared, so it has no deck to add cards to.", t('tool.cards.noNote'));
+    }
+    const { cards, errors } = parseCardInputs(args.cards);
+    if (cards.length === 0) {
+      return fail(`No valid cards. ${errors.join('; ')}`.trim(), t('tool.cards.invalid'));
+    }
+    const result = this.ctx.flashcards.add(entry.path, cards);
+    const total = this.ctx.flashcards.stats(entry.path).total;
+    const parts = [`Added ${result.added} card(s) to the deck of ${entry.handle}; it now has ${total}.`];
+    if (result.duplicates > 0) {
+      parts.push(`Skipped ${result.duplicates} card(s) whose question is already in the deck.`);
+    }
+    if (result.overflow > 0) {
+      parts.push(`${result.overflow} card(s) not added: the deck is full.`);
+    }
+    if (errors.length > 0) {
+      parts.push(`Ignored: ${errors.join('; ')}.`);
+    }
+    parts.push('The user studies them in the flashcards tab of the sidebar; do not repeat the cards in your answer.');
+    const summary = result.duplicates > 0 ? t('tool.cards.createdSkipped', { count: result.added, skipped: result.duplicates }) : t('tool.cards.created', { count: result.added });
+    return { content: parts.join(' '), isError: result.added === 0, summary, icon: result.added === 0 ? 'circle-alert' : 'layers' };
+  }
+
+  private listFlashcards(session: Session): ToolOutcome {
+    const deck = this.ctx.flashcards.deck(session.originPath);
+    if (!deck || deck.cards.length === 0) {
+      return ok("The deck of this chat's note is empty.", t('tool.cards.listEmpty'), 'layers');
+    }
+    const now = Date.now();
+    const lines = deck.cards.slice(0, 200).map((card, index) => {
+      const status = card.review.last === null ? 'new' : card.review.due <= now ? 'due' : `next in ${Math.max(1, Math.round((card.review.due - now) / 86_400_000))} d`;
+      const history = card.review.last === null ? '' : `, reviewed ${card.review.reps}x in a row, forgotten ${card.review.lapses}x`;
+      const verdict = card.lastVerdict ? `, last check: ${card.lastVerdict}` : '';
+      return `${index + 1}. [${card.kind}] ${shorten(card.front, 160)} (${status}${history}${verdict})`;
+    });
+    if (deck.cards.length > 200) {
+      lines.push(`… and ${deck.cards.length - 200} more.`);
+    }
+    return ok(`Deck of this chat's note (${deck.cards.length} cards):\n${lines.join('\n')}`, t('tool.cards.list', { count: deck.cards.length }), 'layers');
   }
 
   private webOff(session: Session): ToolOutcome | null {

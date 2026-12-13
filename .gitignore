@@ -9,6 +9,7 @@ main.js
 # Obsidian plugin runtime data
 data.json
 sessions/
+flashcards/
 
 # Logs
 *.log

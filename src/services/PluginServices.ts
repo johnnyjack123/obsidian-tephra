@@ -5,6 +5,7 @@ import type { ScopedAgentSettings } from '../settings';
 import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
+import type { FlashcardService } from './FlashcardService';
 import type { ModelCatalog } from './ModelCatalog';
 import type { NoteAccess } from './NoteAccess';
 import type { ReferenceStore } from './ReferenceStore';
@@ -34,6 +35,8 @@ export interface PluginServices {
   references: ReferenceStore;
   /** models.dev lookup of context windows. */
   catalog: ModelCatalog;
+  /** Flashcard decks per note and the explanation check. */
+  flashcards: FlashcardService;
   /** Opens the plugin's settings tab. */
   openSettings: () => void;
   /**

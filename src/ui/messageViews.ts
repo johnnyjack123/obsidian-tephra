@@ -1,4 +1,4 @@
-import { MarkdownRenderer, type Component } from 'obsidian';
+import { MarkdownRenderer, type App, type Component } from 'obsidian';
 import { sanitizeChatMarkdown } from '../core/markdownSafety';
 import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
@@ -17,6 +17,8 @@ export interface MessageRenderContext {
   component: Component;
   /** Statistics of the model calls behind each visible answer. */
   stats: Map<string, CallStats[]>;
+  /** Opens the flashcards tab. */
+  openCards?: () => void;
 }
 
 /**
@@ -77,8 +79,22 @@ export function renderMessage(ctx: MessageRenderContext, message: ChatMessage): 
  * @returns Resolves when rendering finished.
  */
 export async function renderChatMarkdown(ctx: Pick<MessageRenderContext, 'services' | 'session'>, markdown: string, el: HTMLElement, component: Component): Promise<void> {
+  await renderSafeMarkdown(ctx.services.app, markdown, el, ctx.session.originPath, component);
+}
+
+/**
+ * Renders model-written Markdown (chat answers, flashcards) without
+ * anything that could load remote content.
+ *
+ * @param app - The Obsidian app.
+ * @param markdown - Markdown from the model.
+ * @param el - Target element (emptied first).
+ * @param sourcePath - Note that internal links resolve against.
+ * @param component - Owner of rendered children.
+ */
+export async function renderSafeMarkdown(app: App, markdown: string, el: HTMLElement, sourcePath: string, component: Component): Promise<void> {
   el.empty();
-  await MarkdownRenderer.render(ctx.services.app, sanitizeChatMarkdown(markdown), el, ctx.session.originPath, component);
+  await MarkdownRenderer.render(app, sanitizeChatMarkdown(markdown), el, sourcePath, component);
   // Defense in depth: drop anything that could load remote content.
   el.querySelectorAll('img, iframe, video, audio, object, embed, script, link, style').forEach((node) => node.remove());
   el.querySelectorAll('a.external-link').forEach((anchor) => {
@@ -344,6 +360,11 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
     }
   } else if (owned && owned.annotation.kind === 'change' && owned.annotation.status !== 'open') {
     badge(el, owned.annotation.status === 'reverted' ? t('activity.reverted') : t('activity.kept'), 'neutral');
+  }
+  if (message.name === 'create_flashcards' && !message.isError && ctx.openCards) {
+    const openCards = ctx.openCards;
+    const actions = el.createDiv({ cls: 'sa-activity__actions' });
+    button(actions, { icon: 'graduation-cap', label: t('activity.study'), variant: 'secondary', cls: 'sa-btn--small' }, () => openCards());
   }
   if (target) {
     button(el, { icon: 'arrow-up-right', ariaLabel: t('common.showInNote'), variant: 'ghost', cls: 'sa-activity__jump', title: t('common.showInNote') }, () => {

@@ -10,6 +10,7 @@ export type SlashCommandId =
   | 'effort'
   | 'model'
   | 'compact'
+  | 'cards'
   | 'new'
   | 'sessions'
   | 'share'
@@ -44,6 +45,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { id: 'effort', names: ['effort', 'reasoning', 'thinking'], icon: 'brain', description: 'slash.effort', argument: 'off|low|medium|high|default' },
   { id: 'model', names: ['model'], icon: 'cpu', description: 'slash.model', argument: 'name' },
   { id: 'compact', names: ['compact', 'summarize'], icon: 'fold-vertical', description: 'slash.compact' },
+  { id: 'cards', names: ['cards', 'flashcards', 'study', 'learn'], icon: 'layers', description: 'slash.cards' },
   { id: 'new', names: ['new', 'clear'], icon: 'square-pen', description: 'slash.new' },
   { id: 'sessions', names: ['sessions', 'chats', 'history'], icon: 'history', description: 'slash.sessions' },
   { id: 'share', names: ['share', 'add'], icon: 'file-plus-2', description: 'slash.share' },

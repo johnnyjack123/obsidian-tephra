@@ -11,6 +11,7 @@ import { setLanguage, t } from './i18n';
 import { createProvider, readApiKey } from './llm/factory';
 import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
+import { FlashcardService } from './services/FlashcardService';
 import { ModelCatalog } from './services/ModelCatalog';
 import { NoteAccess } from './services/NoteAccess';
 import type { PluginServices } from './services/PluginServices';
@@ -39,6 +40,7 @@ export default class ScopedAgentPlugin extends Plugin {
   private references!: ReferenceStore;
   private web!: WebResearch;
   private catalog!: ModelCatalog;
+  private flashcards!: FlashcardService;
   private runner!: AgentRunner;
 
   /** Wires up services, views, editor extensions and commands. */
@@ -54,6 +56,8 @@ export default class ScopedAgentPlugin extends Plugin {
     this.references = new ReferenceStore();
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(this.app.vault.adapter, `${pluginDir}/models-dev.json`, () => this.config.modelsDev);
+    this.flashcards = new FlashcardService(this.app.vault.adapter, pluginDir, (session) => this.resolveProvider(session));
+    await this.flashcards.load();
     this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references, (path) => this.foreignAccess(path));
     this.runner = new AgentRunner({
       app: this.app,
@@ -62,6 +66,7 @@ export default class ScopedAgentPlugin extends Plugin {
       cursor: this.cursor,
       sessions: this.sessions,
       web: this.web,
+      flashcards: this.flashcards,
       settings: () => this.config,
       providerFor: (session) => this.resolveProvider(session),
       catalog: this.catalog,
@@ -79,6 +84,7 @@ export default class ScopedAgentPlugin extends Plugin {
       bridge: this.bridge,
       references: this.references,
       catalog: this.catalog,
+      flashcards: this.flashcards,
       openSettings: () => this.openSettings(),
       webStatus: (session) => this.webStatus(session),
     };
@@ -169,6 +175,7 @@ export default class ScopedAgentPlugin extends Plugin {
           this.sessions.handleRename(oldPath, file.path);
           this.cursor.rename(oldPath, file.path);
           this.references.rename(oldPath, file.path);
+          this.flashcards.rename(oldPath, file.path);
           this.bridge.refreshAll();
         }
       }),
@@ -177,6 +184,8 @@ export default class ScopedAgentPlugin extends Plugin {
       this.app.vault.on('delete', (file) => {
         if (file instanceof TFile) {
           this.sessions.handleDelete(file.path);
+          // Cards are derived from the note's content: they go with it, like its chats' copies of it.
+          void this.flashcards.deleteDeck(file.path);
         }
       }),
     );
@@ -194,6 +203,7 @@ export default class ScopedAgentPlugin extends Plugin {
       this.runner.stop(session.id);
     }
     void this.sessions.flush();
+    void this.flashcards.flush();
   }
 
   private async saveSettings(): Promise<void> {
@@ -236,7 +246,7 @@ export default class ScopedAgentPlugin extends Plugin {
     return this.web.problem();
   }
 
-  private resolveProvider(session: Session): ProviderResolution {
+  private resolveProvider(session: Session | null): ProviderResolution {
     const profile = this.profileFor(session);
     if (!profile) {
       return { ok: false, message: t('provider.noProfile') };

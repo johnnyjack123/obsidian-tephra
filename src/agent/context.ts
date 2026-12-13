@@ -1,3 +1,4 @@
+import type { DeckStats } from '../core/flashcards';
 import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
 import { contentHash, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
@@ -50,9 +51,10 @@ const MAX_LISTED_SECTIONS = 6;
  * @param notes - Note reader.
  * @param settings - Current settings.
  * @param web - Web research state.
+ * @param cards - Size of the flashcard deck of the session's note.
  * @returns The context block and the attached notes.
  */
-export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState): Promise<TurnContext> {
+export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState, cards?: DeckStats): Promise<TurnContext> {
   const lastUserAt = [...session.messages].reverse().find((m) => m.role === 'user')?.createdAt ?? 0;
   const modeLine = `Mode: ${describeMode(session.mode)}`;
   const changed = session.announcedMode && session.announcedMode !== session.mode ? ` - changed from "${session.announcedMode}" since your last turn` : '';
@@ -107,7 +109,11 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
     }
   }
 
-  const lines: string[] = ['<context>', modeLine + changed, webLine, 'Shared notes:'];
+  const lines: string[] = ['<context>', modeLine + changed, webLine];
+  if (cards && cards.total > 0) {
+    lines.push(`Flashcards of this note: ${cards.total} (${cards.due} due)`);
+  }
+  lines.push('Shared notes:');
   for (const info of infos) {
     lines.push(describeNote(session, info, settings));
   }
