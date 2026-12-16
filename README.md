@@ -7,14 +7,16 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 ## Funktionen
 
 - **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
+- **Alle Chats im Überblick:** Der Knopf links oben (oder „Alle Chats …“ im ⋯-Menü) zeigt die Chats aller Notizen, nach Tagen gruppiert und durchsuchbar. Jeder Eintrag zeigt Notiz, erste Frage, Modus, Anzahl der Nachrichten und bisherige Kosten. Ein Klick öffnet den Chat und springt zur Notiz. Ist sie schon in einem Tab offen, wird dieser Tab nach vorn geholt. Rechtsklick bietet „Löschen“.
 - **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
 - **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
 - **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
-- **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, zeigt der Editor oben einen Hinweis mit dem Namen dieses Chats und Schaltflächen zum Öffnen oder Entziehen. Arbeitet der Agent gerade, steht das ebenfalls dort.
+- **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, steht in der Seitenleiste unter dem Kopf eine kompakte Zeile mit dem Namen dieses Chats. Daneben sind Knöpfe zum Öffnen und Entziehen. Arbeitet der Agent gerade, ist die Zeile hervorgehoben. Die Notiz selbst bleibt frei von Hinweisen.
 - **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/suggest`, `/edit`):
   - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
   - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen.
   - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
+  - In beiden schreibenden Modi kann der Agent auch eine **leere Notiz füllen** oder neuen Text **ans Ende anhängen**, z. B. die Ergebnisse einer Recherche.
 - **Inline-Kommentare:** Kommentare erscheinen als Markierung mit Kennung (z. B. `c3`). Ein Klick klappt sie auf, dort kannst du sie erledigen, löschen oder beantworten. In der Datei stehen sie nicht.
 - **Textstellen markieren und fragen:**
   - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
@@ -26,6 +28,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Antworten erscheinen, während sie entstehen.
   - Formeln werden mit MathJax gerendert.
   - Unter jeder Antwort stehen die Ausgabegeschwindigkeit (tok/s), die Prefill-Zeit und der Anteil der Cache-Treffer. Aufgeklappt zeigt eine Tabelle die Werte für jeden einzelnen Modellaufruf.
+  - **Anbieter und Kosten:** Unter jeder Antwort steht außerdem, über welchen Anbieter das Modell lief (bei OpenRouter z. B. „über Google“) und was die Antwort gekostet hat. Auch bei ausgeschalteter Statistik bleibt diese Zeile sichtbar. Die Kosten des ganzen Chats stehen im Eingabefeld neben dem Kontextring.
+    - Bei OpenRouter kommen Preis und Anbieter direkt vom Server. Das Plugin fragt kurz nach der Antwort zusätzlich `/generation` ab und übernimmt den endgültigen Preis.
+    - Bei anderen Anbietern schätzt das Plugin den Preis aus den Listenpreisen der Modellliste des Endpunkts bzw. von models.dev. GeschÃ¤tzte Preise erkennst du an einer Tilde (`~0,012 $`). Lokale Server bekommen keinen Preis.
 - **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, OpenRouter und Anthropic über ihre Modelllisten). Meldet der Server nichts (z. B. OpenAI, Mistral, Groq), schlägt das Plugin bei [models.dev](https://models.dev) nach. Du kannst die Größe auch im Profil eintragen.
   - Für models.dev lädt das Plugin die ganze öffentliche Liste (etwa 7 MB, wöchentlich neu) und sucht lokal darin. Welches Modell du nutzt, erfährt models.dev also nicht.
   - Lokale Server werden nie nachgeschlagen, denn ihr Fenster ist das, womit sie gestartet wurden.
@@ -44,7 +49,13 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - **Wiederholung nach Abständen:** Du bewertest jede Karte mit Nochmal, Schwer, Gut oder Leicht (Tasten 1 bis 4). Danach kommt sie in Minuten, Tagen oder Wochen wieder. Bei Erklärkarten ist die Bewertung vorgeschlagen, die zur Prüfung passt.
   - **Gespeichert zur Notiz:** Jede Notiz hat ihren eigenen Stapel. Er liegt im Plugin-Ordner, nicht in der Datei, zieht beim Umbenennen mit und bleibt auch ohne Chat erhalten. Doppelte Fragen legt der Agent nicht an.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
-- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile sind möglich, die Wahl gilt pro Sitzung (`/model`).
+- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile (Endpunkte) sind möglich.
+- **Modellauswahl im Chat:** Die Modell-Pill im Eingabefeld (oder `/model`) öffnet eine Suche über alle Modelle des Endpunkts. Bei OpenRouter sind das mehrere Hundert, jeweils mit Kontextgröße und Preis pro 1 Mio. Tokens.
+  - Oben stehen die **zuletzt genutzten Modelle** aller Endpunkte. Das Plugin merkt sich die letzten acht.
+  - Über die Chips oben wechselst du den Endpunkt. Eine nicht gelistete Modell-ID kannst du direkt eintippen und verwenden.
+  - Modelle ohne Werkzeugunterstützung blendet die Suche aus, außer das Profil nutzt „JSON im Text“.
+  - Die Wahl gilt pro Chat. Das Modell im Profil bleibt der Standard für neue Chats.
+  - Die Liste wird beim Öffnen geladen und 30 Minuten zwischengespeichert. Gesendet wird dabei nur dein API-Schlüssel an den gewählten Endpunkt.
 
 ## Slash-Befehle
 
@@ -55,7 +66,7 @@ Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der
 | `/feedback`, `/suggest`, `/edit` | Modus wechseln |
 | `/web [on\|off]` | Webrecherche umschalten |
 | `/effort [off\|low\|medium\|high\|default]` | Denkaufwand für diesen Chat |
-| `/model [Name]` | Modellprofil wählen |
+| `/model [Name]` | Modell wählen (ohne Namen öffnet sich die Suche) |
 | `/compact` | Unterhaltung zusammenfassen, um Kontext freizumachen |
 | `/cards` | Lernkarten dieser Notiz öffnen |
 | `/new`, `/sessions` | Neuer Chat bzw. anderer Chat dieser Notiz |
@@ -154,7 +165,7 @@ Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` fü
 | Strata | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | Kontextgröße, Token-Zahlen und Zeiten meldet Strata selbst. Eine Websuche bietet die Strata-API nicht; die Recherche übernimmt das Plugin. |
 | llama.cpp | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | `llama-server` mit `--jinja` starten, damit native Werkzeugaufrufe gehen. Unterstützt das Modell keine Werkzeuge, im Profil „JSON im Text“ wählen. |
 | Anthropic | Anthropic | `https://api.anthropic.com` | Standardmodell `claude-opus-5-5`, Denkaufwand „Mittel“. API-Schlüssel im Schlüsselbund anlegen. |
-| OpenRouter | OpenAI-kompatibel | `https://openrouter.ai/api/v1` | Schlüssel und Modell (z. B. `anbieter/modell`) eintragen. |
+| OpenRouter | OpenAI-kompatibel | `https://openrouter.ai/api/v1` | Schlüssel und Standardmodell (z. B. `anbieter/modell`) eintragen. Weitere Modelle wählst du im Chat über die Modell-Pill. |
 | LM Studio, Ollama, … | OpenAI-kompatibel | Endpunkt des Servers mit `/v1` | Profil „OpenAI-kompatibel“ hinzufügen. |
 
 **Ersatzmodell bei Ablehnung (Anthropic):** Im Anthropic-Profil ist „Ersatzmodell bei Ablehnung“ eingeschaltet. Lehnt das Modell eine Anfrage aus Sicherheitsgründen ab, beantwortet die API sie automatisch mit einem passenden Ersatzmodell. Das funktioniert nur mit `api.anthropic.com`. Du kannst es im Profil ausschalten.

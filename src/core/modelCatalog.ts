@@ -1,12 +1,18 @@
 /**
- * Lookup of model limits in the public models.dev catalog, for servers that
- * do not report their context window themselves (OpenAI, Mistral, Groq, ...).
+ * Lookup of model limits and list prices in the public models.dev catalog,
+ * for servers that do not report their context window themselves (OpenAI,
+ * Mistral, Groq, ...) and for estimating what a call cost.
  * The whole catalog is downloaded and searched locally, so the request never
  * reveals which model is used. No Obsidian dependency.
  */
 
+import type { ModelPrices } from './models';
+
 /** Where the catalog is downloaded from. */
 export const MODELS_DEV_URL = 'https://models.dev/api.json';
+
+/** Version of the compact format; caches of another version are fetched again. */
+export const CATALOG_VERSION = 2;
 
 /** Limits of one model, in tokens. */
 export interface CatalogLimits {
@@ -14,6 +20,8 @@ export interface CatalogLimits {
   window: number;
   /** Maximum output tokens, if listed. */
   output: number | null;
+  /** List prices per million tokens, if listed. */
+  prices?: ModelPrices | null;
 }
 
 /** The catalog reduced to what the plugin needs. Model keys are lower case. */
@@ -51,8 +59,23 @@ function positive(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
 
+function price(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** Reads a models.dev `cost` object (US dollars per million tokens). */
+function pricesOf(cost: unknown): ModelPrices | null {
+  if (typeof cost !== 'object' || cost === null) {
+    return null;
+  }
+  const record = cost as Record<string, unknown>;
+  const input = price(record.input);
+  const output = price(record.output);
+  return input !== null && output !== null ? { input, output, cacheRead: price(record.cache_read), cacheWrite: price(record.cache_write) } : null;
+}
+
 /**
- * Reduces the raw models.dev `api.json` to providers, API hosts and limits.
+ * Reduces the raw models.dev `api.json` to providers, API hosts, limits and prices.
  * Malformed entries are skipped.
  *
  * @param raw - Parsed `api.json`.
@@ -71,10 +94,11 @@ export function compactCatalog(raw: unknown): CompactCatalog {
     const models: CompactCatalog['providers'][string]['models'] = {};
     if (typeof provider.models === 'object' && provider.models !== null) {
       for (const [modelId, entry] of Object.entries(provider.models as Record<string, unknown>)) {
-        const limit = (entry as { limit?: Record<string, unknown> } | null)?.limit;
+        const record = entry as { limit?: Record<string, unknown>; cost?: unknown } | null;
+        const limit = record?.limit;
         const window = positive(limit?.input) ?? positive(limit?.context);
         if (window) {
-          models[modelId.toLowerCase()] = { id: modelId, window, output: positive(limit?.output) };
+          models[modelId.toLowerCase()] = { id: modelId, window, output: positive(limit?.output), prices: pricesOf(record?.cost) };
         }
       }
     }
@@ -132,7 +156,7 @@ export function lookupModel(catalog: CompactCatalog, baseUrl: string, model: str
     for (const variant of variants) {
       const found = provider.models[variant];
       if (found) {
-        return { provider: providerId, model: found.id, window: found.window, output: found.output };
+        return { provider: providerId, model: found.id, window: found.window, output: found.output, prices: found.prices ?? null };
       }
     }
   }
@@ -143,14 +167,14 @@ export function lookupModel(catalog: CompactCatalog, baseUrl: string, model: str
   const original = vendor ? catalog.providers[vendor] : undefined;
   const fromVendor = original ? bare.map((c) => original.models[c]).find((entry) => entry !== undefined) : undefined;
   if (vendor && fromVendor) {
-    return { provider: vendor, model: fromVendor.id, window: fromVendor.window, output: fromVendor.output };
+    return { provider: vendor, model: fromVendor.id, window: fromVendor.window, output: fromVendor.output, prices: fromVendor.prices ?? null };
   }
   for (const candidates of [variants, bare]) {
     const matches: CatalogMatch[] = [];
     for (const [providerId, provider] of entries) {
       const found = candidates.map((c) => provider.models[c]).find((entry) => entry !== undefined);
       if (found) {
-        matches.push({ provider: providerId, model: found.id, window: found.window, output: found.output });
+        matches.push({ provider: providerId, model: found.id, window: found.window, output: found.output, prices: found.prices ?? null });
       }
     }
     if (matches.length > 0) {

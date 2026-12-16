@@ -55,7 +55,7 @@ test('buffered calls report no speed or prefill', () => {
 
 test('llama.cpp timings fill in missing usage fields', () => {
   const usage = readUsage(null, { prompt_n: 200, cache_n: 1800, prompt_ms: 300, predicted_n: 64, predicted_ms: 1000, predicted_per_second: 64 });
-  assert.deepEqual(usage, { inputTokens: 2000, cachedTokens: 1800, outputTokens: 64, prefillMs: 300, generationMs: 1000, tokensPerSecond: 64 });
+  assert.deepEqual(usage, { inputTokens: 2000, cachedTokens: 1800, outputTokens: 64, prefillMs: 300, generationMs: 1000, tokensPerSecond: 64, cost: null });
   const openai = readUsage({ prompt_tokens: 500, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 400 } }, null);
   assert.equal(openai.cachedTokens, 400);
   assert.equal(openai.inputTokens, 500);

@@ -1,4 +1,5 @@
 import { looksLikeContextOverflow } from '../core/compaction';
+import { parseOpenAiModels, type ModelInfo } from '../core/models';
 import { newId } from '../core/session';
 import { t } from '../i18n';
 import { effectiveEffort, type ProviderProfile } from '../settings';
@@ -8,7 +9,7 @@ import { BUFFERED_HEADER, joinUrl, obsidianFetch } from './http';
 import { ChatCompletionAccumulator, visibleStreamText } from './openaiStream';
 import { readSse } from './sse';
 import { createStreamingFetch, type FetchLike } from './transport';
-import { buildStats, isAbortError, LlmError, type LlmProvider, type LlmRequest, type LlmResult, type StopKind } from './types';
+import { buildStats, isAbortError, LlmError, type GenerationInfo, type LlmProvider, type LlmRequest, type LlmResult, type StopKind } from './types';
 
 interface OpenAIToolCall {
   id?: string;
@@ -24,6 +25,9 @@ interface OpenAIMessage {
 }
 
 const DISCOVERY_TIMEOUT_MS = 5000;
+
+/** OpenRouter's list has hundreds of entries: give it more time. */
+const MODEL_LIST_TIMEOUT_MS = 20000;
 
 /**
  * Talks to any server with an OpenAI-compatible `/chat/completions` endpoint:
@@ -191,8 +195,12 @@ export class OpenAICompatibleProvider implements LlmProvider {
       serverTokensPerSecond: usage.tokensPerSecond,
       streamed,
     });
+    stats.cost = usage.cost;
+    stats.provider = accumulator.provider;
+    stats.model = accumulator.model;
     const contextTokens = usage.inputTokens !== null ? usage.inputTokens + (usage.outputTokens ?? 0) : null;
-    return { text, toolCalls, stop, stats, contextTokens };
+    const generationId = accumulator.id && /^gen-[0-9A-Za-z-]+$/.test(accumulator.id) ? accumulator.id : undefined;
+    return { text, toolCalls, stop, stats, contextTokens, generationId };
   }
 
   /**
@@ -213,6 +221,52 @@ export class OpenAICompatibleProvider implements LlmProvider {
     const wanted = this.profile.model.trim();
     const entry = (wanted ? list.find((model) => model.id === wanted) : undefined) ?? (list.length === 1 || !wanted ? list[0] : undefined);
     return entry ? pickNumber(entry, ['context_length', 'max_context_length', 'max_model_len', 'meta.n_ctx', 'top_provider.context_length', 'limit.context']) : null;
+  }
+
+  /**
+   * Lists the models of the endpoint (`GET /models`).
+   *
+   * @returns The models, with names, context sizes and prices where the server lists them.
+   * @throws {LlmError} When the server cannot be reached or answers with an error.
+   */
+  async listModels(): Promise<ModelInfo[]> {
+    let response: Response | null;
+    try {
+      response = await withTimeout(obsidianFetch(joinUrl(this.profile.baseUrl, '/models'), { method: 'GET', headers: this.headers() }), MODEL_LIST_TIMEOUT_MS);
+    } catch (error) {
+      throw new LlmError(t('llm.noConnection', { url: this.profile.baseUrl }), error);
+    }
+    if (!response) {
+      throw new LlmError(t('llm.noConnection', { url: this.profile.baseUrl }));
+    }
+    if (response.status >= 400) {
+      throw httpError(response.status, await response.text().catch(() => ''));
+    }
+    try {
+      return parseOpenAiModels(await response.json());
+    } catch (error) {
+      throw new LlmError(t('llm.invalidResponse'), error);
+    }
+  }
+
+  /**
+   * Asks OpenRouter for the price and upstream provider of a generation.
+   *
+   * @param id - Generation id (`gen-â€¦`).
+   * @returns Price and provider, or `null` for other servers or while unknown.
+   */
+  async generationInfo(id: string): Promise<GenerationInfo | null> {
+    if (!/openrouter\.ai/i.test(this.profile.baseUrl) || !/^gen-[0-9A-Za-z-]+$/.test(id)) {
+      return null;
+    }
+    const raw = await this.getJson(`${joinUrl(this.profile.baseUrl, '/generation')}?id=${encodeURIComponent(id)}`);
+    const data = typeof raw === 'object' && raw !== null ? (raw as { data?: Record<string, unknown> }).data : undefined;
+    if (!data) {
+      return null;
+    }
+    const cost = typeof data.total_cost === 'number' && Number.isFinite(data.total_cost) ? data.total_cost : null;
+    const provider = typeof data.provider_name === 'string' && data.provider_name ? data.provider_name : null;
+    return cost === null && provider === null ? null : { cost, provider };
   }
 
   private async post(body: Record<string, unknown>, stream: boolean, signal: AbortSignal | undefined): Promise<Response> {

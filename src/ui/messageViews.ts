@@ -1,8 +1,9 @@
 import { MarkdownRenderer, type App, type Component } from 'obsidian';
 import { sanitizeChatMarkdown } from '../core/markdownSafety';
+import { summarizeCost } from '../core/models';
 import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
-import { formatDuration, formatNumber, formatTokens, t } from '../i18n';
+import { formatCost, formatDuration, formatNumber, formatTokens, t } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
 import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, PartialRead, ResearchItem, Session, SummaryMessage, ToolMessage, UserMessage, WebLink } from '../types';
 import { badge, button, formatTime, icon, noteTitle } from './dom';
@@ -33,7 +34,7 @@ export function messageKey(ctx: MessageRenderContext, message: ChatMessage): str
     case 'user':
       return `u:${message.text.length}`;
     case 'assistant':
-      return `a:${message.text.length}:${message.research?.length ?? 0}:${message.partialReads?.length ?? 0}:${ctx.services.settings().showStats ? ctx.stats.get(message.id)?.length ?? 0 : '-'}`;
+      return `a:${message.text.length}:${message.research?.length ?? 0}:${message.partialReads?.length ?? 0}:${ctx.services.settings().showStats ? 's' : '-'}:${costKey(ctx.stats.get(message.id))}`;
     case 'tool':
       return `t:${message.summary}:${message.isError}:${toolState(ctx, message)}`;
     case 'event':
@@ -162,8 +163,8 @@ function renderAssistant(ctx: MessageRenderContext, message: AssistantMessage): 
       renderPartialReads(el, message.partialReads);
     }
     const calls = ctx.stats.get(message.id);
-    if (ctx.services.settings().showStats && calls && calls.length > 0) {
-      renderStats(el, calls);
+    if (calls && calls.length > 0) {
+      renderStats(el, calls, ctx.services.settings().showStats);
     }
   }
   return el;
@@ -266,15 +267,46 @@ export function renderLinks(parent: HTMLElement, links: WebLink[]): void {
   }
 }
 
-function renderStats(parent: HTMLElement, calls: CallStats[]): void {
-  const summary = summarizeStats(calls);
-  const details = parent.createEl('details', { cls: 'sa-stats' });
-  const line = details.createEl('summary', { cls: 'sa-stats__summary', attr: { 'aria-label': t('stats.aria') } });
+/** Changes when the price or provider of an answer's calls changes (they may arrive after the answer). */
+function costKey(calls: CallStats[] | undefined): string {
+  if (!calls || calls.length === 0) {
+    return '0';
+  }
+  const cost = summarizeCost(calls);
+  return `${calls.length}:${cost.total.toFixed(6)}:${cost.estimated}:${calls.map((stats) => stats.provider ?? '').join(',')}`;
+}
+
+/**
+ * Footer under an answer: provider and price always (when known), token
+ * speed, prefill, cache and a per-call table only when statistics are on.
+ */
+function renderStats(parent: HTMLElement, calls: CallStats[], detailed: boolean): void {
+  const cost = summarizeCost(calls);
+  const providers = [...new Set(calls.map((stats) => stats.provider).filter((name): name is string => !!name))];
+  const models = [...new Set(calls.map((stats) => stats.model).filter((name): name is string => !!name))];
+  if (!detailed && providers.length === 0 && cost.priced === 0) {
+    return;
+  }
+  const details = parent.createEl(detailed ? 'details' : 'div', { cls: `sa-stats${detailed ? '' : ' is-plain'}` });
+  const line = details.createEl(detailed ? 'summary' : 'div', { cls: 'sa-stats__summary' });
+  if (detailed) {
+    line.setAttr('aria-label', t('stats.aria'));
+  }
   const part = (iconName: string, text: string, title: string): void => {
     const span = line.createSpan({ cls: 'sa-stats__part', attr: { title } });
     icon(span, iconName, 'sa-stats__icon');
     span.createSpan({ text });
   };
+  if (providers.length > 0) {
+    part('server', t('stats.via', { provider: providers.join(', ') }), models.length > 0 ? t('stats.viaTitle', { model: models.join(', ') }) : t('stats.viaTitleNoModel'));
+  }
+  if (cost.priced > 0) {
+    part('coins', `${cost.estimated ? '~' : ''}${formatCost(cost.total)}`, cost.estimated ? t('stats.costEstimated') : t('stats.costTitle'));
+  }
+  if (!detailed) {
+    return;
+  }
+  const summary = summarizeStats(calls);
   if (summary.tokensPerSecond !== null) {
     part('gauge', t('stats.tps', { value: formatNumber(summary.tokensPerSecond, 1) }), t('stats.tpsTitle'));
   }
@@ -293,7 +325,12 @@ function renderStats(parent: HTMLElement, calls: CallStats[]): void {
 
   const table = details.createEl('table', { cls: 'sa-stats__table' });
   const head = table.createEl('thead').createEl('tr');
-  for (const label of [t('stats.col.call'), t('stats.col.input'), t('stats.col.cached'), t('stats.col.output'), t('stats.col.prefill'), t('stats.col.speed'), t('stats.col.total')]) {
+  const priced = cost.priced > 0;
+  const columns = [t('stats.col.call'), t('stats.col.input'), t('stats.col.cached'), t('stats.col.output'), t('stats.col.prefill'), t('stats.col.speed'), t('stats.col.total')];
+  if (priced) {
+    columns.push(t('stats.col.cost'));
+  }
+  for (const label of columns) {
     head.createEl('th', { text: label, attr: { scope: 'col' } });
   }
   const body = table.createEl('tbody');
@@ -308,6 +345,9 @@ function renderStats(parent: HTMLElement, calls: CallStats[]): void {
     row.createEl('td', { text: prefill });
     row.createEl('td', { text: stats.tokensPerSecond !== null ? formatNumber(stats.tokensPerSecond, 1) : dash });
     row.createEl('td', { text: formatDuration(stats.durationMs) });
+    if (priced) {
+      row.createEl('td', { text: typeof stats.cost === 'number' ? `${stats.costEstimated ? '~' : ''}${formatCost(stats.cost)}` : dash });
+    }
   });
   if (calls.some((stats) => stats.prefillSource === 'ttft')) {
     details.createDiv({ cls: 'sa-stats__note', text: t('stats.ttftNote') });

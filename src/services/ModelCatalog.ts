@@ -1,5 +1,5 @@
 import { requestUrl, type DataAdapter } from 'obsidian';
-import { compactCatalog, lookupModel, MODELS_DEV_URL, type CatalogMatch, type CompactCatalog } from '../core/modelCatalog';
+import { CATALOG_VERSION, compactCatalog, lookupModel, MODELS_DEV_URL, type CatalogMatch, type CompactCatalog } from '../core/modelCatalog';
 import { isLocalUrl } from '../core/web';
 import type { ProviderProfile } from '../settings';
 
@@ -11,11 +11,12 @@ const RETRY_AFTER_MS = 10 * 60 * 1000;
 
 interface CacheFile extends CompactCatalog {
   fetchedAt: number;
+  version?: number;
 }
 
 /**
- * Model limits from models.dev for profiles whose server does not report
- * its context window. The catalog is downloaded as a whole (no model name
+ * Model limits and list prices from models.dev, for profiles whose server
+ * does not report its context window and for estimating what calls cost. The catalog is downloaded as a whole (no model name
  * leaves the device), reduced and cached in the plugin folder for a week.
  * Local servers are never looked up: their window is whatever they were
  * started with, not the model's maximum.
@@ -71,7 +72,8 @@ export class ModelCatalog {
         const cached = JSON.parse(await this.adapter.read(this.cachePath)) as Partial<CacheFile>;
         if (typeof cached.fetchedAt === 'number' && typeof cached.providers === 'object' && cached.providers !== null) {
           const catalog: CompactCatalog = { providers: cached.providers };
-          if (Date.now() - cached.fetchedAt < MAX_AGE_MS) {
+          // Caches written before prices were kept are replaced right away.
+          if (cached.version === CATALOG_VERSION && Date.now() - cached.fetchedAt < MAX_AGE_MS) {
             return catalog;
           }
           stale = catalog;
@@ -87,7 +89,7 @@ export class ModelCatalog {
       const response = await requestUrl({ url: MODELS_DEV_URL, method: 'GET', throw: false });
       if (response.status === 200) {
         const catalog = compactCatalog(response.json);
-        const file: CacheFile = { fetchedAt: Date.now(), ...catalog };
+        const file: CacheFile = { fetchedAt: Date.now(), version: CATALOG_VERSION, ...catalog };
         await this.adapter.write(this.cachePath, JSON.stringify(file)).catch((error: unknown) => console.warn('[scoped-agent] Could not cache the models.dev catalog', error));
         return catalog;
       }

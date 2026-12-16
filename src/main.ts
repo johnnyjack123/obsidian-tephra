@@ -1,9 +1,9 @@
 import { getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, type Editor } from 'obsidian';
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
 import { createAnchor } from './core/anchor';
-import { grantAccess, newId, revokeAccess, scopeEntryFor } from './core/session';
+import { changesRecents, rememberModel, splitModelName } from './core/models';
+import { grantAccess, newId } from './core/session';
 import { shorten } from './core/text';
-import type { ForeignAccess } from './editor/accessPanel';
 import { EditorBridge } from './editor/EditorBridge';
 import { buildEditorExtension, pathOf } from './editor/extension';
 import type { EditorActions } from './editor/widgets';
@@ -13,6 +13,7 @@ import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
 import { FlashcardService } from './services/FlashcardService';
 import { ModelCatalog } from './services/ModelCatalog';
+import { ModelLists } from './services/ModelLists';
 import { NoteAccess } from './services/NoteAccess';
 import type { PluginServices } from './services/PluginServices';
 import { ReferenceStore } from './services/ReferenceStore';
@@ -40,6 +41,7 @@ export default class ScopedAgentPlugin extends Plugin {
   private references!: ReferenceStore;
   private web!: WebResearch;
   private catalog!: ModelCatalog;
+  private modelLists!: ModelLists;
   private flashcards!: FlashcardService;
   private runner!: AgentRunner;
 
@@ -56,9 +58,10 @@ export default class ScopedAgentPlugin extends Plugin {
     this.references = new ReferenceStore();
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(this.app.vault.adapter, `${pluginDir}/models-dev.json`, () => this.config.modelsDev);
+    this.modelLists = new ModelLists((profile) => createProvider(this.app, profile, false));
     this.flashcards = new FlashcardService(this.app.vault.adapter, pluginDir, (session) => this.resolveProvider(session));
     await this.flashcards.load();
-    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references, (path) => this.foreignAccess(path));
+    this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references);
     this.runner = new AgentRunner({
       app: this.app,
       notes: this.notes,
@@ -70,6 +73,7 @@ export default class ScopedAgentPlugin extends Plugin {
       settings: () => this.config,
       providerFor: (session) => this.resolveProvider(session),
       catalog: this.catalog,
+      models: this.modelLists,
     });
 
     const services: PluginServices = {
@@ -84,7 +88,9 @@ export default class ScopedAgentPlugin extends Plugin {
       bridge: this.bridge,
       references: this.references,
       catalog: this.catalog,
+      models: this.modelLists,
       flashcards: this.flashcards,
+      rememberModel: (profileId, model) => this.rememberModel(profileId, model),
       openSettings: () => this.openSettings(),
       webStatus: (session) => this.webStatus(session),
     };
@@ -107,21 +113,6 @@ export default class ScopedAgentPlugin extends Plugin {
             const path = pathOf(view);
             if (path) {
               void this.attachPassage(path, view.state.doc.toString(), from, to);
-            }
-          },
-        },
-        {
-          openSession: (sessionId) => {
-            void this.activateView().then((view) => view?.showSession(sessionId));
-          },
-          revoke: (sessionId, view) => {
-            const path = pathOf(view);
-            const session = this.sessions.get(sessionId);
-            if (path && session && revokeAccess(session, path)) {
-              const title = path.split('/').pop()?.replace(/\.md$/, '') ?? path;
-              session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: t('event.revoked', { title }), tone: 'info' });
-              this.sessions.touch(session);
-              this.bridge.refreshAll();
             }
           },
         },
@@ -158,7 +149,7 @@ export default class ScopedAgentPlugin extends Plugin {
       }),
     );
     this.registerEvent(this.sessions.onSessionsChanged(() => this.bridge.refreshAll()));
-    // Redraw editors only when a session's scope changed (access banner, "Ask" button), not on every message.
+    // Redraw editors only when a session's scope changed ("Ask" button), not on every message.
     const scopes = new Map<string, string>();
     this.registerEvent(
       this.sessions.onSessionChanged((session) => {
@@ -217,20 +208,29 @@ export default class ScopedAgentPlugin extends Plugin {
     setting?.openTabById(this.manifest.id);
   }
 
-  /** Sessions of other notes that can access a note, for the banner at the top of the editor. */
-  private foreignAccess(path: string): ForeignAccess[] {
-    return this.sessions.foreignAccess(path).map((session) => ({
-      sessionId: session.id,
-      title: session.title,
-      originTitle: session.originPath.split('/').pop()?.replace(/\.md$/, '') ?? session.originPath,
-      source: scopeEntryFor(session, path)?.source ?? 'user',
-      running: this.runner.isRunning(session.id),
-    }));
-  }
-
+  /** The session's profile, with the model chosen in the chat instead of the profile's own. */
   private profileFor(session: Session | null): ProviderProfile | undefined {
     const config = this.config;
-    return config.profiles.find((p) => p.id === session?.profileId) ?? config.profiles.find((p) => p.id === config.defaultProfileId) ?? config.profiles[0];
+    const profile = config.profiles.find((p) => p.id === session?.profileId) ?? config.profiles.find((p) => p.id === config.defaultProfileId) ?? config.profiles[0];
+    const model = session?.model?.trim();
+    return profile && model ? { ...profile, model } : profile;
+  }
+
+  /** Puts a model at the top of the recently used list, saving only when the list changes visibly. */
+  private rememberModel(profileId: string, model: string): void {
+    const profile = this.config.profiles.find((p) => p.id === profileId);
+    if (!profile) {
+      return;
+    }
+    const id = model.trim();
+    const listed = this.modelLists.find(profile, id);
+    const name = listed?.name ?? (id ? splitModelName(id).name : profile.name);
+    const entry = { profileId, model: id, name, usedAt: Date.now() };
+    const changed = changesRecents(this.config.recentModels, entry);
+    this.config.recentModels = rememberModel(this.config.recentModels, entry);
+    if (changed) {
+      void this.saveData(this.config);
+    }
   }
 
   /** Whether a profile uses Anthropic's server-side web tools instead of the plugin's own. */

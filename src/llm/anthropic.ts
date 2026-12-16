@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { looksLikeContextOverflow } from '../core/compaction';
+import { parseAnthropicModels, type ModelInfo } from '../core/models';
 import { t } from '../i18n';
 import { effectiveEffort, type ProviderProfile } from '../settings';
 import type { ToolCall } from '../types';
@@ -252,6 +253,8 @@ export class AnthropicProvider implements LlmProvider {
       outputTokens: usage.output_tokens,
       streamed,
     });
+    // With refusal fallbacks the answer may come from another model than the one requested.
+    stats.model = typeof response.model === 'string' ? response.model : null;
 
     // A refusal or the token limit can cut a tool call off mid-input: never run
     // those, and do not replay the raw turn, which would contain an unanswered call.
@@ -285,6 +288,27 @@ export class AnthropicProvider implements LlmProvider {
       return typeof info.max_input_tokens === 'number' && info.max_input_tokens > 0 ? info.max_input_tokens : null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Lists the models of the Models API.
+   *
+   * @returns Active and deprecated models, newest first as the API returns them.
+   * @throws {LlmError} When the list cannot be loaded.
+   */
+  async listModels(): Promise<ModelInfo[]> {
+    try {
+      const items: unknown[] = [];
+      for await (const model of this.client.models.list({ limit: 100 })) {
+        items.push(model);
+        if (items.length >= 1000) {
+          break;
+        }
+      }
+      return parseAnthropicModels(items);
+    } catch (error) {
+      throw new LlmError(error instanceof Error && error.message ? error.message : t('llm.invalidResponse'), error);
     }
   }
 

@@ -1,18 +1,20 @@
 import { Component, ItemView, MarkdownView, Menu, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { LiveTurn } from '../agent/AgentRunner';
 import { createAnchor } from '../core/anchor';
+import { searchModels, splitModelName, summarizeCost } from '../core/models';
 import { MAX_REFERENCES } from '../core/references';
 import { grantAccess, newId, revokeAccess, scopeEntryFor } from '../core/session';
 import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
-import { formatNumber, formatTokens, t, type MessageKey } from '../i18n';
+import { formatCost, formatNumber, formatTokens, t, type MessageKey } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
-import type { Annotation, EffortSetting, PassageReference, Session, SessionMode } from '../types';
-import { badge, button, icon, noteTitle } from './dom';
+import type { Annotation, CallStats, EffortSetting, PassageReference, Session, SessionMode } from '../types';
+import { badge, button, formatTime, icon, noteTitle } from './dom';
 import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
 import { FlashcardPanel } from './FlashcardPanel';
 import { ConfirmModal, NotePickerModal } from './modals';
+import { ModelPickerModal } from './ModelPicker';
 import { describeCommand, displayName, findCommand, matchCommands, parseEffort, parseSlash, type SlashCommand, type SlashCommandId } from './slashCommands';
 
 /** View type id of the chat sidebar. */
@@ -69,7 +71,8 @@ function modeInfo(mode: SessionMode): ModeInfo {
  * The chat sidebar. It always shows the session of the note that is
  * currently open (unless pinned), lets the user manage what the agent may
  * access, and lists all annotations of the session. Session actions live in
- * slash commands and the composer pills instead of a toolbar.
+ * slash commands and the composer pills instead of a toolbar. An overview
+ * lists the chats of all notes; opening one also opens its note.
  */
 export class ChatView extends ItemView {
   private notePath: string | null = null;
@@ -80,10 +83,16 @@ export class ChatView extends ItemView {
   private draftProfileId: string | null = null;
   private draftWeb: boolean;
   private draftEffort: EffortSetting | null = null;
+  private draftModel: string | null = null;
+  private overview = false;
+  private overviewQuery = '';
+  private overviewFrame: number | null = null;
 
   private headerEl!: HTMLElement;
   private tabsEl!: HTMLElement;
-  private bannerEl!: HTMLElement;
+  private accessEl!: HTMLElement;
+  private overviewEl!: HTMLElement;
+  private overviewListEl: HTMLElement | null = null;
   private chatPanel!: HTMLElement;
   private scopePanel!: HTMLElement;
   private annotationsPanel!: HTMLElement;
@@ -144,9 +153,12 @@ export class ChatView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass('sa-view');
-    this.headerEl = root.createDiv({ cls: 'sa-header' });
-    this.tabsEl = root.createDiv({ cls: 'sa-tabs', attr: { role: 'tablist' } });
-    this.bannerEl = root.createDiv({ cls: 'sa-banner-stack' });
+    // Header and tabs form one card at the top, matching the composer card at the bottom.
+    const top = root.createDiv({ cls: 'sa-top' });
+    this.headerEl = top.createDiv({ cls: 'sa-header' });
+    this.tabsEl = top.createDiv({ cls: 'sa-tabs', attr: { role: 'tablist' } });
+    this.accessEl = root.createDiv({ cls: 'sa-access-notes' });
+    this.overviewEl = root.createDiv({ cls: 'sa-panel sa-overview is-hidden' });
 
     this.chatPanel = root.createDiv({ cls: 'sa-panel sa-panel--chat', attr: { role: 'tabpanel' } });
     this.emptyEl = this.chatPanel.createDiv({ cls: 'sa-empty' });
@@ -194,8 +206,9 @@ export class ChatView extends ItemView {
         if (session.id === this.sessionId) {
           this.renderSessionParts();
         } else if (this.notePath && session.originPath !== this.notePath) {
-          this.renderBanner();
+          this.renderAccessNotes();
         }
+        this.scheduleOverview();
       }),
     );
     this.registerEvent(
@@ -205,8 +218,9 @@ export class ChatView extends ItemView {
           this.renderAll();
         } else {
           this.renderHeader();
-          this.renderBanner();
+          this.renderAccessNotes();
         }
+        this.scheduleOverview();
       }),
     );
     this.registerEvent(this.services.references.onChanged(() => this.renderReferences()));
@@ -233,7 +247,10 @@ export class ChatView extends ItemView {
           this.renderComposerState();
           this.renderMessages();
           this.renderLive();
+        } else {
+          this.renderAccessNotes();
         }
+        this.scheduleOverview();
       }),
     );
     this.registerEvent(
@@ -244,7 +261,9 @@ export class ChatView extends ItemView {
       }),
     );
     this.registerEvent(this.services.runner.onContextInfo(() => this.renderContextMeter()));
+    this.registerEvent(this.services.models.onChanged(() => this.renderPills()));
     this.register(() => this.stopLiveTimers());
+    this.watchStatusBar();
 
     const active = this.app.workspace.getActiveFile();
     if (active && active.extension === 'md') {
@@ -257,6 +276,10 @@ export class ChatView extends ItemView {
   /** Clears the view. */
   async onClose(): Promise<void> {
     this.stopLiveTimers();
+    if (this.overviewFrame !== null) {
+      window.cancelAnimationFrame(this.overviewFrame);
+      this.overviewFrame = null;
+    }
     this.contentEl.empty();
   }
 
@@ -291,6 +314,7 @@ export class ChatView extends ItemView {
     this.notePath = session.originPath;
     this.sessionId = id;
     this.tab = 'chat';
+    this.overview = false;
     this.renderAll();
   }
 
@@ -305,8 +329,10 @@ export class ChatView extends ItemView {
     this.draftProfileId = current?.profileId ?? null;
     this.draftWeb = current?.web ?? this.services.settings().web.enabledByDefault;
     this.draftEffort = current?.effort ?? null;
+    this.draftModel = current?.model ?? null;
     this.sessionId = null;
     this.tab = 'chat';
+    this.overview = false;
     this.renderAll();
     this.focusComposer();
   }
@@ -368,8 +394,9 @@ export class ChatView extends ItemView {
     this.renderReferences();
     this.renderHeader();
     this.renderTabs();
-    this.renderBanner();
+    this.renderAccessNotes();
     this.showPanel();
+    this.renderOverview();
     this.renderMessages(true);
     this.renderLive();
     this.renderPanelContent();
@@ -397,9 +424,16 @@ export class ChatView extends ItemView {
   private renderHeader(): void {
     const header = this.headerEl;
     header.empty();
+    if (this.overview) {
+      button(header, { icon: 'arrow-left', ariaLabel: t('overview.back'), variant: 'ghost', cls: 'sa-header__nav' }, () => this.closeOverview());
+      const text = header.createDiv({ cls: 'sa-header__text' });
+      text.createDiv({ cls: 'sa-header__note', text: t('overview.title') });
+      text.createDiv({ cls: 'sa-header__session', text: t('overview.count', { count: this.services.sessions.all().length }) });
+      return;
+    }
     const session = this.currentSession();
-    const title = header.createDiv({ cls: 'sa-header__title' });
-    const text = title.createDiv({ cls: 'sa-header__text' });
+    button(header, { icon: 'messages-square', ariaLabel: t('header.allChats'), variant: 'ghost', cls: 'sa-header__nav' }, () => this.openOverview());
+    const text = header.createDiv({ cls: 'sa-header__text' });
     const noteLine = text.createDiv({ cls: 'sa-header__note' });
     noteLine.createSpan({ cls: 'sa-header__note-text', text: this.notePath ? noteTitle(this.notePath) : t('header.noNote') });
     if (this.pinned) {
@@ -429,8 +463,10 @@ export class ChatView extends ItemView {
   private openMoreMenu(event?: MouseEvent): void {
     const menu = new Menu();
     const current = this.currentSession();
+    menu.addItem((item) => item.setTitle(t('menu.allChats')).setIcon('messages-square').onClick(() => this.openOverview()));
     if (this.notePath) {
       const sessions = this.services.sessions.forNote(this.notePath);
+      menu.addSeparator();
       menu.addItem((item) => item.setTitle(t('menu.sessions')).setIcon('history').setDisabled(true));
       if (sessions.length === 0) {
         menu.addItem((item) => item.setTitle(t('menu.noSessions')).setDisabled(true));
@@ -440,11 +476,13 @@ export class ChatView extends ItemView {
           item
             .setTitle(session.title)
             .setIcon(session.id === this.sessionId ? 'check' : 'message-circle')
-            .onClick(() => this.showSession(session.id)),
+            .onClick(() => {
+              void this.openChat(session.id);
+            }),
         );
       }
-      menu.addSeparator();
     }
+    menu.addSeparator();
     menu.addItem((item) => item.setTitle(this.pinned ? t('menu.unpin') : t('menu.pin')).setIcon(this.pinned ? 'pin-off' : 'pin').onClick(() => this.togglePin()));
     menu.addItem((item) => item.setTitle(t('menu.share')).setIcon('file-plus-2').setDisabled(!this.notePath).onClick(() => this.pickNoteToShare()));
     menu.addItem((item) => item.setTitle(t('menu.commands')).setIcon('slash').onClick(() => this.openSlashHelp()));
@@ -531,11 +569,15 @@ export class ChatView extends ItemView {
   }
 
   private showPanel(): void {
-    this.chatPanel.toggleClass('is-hidden', this.tab !== 'chat');
-    this.scopePanel.toggleClass('is-hidden', this.tab !== 'scope');
-    this.annotationsPanel.toggleClass('is-hidden', this.tab !== 'annotations');
-    this.cardsPanel.toggleClass('is-hidden', this.tab !== 'cards');
-    this.composerEl.toggleClass('is-hidden', this.tab !== 'chat');
+    const overview = this.overview;
+    this.tabsEl.toggleClass('is-hidden', overview);
+    this.accessEl.toggleClass('is-hidden', overview);
+    this.overviewEl.toggleClass('is-hidden', !overview);
+    this.chatPanel.toggleClass('is-hidden', overview || this.tab !== 'chat');
+    this.scopePanel.toggleClass('is-hidden', overview || this.tab !== 'scope');
+    this.annotationsPanel.toggleClass('is-hidden', overview || this.tab !== 'annotations');
+    this.cardsPanel.toggleClass('is-hidden', overview || this.tab !== 'cards');
+    this.composerEl.toggleClass('is-hidden', overview || this.tab !== 'chat');
   }
 
   private renderPanelContent(): void {
@@ -548,25 +590,242 @@ export class ChatView extends ItemView {
     }
   }
 
-  /** Banner when this note is shared with chats of other notes. */
-  private renderBanner(): void {
-    const container = this.bannerEl;
+  /**
+   * Compact lines under the header when this note is also shared with chats
+   * of other notes, with buttons to open that chat or revoke its access.
+   * This is the only place the plugin shows it; the note itself stays clean.
+   */
+  private renderAccessNotes(): void {
+    const container = this.accessEl;
     container.empty();
-    if (!this.notePath) {
+    if (!this.notePath || this.overview) {
       return;
     }
     const path = this.notePath;
-    const foreign = this.services.sessions.foreignAccess(path).slice(0, 3);
-    for (const session of foreign) {
+    for (const session of this.services.sessions.foreignAccess(path).slice(0, 3)) {
       const entry = scopeEntryFor(session, path);
-      const banner = container.createDiv({ cls: 'sa-banner', attr: { role: 'status' } });
-      icon(banner, this.services.runner.isRunning(session.id) ? 'bot' : 'shield-check', 'sa-banner__icon');
-      const text = banner.createDiv({ cls: 'sa-banner__text' });
-      text.appendText(t('banner.foreign.before'));
-      text.createEl('strong', { text: noteTitle(session.originPath) });
-      text.appendText(entry?.source === 'link-request' ? t('banner.foreign.viaLink') : t('banner.foreign.viaUser'));
-      button(banner, { label: t('banner.open'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.showSession(session.id));
+      const running = this.services.runner.isRunning(session.id);
+      const origin = noteTitle(session.originPath);
+      const row = container.createDiv({ cls: `sa-access-note${running ? ' is-running' : ''}`, attr: { role: 'status' } });
+      icon(row, running ? 'bot' : 'shield-check', 'sa-access-note__icon');
+      const prefix = running ? t('access.note.running') : t('access.note.shared');
+      const via = entry?.source === 'link-request' ? t('access.note.viaLink') : t('access.note.viaUser');
+      const text = row.createDiv({ cls: 'sa-access-note__text', attr: { title: `${prefix}${origin} (${via})` } });
+      text.appendText(prefix);
+      text.createEl('strong', { text: origin });
+      button(row, { icon: 'arrow-up-right', ariaLabel: t('access.note.open', { title: origin }), variant: 'ghost', cls: 'sa-btn--small' }, () => {
+        void this.openChat(session.id);
+      });
+      button(row, { icon: 'shield-off', ariaLabel: t('access.note.revoke', { title: origin }), variant: 'ghost', cls: 'sa-btn--small' }, () => {
+        if (revokeAccess(session, path)) {
+          this.pushEvent(session, t('event.revoked', { title: noteTitle(path) }), 'info');
+          this.services.bridge.refreshAll();
+        }
+      });
     }
+  }
+
+  // -------------------------------------------------------------- overview
+
+  private openOverview(): void {
+    this.overview = true;
+    this.overviewQuery = '';
+    this.renderHeader();
+    this.renderAccessNotes();
+    this.showPanel();
+    this.renderOverview();
+    this.overviewEl.querySelector<HTMLInputElement>('.sa-search__input')?.focus();
+  }
+
+  private closeOverview(): void {
+    if (this.overview) {
+      this.overview = false;
+      this.renderAll();
+    }
+  }
+
+  /** Redraws the overview list at most once per frame while chats change. */
+  private scheduleOverview(): void {
+    if (!this.overview || this.overviewFrame !== null) {
+      return;
+    }
+    this.overviewFrame = window.requestAnimationFrame(() => {
+      this.overviewFrame = null;
+      this.renderOverviewList();
+    });
+  }
+
+  private renderOverview(): void {
+    const panel = this.overviewEl;
+    panel.empty();
+    this.overviewListEl = null;
+    if (!this.overview) {
+      return;
+    }
+    const search = panel.createDiv({ cls: 'sa-search' });
+    icon(search, 'search', 'sa-search__icon');
+    const input = search.createEl('input', { cls: 'sa-search__input', attr: { type: 'search', placeholder: t('overview.search'), 'aria-label': t('overview.search') } });
+    input.value = this.overviewQuery;
+    input.addEventListener('input', () => {
+      this.overviewQuery = input.value;
+      this.renderOverviewList();
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.preventDefault();
+      if (input.value) {
+        input.value = '';
+        this.overviewQuery = '';
+        this.renderOverviewList();
+      } else {
+        this.closeOverview();
+      }
+    });
+    this.overviewListEl = panel.createDiv({ cls: 'sa-overview__list', attr: { role: 'list' } });
+    this.renderOverviewList();
+  }
+
+  private renderOverviewList(): void {
+    const list = this.overviewListEl;
+    if (!list) {
+      return;
+    }
+    list.empty();
+    const query = this.overviewQuery.trim().toLowerCase();
+    const sessions = this.services.sessions
+      .all()
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .filter((session) => !query || `${noteTitle(session.originPath)} ${session.title} ${firstQuestion(session)}`.toLowerCase().includes(query));
+    if (sessions.length === 0) {
+      list.createDiv({ cls: 'sa-list__empty', text: query ? t('overview.noMatch') : t('overview.empty') });
+      return;
+    }
+    let group = '';
+    for (const session of sessions) {
+      const label = dayGroup(session.updatedAt);
+      if (label !== group) {
+        group = label;
+        list.createDiv({ cls: 'sa-overview__group', text: label });
+      }
+      this.renderChatItem(list, session);
+    }
+  }
+
+  private renderChatItem(list: HTMLElement, session: Session): void {
+    const current = session.id === this.sessionId;
+    const running = this.services.runner.isRunning(session.id);
+    const exists = !!this.services.notes.getFile(session.originPath);
+    const item = list.createEl('button', { cls: `sa-chat-item${current ? ' is-current' : ''}${exists ? '' : ' is-missing'}`, attr: { type: 'button', role: 'listitem' } });
+    if (current) {
+      item.setAttr('aria-current', 'true');
+    }
+    const top = item.createDiv({ cls: 'sa-chat-item__top' });
+    icon(top, running ? 'bot' : 'file-text', `sa-chat-item__icon${running ? ' is-running' : ''}`);
+    top.createSpan({ cls: 'sa-chat-item__note', text: noteTitle(session.originPath) });
+    top.createSpan({ cls: 'sa-chat-item__time', text: formatTime(session.updatedAt) });
+    item.createDiv({ cls: 'sa-chat-item__preview', text: firstQuestion(session) || t('overview.noMessages') });
+    const meta = item.createDiv({ cls: 'sa-chat-item__meta' });
+    const part = (iconName: string, text: string): void => {
+      const span = meta.createSpan({ cls: 'sa-chat-item__part' });
+      icon(span, iconName);
+      span.createSpan({ text });
+    };
+    const mode = modeInfo(session.mode);
+    part(mode.icon, t(mode.label));
+    part('message-circle', formatNumber(session.messages.filter((m) => m.role === 'user').length));
+    const cost = summarizeCost(callStats(session));
+    if (cost.priced > 0) {
+      part('coins', `${cost.estimated ? '~' : ''}${formatCost(cost.total)}`);
+    }
+    if (running) {
+      part('loader', t('overview.running'));
+    }
+    if (!exists) {
+      part('file-x', t('overview.noteMissing'));
+    }
+    item.addEventListener('click', () => {
+      void this.openChat(session.id);
+    });
+    item.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      const menu = new Menu();
+      menu.addItem((entry) =>
+        entry
+          .setTitle(t('overview.open'))
+          .setIcon('arrow-up-right')
+          .onClick(() => {
+            void this.openChat(session.id);
+          }),
+      );
+      menu.addItem((entry) => entry.setTitle(t('menu.delete')).setIcon('trash-2').setWarning(true).onClick(() => this.confirmDelete(session)));
+      menu.showAtMouseEvent(event);
+    });
+  }
+
+  /** Shows a chat and opens its note, so the chat and the note it is about are side by side. */
+  private async openChat(id: string): Promise<void> {
+    const session = this.services.sessions.get(id);
+    if (!session) {
+      return;
+    }
+    this.showSession(id);
+    await this.revealNote(session.originPath);
+  }
+
+  /** Brings a note to the front: its open tab if there is one, otherwise it opens in the current tab. */
+  private async revealNote(path: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) {
+      return;
+    }
+    const open = this.app.workspace.getLeavesOfType('markdown').find((leaf) => leaf.view instanceof MarkdownView && leaf.view.file?.path === path);
+    if (open) {
+      await this.app.workspace.revealLeaf(open);
+      return;
+    }
+    await this.app.workspace.getLeaf(false).openFile(file);
+  }
+
+  // ------------------------------------------------------------ status bar
+
+  /**
+   * Keeps the view clear of Obsidian's status bar, which floats over the
+   * bottom right corner of the window on desktop and would otherwise cover
+   * the message box when the chat sits in the right sidebar.
+   */
+  private watchStatusBar(): void {
+    const update = (): void => this.updateBottomInset();
+    const observer = new ResizeObserver(update);
+    observer.observe(this.contentEl);
+    const bar = this.statusBar();
+    if (bar) {
+      observer.observe(bar);
+    }
+    this.register(() => observer.disconnect());
+    this.registerEvent(this.app.workspace.on('layout-change', update));
+    this.registerEvent(this.app.workspace.on('resize', update));
+    this.registerEvent(this.app.workspace.on('css-change', update));
+    window.requestAnimationFrame(update);
+  }
+
+  private statusBar(): HTMLElement | null {
+    return this.contentEl.doc.querySelector<HTMLElement>('.status-bar');
+  }
+
+  private updateBottomInset(): void {
+    const bar = this.statusBar();
+    let inset = 0;
+    if (bar && bar.isShown()) {
+      const barRect = bar.getBoundingClientRect();
+      const viewRect = this.contentEl.getBoundingClientRect();
+      const overlaps = barRect.width > 0 && barRect.height > 0 && barRect.left < viewRect.right && barRect.right > viewRect.left && barRect.top < viewRect.bottom && barRect.bottom > viewRect.top;
+      if (overlaps) {
+        inset = Math.ceil(viewRect.bottom - barRect.top);
+      }
+    }
+    this.contentEl.setCssProps({ '--sa-bottom-inset': `${inset}px` });
   }
 
   // -------------------------------------------------------------- messages
@@ -1017,9 +1276,12 @@ export class ChatView extends ItemView {
     modePill.addEventListener('click', (event) => this.openModeMenu(event, modePill));
 
     const profile = this.currentProfile();
-    const modelName = profile?.name ?? t('pill.model.none');
-    const modelPill = this.pill(pills, 'cpu', shorten(modelName, 22), t('pill.model.aria', { model: modelName }), disabled, 'sa-pill--model');
-    modelPill.addEventListener('click', (event) => this.openModelMenu(event, modelPill));
+    const modelName = this.modelLabel(profile, this.currentModel());
+    const provider = session ? summarizeCost(callStats(session)).lastProvider : null;
+    const modelAria = [t('pill.model.aria', { model: modelName, endpoint: profile?.name ?? '' }), provider ? t('pill.model.via', { provider }) : ''].filter(Boolean).join(' ');
+    const modelPill = this.pill(pills, profile?.kind === 'anthropic' ? 'sparkle' : 'cpu', shorten(modelName, 24), modelAria, disabled, 'sa-pill--model');
+    modelPill.setAttr('aria-haspopup', 'dialog');
+    modelPill.addEventListener('click', () => this.openModelPicker());
 
     const effort = this.currentEffort();
     const effortLabel = t(EFFORT_LABELS[effort.value]);
@@ -1054,6 +1316,29 @@ export class ChatView extends ItemView {
     const session = this.currentSession();
     const id = session?.profileId ?? this.draftProfileId ?? settings.defaultProfileId;
     return settings.profiles.find((p) => p.id === id) ?? settings.profiles.find((p) => p.id === settings.defaultProfileId) ?? settings.profiles[0];
+  }
+
+  /** The model the next message goes to: the chat's own choice, otherwise the profile's model. */
+  private currentModel(): string {
+    const session = this.currentSession();
+    const chosen = session ? session.model : this.draftModel;
+    return (chosen ?? '').trim() || (this.currentProfile()?.model.trim() ?? '');
+  }
+
+  /** Short, readable name of a model: from the endpoint's list, the recent models, or the id. */
+  private modelLabel(profile: ProviderProfile | undefined, model: string): string {
+    if (!profile) {
+      return t('pill.model.none');
+    }
+    if (!model) {
+      return profile.name;
+    }
+    const listed = this.services.models.find(profile, model);
+    if (listed) {
+      return listed.name;
+    }
+    const recent = this.services.settings().recentModels.find((entry) => entry.profileId === profile.id && entry.model === model);
+    return recent?.name || splitModelName(model).name;
   }
 
   /** The effort used for the next message, mapped to what the profile supports. */
@@ -1122,22 +1407,36 @@ export class ChatView extends ItemView {
     this.showMenu(menu, event, anchor);
   }
 
-  private openModelMenu(event: MouseEvent | undefined, anchor: HTMLElement | null): void {
-    const settings = this.services.settings();
-    const current = this.currentProfile();
-    const menu = new Menu();
-    for (const profile of settings.profiles) {
-      menu.addItem((item) =>
-        item
-          .setTitle(profile.model ? `${profile.name} · ${shorten(profile.model, 30)}` : profile.name)
-          .setIcon(profile.kind === 'anthropic' ? 'sparkle' : 'server')
-          .setChecked(profile.id === current?.id)
-          .onClick(() => this.setProfile(profile.id)),
-      );
+  private openModelPicker(): void {
+    const profile = this.currentProfile();
+    if (!profile) {
+      this.services.openSettings();
+      return;
     }
-    menu.addSeparator();
-    menu.addItem((item) => item.setTitle(t('menu.manageModels')).setIcon('settings').onClick(() => this.services.openSettings()));
-    this.showMenu(menu, event, anchor);
+    new ModelPickerModal(this.app, this.services, { profileId: profile.id, model: this.currentModel() }, (choice) => this.setModel(choice.profileId, choice.model)).open();
+  }
+
+  /** Picks a model by name for `/model <name>`: recent models first, then endpoints, then the loaded model list. */
+  private pickModelByName(query: string): void {
+    const settings = this.services.settings();
+    const wanted = query.toLowerCase();
+    const recent = settings.recentModels.find((entry) => entry.name.toLowerCase().includes(wanted) || entry.model.toLowerCase().includes(wanted));
+    if (recent) {
+      this.setModel(recent.profileId, recent.model);
+      return;
+    }
+    const profile = settings.profiles.find((entry) => entry.name.toLowerCase().includes(wanted));
+    if (profile) {
+      this.setModel(profile.id, profile.model);
+      return;
+    }
+    const current = this.currentProfile();
+    const listed = current ? searchModels(this.services.models.cached(current) ?? [], query)[0] : undefined;
+    if (current && listed) {
+      this.setModel(current.id, listed.id);
+      return;
+    }
+    new Notice(t('notice.noProfile', { name: query }));
   }
 
   private setMode(mode: SessionMode): void {
@@ -1157,22 +1456,36 @@ export class ChatView extends ItemView {
     this.pushEvent(session, t('event.mode', { mode: t(modeInfo(mode).label) }), 'info');
   }
 
-  private setProfile(profileId: string): void {
-    const session = this.currentSession();
+  /**
+   * Switches the chat (or the next new chat) to a model of an endpoint.
+   *
+   * @param profileId - Profile (endpoint) of the model.
+   * @param model - Model id; empty or the profile's own model means "use the profile's model".
+   */
+  private setModel(profileId: string, model: string): void {
     const profile = this.services.settings().profiles.find((p) => p.id === profileId);
     if (!profile) {
       return;
     }
+    const id = model.trim() || profile.model.trim();
+    // The profile's own model is stored as "no choice", so a later change in the profile applies to the chat too.
+    const choice = id && id !== profile.model.trim() ? id : null;
+    this.services.rememberModel(profileId, id);
+    const session = this.currentSession();
     if (!session) {
       this.draftProfileId = profileId;
+      this.draftModel = choice;
       this.renderPills();
+      this.renderContextMeter();
       return;
     }
-    if (session.profileId === profileId) {
+    if (session.profileId === profileId && (session.model ?? null) === choice) {
       return;
     }
     session.profileId = profileId;
-    this.pushEvent(session, t('event.model', { model: profile.name }), 'info');
+    session.model = choice;
+    const name = this.modelLabel(profile, id);
+    this.pushEvent(session, t('event.model', { model: name === profile.name ? name : `${name} · ${profile.name}` }), 'info');
   }
 
   private setWeb(enabled: boolean): void {
@@ -1215,7 +1528,15 @@ export class ChatView extends ItemView {
       info.window !== null
         ? t('context.title', { used: formatNumber(info.used), total: formatNumber(info.window), percent: formatNumber((ratio ?? 0) * 100) })
         : t('context.titleUnknown', { used: formatNumber(info.used) });
-    const notes = [label, info.estimated ? t('context.estimated') : '', info.source === 'models.dev' ? t('context.fromCatalog') : ''].filter(Boolean);
+    const cost = summarizeCost(callStats(session));
+    const costText = cost.priced > 0 ? `${cost.estimated ? '~' : ''}${formatCost(cost.total)}` : '';
+    const notes = [
+      label,
+      info.estimated ? t('context.estimated') : '',
+      info.source === 'models.dev' ? t('context.fromCatalog') : '',
+      costText ? t(cost.estimated ? 'context.costEstimated' : 'context.cost', { cost: formatCost(cost.total) }) : '',
+      cost.lastProvider ? t('context.provider', { provider: cost.lastProvider }) : '',
+    ].filter(Boolean);
     el.setAttr('aria-label', notes.join(' '));
     el.setAttr('role', 'img');
     if (ratio !== null) {
@@ -1225,6 +1546,9 @@ export class ChatView extends ItemView {
       cls: 'sa-context__text',
       text: info.window !== null ? `${info.estimated ? '~' : ''}${formatTokens(info.used)} / ${formatTokens(info.window)}` : `${info.estimated ? '~' : ''}${formatTokens(info.used)}`,
     });
+    if (costText) {
+      el.createSpan({ cls: 'sa-context__cost', text: costText });
+    }
   }
 
   private updatePlaceholder(): void {
@@ -1319,8 +1643,13 @@ export class ChatView extends ItemView {
     if (!session) {
       session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId, this.draftWeb);
       session.effort = this.draftEffort;
+      session.model = this.draftModel;
       this.sessionId = session.id;
       this.renderAll();
+    }
+    const profile = this.currentProfile();
+    if (profile) {
+      this.services.rememberModel(profile.id, this.currentModel());
     }
     const userMessagesBefore = session.messages.filter((m) => m.role === 'user').length;
     const key = this.notePath;
@@ -1376,20 +1705,13 @@ export class ChatView extends ItemView {
         this.setEffort(effort);
         return;
       }
-      case 'model': {
+      case 'model':
         if (argument) {
-          const query = argument.toLowerCase();
-          const profile = this.services.settings().profiles.find((p) => p.name.toLowerCase().includes(query) || p.model.toLowerCase().includes(query));
-          if (profile) {
-            this.setProfile(profile.id);
-          } else {
-            new Notice(t('notice.noProfile', { name: argument }));
-          }
-          return;
+          this.pickModelByName(argument);
+        } else {
+          this.openModelPicker();
         }
-        this.openModelMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.sa-pill--model'));
         return;
-      }
       case 'compact':
         void this.compactSession();
         return;
@@ -1481,6 +1803,7 @@ export class ChatView extends ItemView {
     }
     const session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId, this.draftWeb);
     session.effort = this.draftEffort;
+    session.model = this.draftModel;
     this.sessionId = session.id;
     return session;
   }
@@ -1709,6 +2032,42 @@ export class ChatView extends ItemView {
     const to = editor.posToOffset(editor.getCursor('to'));
     this.services.annotations.reattach(annotation.id, editor.getValue(), from, to);
   }
+}
+
+/** The first question of a chat, as its preview in the overview. */
+function firstQuestion(session: Session): string {
+  const first = session.messages.find((message) => message.role === 'user');
+  return first && first.role === 'user' ? shorten(first.text.replace(/\s+/g, ' ').trim(), 90) : '';
+}
+
+/** Statistics of every model call of a chat, summaries included. */
+function callStats(session: Session): CallStats[] {
+  const calls: CallStats[] = [];
+  for (const message of session.messages) {
+    if ((message.role === 'assistant' || message.role === 'summary') && message.stats) {
+      calls.push(message.stats);
+    }
+  }
+  return calls;
+}
+
+/** Heading of the group a chat falls into in the overview, by its last activity. */
+function dayGroup(timestamp: number): string {
+  const day = new Date(timestamp);
+  day.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  if (days <= 0) {
+    return t('overview.today');
+  }
+  if (days === 1) {
+    return t('overview.yesterday');
+  }
+  if (days < 7) {
+    return t('overview.week');
+  }
+  return days < 31 ? t('overview.month') : t('overview.older');
 }
 
 /** Small progress ring for the context meter. */

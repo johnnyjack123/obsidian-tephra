@@ -1,7 +1,6 @@
 import type { Extension } from '@codemirror/state';
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from '@codemirror/view';
 import { editorInfoField } from 'obsidian';
-import { foreignAccessPanel, type AccessPanelActions } from './accessPanel';
 import { agentCursorLayer, annotationDecorations } from './decorations';
 import type { EditorBridge } from './EditorBridge';
 import { selectionAskButton, type SelectionButtonOptions } from './selectionButton';
@@ -21,17 +20,17 @@ export function pathOf(view: EditorView): string | null {
 
 /**
  * Builds the editor extension: the annotation state, decorations, the agent
- * cursor layer, the "Ask" button at selections, the banner for access from
- * other sessions and a plugin that keeps each editor registered with the
- * bridge (including when Obsidian reuses an editor for a different note).
+ * cursor layer, the "Ask" button at selections and a plugin that keeps each
+ * editor registered with the bridge (including when Obsidian reuses an
+ * editor for a different note). Which other chats can read a note is shown
+ * in the chat sidebar only, not in the note.
  *
  * @param bridge - The editor bridge.
  * @param actions - Callbacks for widget buttons.
  * @param selection - Options of the "Ask" button at text selections.
- * @param access - Callbacks of the access banner.
  * @returns Extensions to register with `registerEditorExtension`.
  */
-export function buildEditorExtension(bridge: EditorBridge, actions: EditorActions, selection: SelectionButtonOptions, access: AccessPanelActions): Extension[] {
+export function buildEditorExtension(bridge: EditorBridge, actions: EditorActions, selection: SelectionButtonOptions): Extension[] {
   const sync = ViewPlugin.fromClass(
     class implements PluginValue {
       private path: string | null;
@@ -61,5 +60,5 @@ export function buildEditorExtension(bridge: EditorBridge, actions: EditorAction
       }
     },
   );
-  return [annotationLayerField, annotationDecorations(actions), agentCursorLayer(), selectionAskButton(selection), foreignAccessPanel(access), sync];
+  return [annotationLayerField, annotationDecorations(actions), agentCursorLayer(), selectionAskButton(selection), sync];
 }

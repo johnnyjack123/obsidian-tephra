@@ -64,3 +64,14 @@ test('migrateSession upgrades old sessions', () => {
   assert.equal(session.web, false);
   assert.equal('effort' in session, false);
 });
+
+test('migrateSession keeps a chosen model id and drops anything else', () => {
+  const chosen = createSession('a.md', 'propose', 'Test');
+  chosen.model = 'openai/gpt-5.5';
+  assert.equal(migrateSession(chosen).model, 'openai/gpt-5.5');
+  for (const value of [null, '  ', 42]) {
+    const session = createSession('a.md', 'propose', 'Test');
+    (session as { model?: unknown }).model = value;
+    assert.equal('model' in migrateSession(session), false);
+  }
+});

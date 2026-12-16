@@ -78,6 +78,10 @@ export function migrateSession(session: Session): Session {
   if (typeof session.coverage !== 'object' || session.coverage === null || Array.isArray(session.coverage)) {
     delete session.coverage;
   }
+  // The model chosen in the chat; anything but a non-empty id means "the profile's model".
+  if (typeof session.model !== 'string' || !session.model.trim()) {
+    delete session.model;
+  }
   return session;
 }
 

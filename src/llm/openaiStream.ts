@@ -28,6 +28,8 @@ export interface ServerUsage {
   generationMs: number | null;
   /** Output speed reported by the server. */
   tokensPerSecond: number | null;
+  /** Price in US dollars (OpenRouter's `usage.cost`). */
+  cost: number | null;
 }
 
 /** What changed with one chunk. */
@@ -48,6 +50,12 @@ export class ChatCompletionAccumulator {
   finishReason = '';
   /** Error message sent inside the stream, if any. */
   error: string | null = null;
+  /** Upstream provider named in the response (OpenRouter), if any. */
+  provider: string | null = null;
+  /** Model named in the response, if any. */
+  model: string | null = null;
+  /** Response id, if any (OpenRouter: the generation id). */
+  id: string | null = null;
   private readonly calls = new Map<number, PartialToolCall>();
   private usage: Record<string, unknown> | null = null;
   private timings: Record<string, unknown> | null = null;
@@ -69,6 +77,15 @@ export class ChatCompletionAccumulator {
     }
     if (isRecord(record.timings)) {
       this.timings = record.timings;
+    }
+    if (typeof record.provider === 'string' && record.provider) {
+      this.provider = record.provider;
+    }
+    if (typeof record.model === 'string' && record.model) {
+      this.model = record.model;
+    }
+    if (typeof record.id === 'string' && record.id) {
+      this.id = record.id;
     }
     if (isRecord(record.error)) {
       this.error = typeof record.error.message === 'string' ? record.error.message : 'error';
@@ -175,6 +192,7 @@ export function readUsage(usage: Record<string, unknown> | null, timings: Record
     prefillMs: num(timings?.prompt_ms),
     generationMs: num(timings?.predicted_ms),
     tokensPerSecond: num(timings?.predicted_per_second),
+    cost: num(usage?.cost),
   };
 }
 

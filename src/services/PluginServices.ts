@@ -7,6 +7,7 @@ import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
 import type { FlashcardService } from './FlashcardService';
 import type { ModelCatalog } from './ModelCatalog';
+import type { ModelLists } from './ModelLists';
 import type { NoteAccess } from './NoteAccess';
 import type { ReferenceStore } from './ReferenceStore';
 import type { SessionManager } from './SessionManager';
@@ -33,10 +34,19 @@ export interface PluginServices {
   bridge: EditorBridge;
   /** Passages attached to the message being written. */
   references: ReferenceStore;
-  /** models.dev lookup of context windows. */
+  /** models.dev lookup of context windows and list prices. */
   catalog: ModelCatalog;
+  /** Model lists of the endpoints, for the model picker. */
+  models: ModelLists;
   /** Flashcard decks per note and the explanation check. */
   flashcards: FlashcardService;
+  /**
+   * Puts a model at the top of the recently used models.
+   *
+   * @param profileId - Profile the model belongs to.
+   * @param model - Model id ('' for the profile's single model).
+   */
+  rememberModel: (profileId: string, model: string) => void;
   /** Opens the plugin's settings tab. */
   openSettings: () => void;
   /**

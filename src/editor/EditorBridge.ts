@@ -8,7 +8,6 @@ import type { ReferenceStore } from '../services/ReferenceStore';
 import type { ScopedAgentSettings } from '../settings';
 import { t } from '../i18n';
 import type { ChatTarget } from '../types';
-import { foreignAccessOf, sameForeignAccess, setForeignAccessEffect, type ForeignAccess } from './accessPanel';
 import { annotationLayerField, CURSOR_ID, flashEffect, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
 
 interface ViewEntry {
@@ -37,7 +36,6 @@ export class EditorBridge {
    * @param notes - Note access (to find editors).
    * @param settings - Returns the current settings.
    * @param references - Passages attached to chat drafts (highlighted in notes).
-   * @param foreignAccess - Lists sessions of other notes that can access a note (banner at the top).
    */
   constructor(
     private readonly app: App,
@@ -46,7 +44,6 @@ export class EditorBridge {
     private readonly notes: NoteAccess,
     private readonly settings: () => ScopedAgentSettings,
     private readonly references: ReferenceStore,
-    private readonly foreignAccess: (path: string) => ForeignAccess[],
   ) {}
 
   /** Starts the timer that expires pings and fades the cursor. */
@@ -149,10 +146,6 @@ export class EditorBridge {
     const layerState = view.state.field(annotationLayerField, false);
     if (!layerState) {
       return;
-    }
-    const access = entry.path ? this.foreignAccess(entry.path) : [];
-    if (!sameForeignAccess(foreignAccessOf(view), access)) {
-      view.dispatch({ effects: setForeignAccessEffect.of(access) });
     }
     if (!entry.path) {
       if (layerState.items.length > 0) {

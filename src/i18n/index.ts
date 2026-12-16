@@ -85,6 +85,22 @@ export function formatTokens(tokens: number): string {
 }
 
 /**
+ * Formats a price in US dollars with as many digits as small amounts need,
+ * e.g. `$0.0042`, `$0.153` or `$2.40` (`0,0042 $` in German).
+ *
+ * @param usd - Amount in US dollars.
+ * @returns Localized amount.
+ */
+export function formatCost(usd: number): string {
+  const format = (value: number, digits: number): string =>
+    value.toLocaleString(localeTag, { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (usd > 0 && usd < 0.0001) {
+    return `< ${format(0.0001, 4)}`;
+  }
+  return format(usd, usd === 0 || usd >= 1 ? 2 : usd < 0.01 ? 4 : 3);
+}
+
+/**
  * Formats a duration compactly, e.g. `850 ms` or `2,4 s`.
  *
  * @param ms - Milliseconds.

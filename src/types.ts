@@ -278,6 +278,14 @@ export interface CallStats {
   durationMs: number;
   /** Whether the answer was streamed. */
   streamed: boolean;
+  /** Price of the call in US dollars, as charged by the provider or estimated from list prices. */
+  cost?: number | null;
+  /** `cost` is an estimate from list prices, not what the provider reported. */
+  costEstimated?: boolean;
+  /** Upstream provider that served the call (OpenRouter), if reported. */
+  provider?: string | null;
+  /** Model that actually answered, if the server reported it. */
+  model?: string | null;
 }
 
 /** The result of one tool call. */
@@ -326,6 +334,8 @@ export interface SummaryMessage extends ChatMessageBase {
   tokensBefore: number | null;
   /** What started the compaction. */
   trigger: 'auto' | 'manual' | 'overflow';
+  /** Token counts, timings and price of the summary request. */
+  stats?: CallStats;
 }
 
 /** What a consent card asks for. */
@@ -387,6 +397,8 @@ export interface Session {
   mode: SessionMode;
   /** Provider profile used for this session (`null` = default profile). */
   profileId: string | null;
+  /** Model chosen for this chat; missing, `null` or empty = the profile's model. */
+  model?: string | null;
   /** Notes the agent may currently access. */
   scope: ScopeEntry[];
   /** Stable handle per path, so a re-shared note gets its old handle back. */
@@ -425,4 +437,6 @@ export interface ContextUsage {
   at: number;
   /** Profile the measurement belongs to. */
   profileId: string;
+  /** Model the measurement belongs to (missing in older sessions). */
+  model?: string;
 }

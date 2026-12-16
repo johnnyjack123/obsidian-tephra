@@ -81,6 +81,7 @@ body {
   --sa-font-m: var(--font-ui-medium);
   --sa-font-mono: var(--font-monospace);
   --sa-weight-strong: var(--font-semibold);
+  --sa-weight-normal: var(--font-normal, 400);
   --sa-line-tight: 1.3;
   --sa-line-body: var(--line-height-normal, 1.5);
   --sa-icon-xs: var(--icon-xs);
@@ -115,6 +116,7 @@ body {
   --sa-opacity-faint: 0.25;
   --sa-ping-start-scale: 0.4;
   --sa-z-cursor: 2;
+  --sa-preview-lines: 2;
 }
 
 body.is-mobile {
@@ -167,7 +169,8 @@ body.is-mobile {
 .sa-chip--compact:focus-visible,
 .sa-ask-btn:focus-visible,
 .sa-group__summary:focus-visible,
-.sa-diff summary:focus-visible {
+.sa-diff summary:focus-visible,
+.sa-chat-item:focus-visible {
   outline: none;
   box-shadow: var(--sa-focus-ring);
 }
@@ -719,29 +722,46 @@ body.is-mobile .sa-inline-marker {
 .sa-view {
   display: flex;
   flex-direction: column;
-  padding: 0 !important;
+  /* The bottom inset keeps the composer clear of Obsidian's floating status bar (set by the view). */
+  padding: 0 0 var(--sa-bottom-inset, 0px) !important;
   overflow: hidden;
   font-size: var(--sa-font-s);
   color: var(--sa-text);
 }
 
+/* Top card: header and tabs, styled like the composer card at the bottom. */
+.sa-top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1);
+  flex: none;
+  margin: var(--sa-space-2) var(--sa-space-3) 0;
+  padding: var(--sa-space-1-5);
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-l);
+  background: var(--sa-surface-raised);
+  box-shadow: var(--sa-elevation);
+}
+
 .sa-header {
   display: flex;
   align-items: center;
-  gap: var(--sa-space-2);
-  padding: var(--sa-space-2) var(--sa-space-2) var(--sa-space-2) var(--sa-space-3);
+  gap: var(--sa-space-1);
+  min-width: 0;
 }
 
-.sa-header__title {
-  display: flex;
-  align-items: center;
-  gap: var(--sa-space-2);
-  flex: 1;
-  min-width: 0;
+.sa-header .sa-btn {
+  border-radius: var(--sa-radius-pill);
+}
+
+.sa-header__nav {
+  flex: none;
 }
 
 .sa-header__text {
+  flex: 1;
   min-width: 0;
+  padding: 0 var(--sa-space-1);
 }
 
 .sa-header__note {
@@ -796,40 +816,62 @@ body.is-mobile .sa-inline-marker {
   flex: none;
 }
 
-/* Hints about other chats that can read this note. */
-.sa-banner-stack {
+/* Compact lines about other chats that can read this note. */
+.sa-access-notes {
   display: flex;
   flex-direction: column;
   gap: var(--sa-space-1);
+  flex: none;
   padding: 0 var(--sa-space-3);
 }
 
-.sa-banner-stack:not(:empty) {
+.sa-access-notes:not(:empty) {
   padding-top: var(--sa-space-2);
 }
 
-.sa-banner {
+.sa-access-note {
   display: flex;
   align-items: center;
-  gap: var(--sa-space-2);
-  padding: var(--sa-space-1) var(--sa-space-1) var(--sa-space-1) var(--sa-space-2);
-  border: var(--sa-border-width) solid var(--sa-agent-line);
-  border-radius: var(--sa-radius-m);
-  background: var(--sa-agent-tint);
+  gap: var(--sa-space-1);
+  min-width: 0;
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-hair) 0 var(--sa-space-2);
+  border: var(--sa-border-width) solid transparent;
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-surface-sunken);
+  color: var(--sa-text-muted);
   font-size: var(--sa-font-xs);
   animation: sa-pop-in var(--sa-duration-in) var(--sa-ease);
-}
-
-.sa-banner__icon {
-  color: var(--sa-agent);
   --icon-size: var(--sa-icon-xs);
 }
 
-.sa-banner__text {
+.sa-access-note.is-running {
+  border-color: var(--sa-agent-line);
+  background: var(--sa-agent-tint);
+}
+
+.sa-access-note__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--sa-agent);
+}
+
+.sa-access-note__text {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: var(--sa-line-tight);
+}
+
+.sa-access-note__text strong {
+  color: var(--sa-text);
+}
+
+.sa-access-note .sa-btn {
+  flex: none;
+  border-radius: var(--sa-radius-pill);
 }
 
 .sa-btn--small {
@@ -862,29 +904,32 @@ body.is-mobile .sa-inline-marker {
   white-space: normal;
 }
 
-/* Tabs */
+/* Tabs: pills like the ones in the composer; the selected one is tinted and outlined. */
 .sa-tabs {
   display: flex;
   gap: var(--sa-space-1);
-  padding: 0 var(--sa-space-2);
-  border-bottom: var(--sa-border);
+  min-width: 0;
 }
 
 .sa-tab {
   display: inline-flex;
   align-items: center;
   gap: var(--sa-space-1);
-  min-height: var(--sa-hit);
+  min-height: var(--sa-hit-small);
   min-width: 0;
   padding: 0 var(--sa-space-2);
-  border: none;
-  border-bottom: var(--sa-mark-line) solid transparent;
-  border-radius: 0;
-  background: transparent;
+  border: var(--sa-border-width) solid transparent;
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-surface-sunken);
   box-shadow: none;
   color: var(--sa-text-muted);
-  font-size: var(--sa-font-s);
+  font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-strong);
   cursor: pointer;
+  transition:
+    background-color var(--sa-duration-in) var(--sa-ease),
+    border-color var(--sa-duration-in) var(--sa-ease),
+    color var(--sa-duration-in) var(--sa-ease);
   --icon-size: var(--sa-icon-xs);
 }
 
@@ -895,8 +940,12 @@ body.is-mobile .sa-inline-marker {
 
 .sa-tab.is-selected {
   color: var(--sa-text);
-  border-bottom-color: var(--sa-agent);
-  font-weight: var(--sa-weight-strong);
+  border-color: var(--sa-agent-line);
+  background: var(--sa-agent-soft);
+}
+
+.sa-tab .sa-badge {
+  line-height: var(--sa-line-tight);
 }
 
 .sa-tab__label {
@@ -1481,8 +1530,32 @@ body.is-mobile .sa-inline-marker {
   stroke: var(--sa-delete-fg);
 }
 
+.sa-context__cost {
+  color: var(--sa-text-muted);
+}
+
+.sa-context__text + .sa-context__cost::before {
+  content: '·';
+  margin-inline-end: var(--sa-space-1);
+  color: var(--sa-text-faint);
+}
+
 body.is-mobile .sa-context__text {
   display: none;
+}
+
+/* Narrow sidebars: the price stays, the token count moves to the tooltip. */
+@container (max-width: 300px) {
+  .sa-context:has(.sa-context__cost) .sa-context__text {
+    display: none;
+  }
+}
+
+/* Icon-only pill, e.g. "reload" next to the endpoint chips of the model picker. */
+.sa-pill--icon {
+  justify-content: center;
+  width: var(--sa-hit-small);
+  padding: 0;
 }
 
 /* Slash command popover above the composer. */
@@ -1743,6 +1816,17 @@ body.is-mobile .sa-context__text {
   font-variant-numeric: tabular-nums;
 }
 
+/* Provider and price under every answer, also when detailed statistics are off. */
+.sa-stats.is-plain > .sa-stats__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sa-space-1) var(--sa-space-2);
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-1);
+  --icon-size: var(--sa-icon-xs);
+}
+
 .sa-stats__part {
   display: inline-flex;
   align-items: center;
@@ -1992,57 +2076,255 @@ body.is-mobile .sa-context__text {
 }
 
 /* ==========================================================================
-   Editor: banner about other chats with access to this note
+   Chat view: overview of all chats
    ========================================================================== */
 
-.sa-access-banner {
+.sa-overview {
   display: flex;
   flex-direction: column;
-  gap: var(--sa-space-hair);
-  padding: var(--sa-space-1) var(--sa-space-3);
-  border-bottom: var(--sa-border-width) solid var(--sa-agent-line);
-  background: var(--sa-agent-tint);
-  font-family: var(--font-interface);
-  font-size: var(--sa-font-xs);
-  color: var(--sa-text);
+  gap: var(--sa-space-3);
 }
 
-.sa-access-banner__row {
+/* Search field: a small card like the composer. */
+.sa-search {
   display: flex;
   align-items: center;
-  gap: var(--sa-space-2);
-  min-width: 0;
-}
-
-.sa-access-banner__icon {
-  display: inline-flex;
+  gap: var(--sa-space-1);
   flex: none;
-  color: var(--sa-agent);
+  padding: var(--sa-space-hair) var(--sa-space-2);
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-l);
+  background: var(--sa-surface-raised);
+  box-shadow: var(--sa-elevation);
+  color: var(--sa-text-muted);
+  transition:
+    border-color var(--sa-duration-in) var(--sa-ease),
+    box-shadow var(--sa-duration-in) var(--sa-ease);
   --icon-size: var(--sa-icon-xs);
 }
 
-.sa-access-banner__text {
+.sa-search:focus-within {
+  border-color: var(--sa-agent-line);
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-search__icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.sa-search__input {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
-  line-height: var(--sa-line-tight);
+  min-height: var(--sa-hit-small);
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--sa-text);
+  font-size: var(--sa-font-s);
 }
 
-.sa-access-banner__meta {
-  color: var(--sa-text-muted);
-}
-
-.sa-access-banner__actions {
+.sa-overview__list {
   display: flex;
-  flex: none;
+  flex-direction: column;
   gap: var(--sa-space-1);
 }
 
-.sa-access-banner .sa-btn {
-  min-height: var(--sa-hit-small);
-  padding: 0 var(--sa-space-2);
+.sa-overview__group {
+  margin-top: var(--sa-space-2);
+  padding: 0 var(--sa-space-1);
+  color: var(--sa-text-faint);
   font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-strong);
+  text-transform: uppercase;
+  letter-spacing: var(--sa-tracking-caps);
+}
+
+.sa-overview__group:first-child {
+  margin-top: 0;
+}
+
+.sa-chat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--sa-space-hair);
+  width: 100%;
+  height: auto;
+  min-height: var(--sa-hit);
+  padding: var(--sa-space-2) var(--sa-space-3);
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-l);
+  background: var(--sa-surface-raised);
+  box-shadow: none;
+  color: var(--sa-text);
+  font-size: var(--sa-font-s);
+  font-weight: var(--sa-weight-normal);
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    background-color var(--sa-duration-in) var(--sa-ease),
+    border-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-chat-item:hover {
+  border-color: var(--sa-border-strong);
+  background: var(--sa-surface-hover);
+}
+
+.sa-chat-item.is-current {
+  border-color: var(--sa-agent-line);
+  background: var(--sa-agent-tint);
+}
+
+.sa-chat-item.is-missing {
+  opacity: var(--sa-opacity-outdated);
+}
+
+.sa-chat-item__top {
+  display: flex;
+  align-items: center;
+  gap: var(--sa-space-1);
+  min-width: 0;
   --icon-size: var(--sa-icon-xs);
+}
+
+.sa-chat-item__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--sa-text-muted);
+}
+
+.sa-chat-item__icon.is-running {
+  color: var(--sa-agent);
+}
+
+.sa-chat-item__note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--sa-weight-strong);
+}
+
+.sa-chat-item__time {
+  flex: none;
+  color: var(--sa-text-faint);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-chat-item__preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--sa-preview-lines);
+  line-clamp: var(--sa-preview-lines);
+  color: var(--sa-text-muted);
+  line-height: var(--sa-line-tight);
+  overflow-wrap: anywhere;
+}
+
+.sa-chat-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sa-space-hair) var(--sa-space-2);
+  color: var(--sa-text-faint);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-chat-item__part {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-hair);
+}
+
+/* ==========================================================================
+   Model picker
+   ========================================================================== */
+
+.sa-model-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sa-space-1);
+  padding: var(--sa-space-2) var(--sa-space-3) 0;
+}
+
+.sa-model-picker__note {
+  padding: var(--sa-space-1) var(--sa-space-3) 0;
+  color: var(--sa-text-faint);
+  font-size: var(--sa-font-xs);
+}
+
+.sa-model-picker__note:empty {
+  display: none;
+}
+
+.sa-model-picker__group {
+  padding: var(--sa-space-2) var(--sa-space-3) var(--sa-space-1);
+  color: var(--sa-text-faint);
+  font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-strong);
+  text-transform: uppercase;
+  letter-spacing: var(--sa-tracking-caps);
+}
+
+.sa-model-option__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sa-space-2);
+  min-width: 0;
+  --icon-size: var(--sa-icon-s);
+}
+
+.sa-model-option__icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: var(--sa-space-hair);
+  color: var(--sa-text-faint);
+}
+
+.sa-model-option.is-current .sa-model-option__icon {
+  color: var(--sa-agent);
+}
+
+.sa-model-option__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-hair);
+  flex: 1;
+  min-width: 0;
+}
+
+.sa-model-option__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sa-space-1);
+  font-weight: var(--sa-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.sa-model-option__vendor {
+  padding: 0 var(--sa-space-1-5);
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-surface-sunken);
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-normal);
+}
+
+.sa-model-option__meta {
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -2425,7 +2707,10 @@ body.is-mobile .sa-context__text {
   .sa-pill,
   .sa-prompt-chip,
   .sa-context__bar,
-  .sa-ask-btn {
+  .sa-ask-btn,
+  .sa-tab,
+  .sa-search,
+  .sa-chat-item {
     transition: none;
   }
 
@@ -2435,7 +2720,7 @@ body.is-mobile .sa-context__text {
   .sa-ping__bubble,
   .sa-ask-btn,
   .sa-chip,
-  .sa-banner,
+  .sa-access-note,
   .sa-slash,
   .sa-live__research-item,
   .sa-live__caret {

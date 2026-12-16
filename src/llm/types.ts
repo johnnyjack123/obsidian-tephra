@@ -1,3 +1,4 @@
+import type { ModelInfo } from '../core/models';
 import type { CallStats, ChatMessage, EffortSetting, RawAssistantContent, ResearchItem, ToolCall } from '../types';
 
 /** JSON-schema description of a tool the model may call. */
@@ -86,6 +87,16 @@ export interface LlmResult {
   research?: ResearchItem[];
   /** Container the provider created for server-side tools, to pass on within the run. */
   container?: string;
+  /** Id of the generation at the provider (OpenRouter `gen-â€¦`), for looking up its price later. */
+  generationId?: string;
+}
+
+/** Price and upstream provider of a finished generation, looked up after the call. */
+export interface GenerationInfo {
+  /** US dollars, or `null` if not known (yet). */
+  cost: number | null;
+  /** Upstream provider that served it, or `null`. */
+  provider: string | null;
 }
 
 /** A configured model endpoint that can answer requests. */
@@ -107,6 +118,23 @@ export interface LlmProvider {
    * @returns The window in tokens, or `null` if the server does not say.
    */
   contextWindow(): Promise<number | null>;
+
+  /**
+   * Lists the models the endpoint offers.
+   *
+   * @returns The models; empty if the endpoint has no model list.
+   * @throws {LlmError} When the list cannot be loaded.
+   */
+  listModels(): Promise<ModelInfo[]>;
+
+  /**
+   * Looks up price and provider of a generation the response did not report
+   * them for (OpenRouter's generation endpoint). Optional.
+   *
+   * @param id - The generation id from {@link LlmResult.generationId}.
+   * @returns What the endpoint knows, or `null`.
+   */
+  generationInfo?(id: string): Promise<GenerationInfo | null>;
 }
 
 /** Machine-readable kind of an {@link LlmError}. `context_overflow`: the request did not fit the context window. */

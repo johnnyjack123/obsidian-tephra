@@ -1,14 +1,16 @@
 import { Events, type EventRef } from 'obsidian';
 import { resolveAnchor } from '../core/anchor';
 import { COMPACTION_REQUEST, lastSummaryIndex, slimHistory } from '../core/compaction';
+import { estimateCost } from '../core/models';
 import { parseOutline, readsBySection, summarizeCoverage } from '../core/outline';
 import { buildReferenceContext, type ReferenceSource } from '../core/references';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { t } from '../i18n';
 import { isAbortError, LlmError, type LlmProvider, type LlmResult, type StreamSink } from '../llm/types';
 import type { ModelCatalog } from '../services/ModelCatalog';
+import type { ModelLists } from '../services/ModelLists';
 import type { ProviderProfile } from '../settings';
-import type { ChatMessage, ConsentMessage, ConsentStatus, PartialRead, PassageReference, ResearchItem, Session, SummaryMessage, UserMessage } from '../types';
+import type { CallStats, ChatMessage, ConsentMessage, ConsentStatus, PartialRead, PassageReference, ResearchItem, Session, SummaryMessage, UserMessage } from '../types';
 import { buildTurnContext } from './context';
 import { SYSTEM_PROMPT } from './prompt';
 import { ToolExecutor, toolSpecs, type ToolContext } from './tools';
@@ -20,8 +22,10 @@ export type ProviderResolution = { ok: true; provider: LlmProvider; profile: Pro
 export interface RunnerContext extends Omit<ToolContext, 'askConsent'> {
   /** Picks and configures the provider for a session. */
   providerFor: (session: Session) => ProviderResolution;
-  /** models.dev lookup for servers that do not report their context window. */
+  /** models.dev lookup for servers that do not report their context window, and list prices. */
   catalog: ModelCatalog;
+  /** Model lists of the endpoints, for list prices. */
+  models: ModelLists;
 }
 
 /** Outcome of {@link AgentRunner.send}. */
@@ -71,6 +75,9 @@ const MAX_PAUSE_RESUMES = 5;
 
 /** Maximum compactions per message, so a context that stays too large cannot loop. */
 const MAX_COMPACTIONS_PER_RUN = 2;
+
+/** Delays before asking OpenRouter for a generation's price, which is settled shortly after the call. */
+const GENERATION_LOOKUP_DELAYS_MS = [1500, 5000];
 
 /** Sink for the summary request: keeps streaming on (no timeouts on long prompts) without showing the text. */
 const SILENT_SINK: StreamSink = { text: () => undefined, thinking: () => undefined, tool: () => undefined, research: () => undefined };
@@ -168,7 +175,8 @@ export class AgentRunner extends Events {
     const detected = this.windowFor(resolved);
     const window = detected?.size ?? null;
     const source = detected?.source ?? null;
-    const measured = session.usage && session.usage.profileId === resolved.profile.id ? session.usage : null;
+    const usage = session.usage;
+    const measured = usage && usage.profileId === resolved.profile.id && (usage.model === undefined || usage.model === resolved.profile.model) ? usage : null;
     if (measured) {
       return { used: measured.tokens + this.estimateSince(session, measured.at), window, estimated: false, source };
     }
@@ -295,6 +303,7 @@ export class AgentRunner extends Events {
           break;
         }
         container = result.container;
+        await this.priceCall(resolution, result.stats);
         this.push(session, {
           id: newId('m'),
           createdAt: Date.now(),
@@ -305,8 +314,9 @@ export class AgentRunner extends Events {
           stats: result.stats,
           research: result.research,
         });
+        this.completeLater(session, resolution, result.stats, result.generationId);
         if (result.contextTokens !== null) {
-          session.usage = { tokens: result.contextTokens, at: Date.now(), profileId: resolution.profile.id };
+          session.usage = { tokens: result.contextTokens, at: Date.now(), profileId: resolution.profile.id, model: resolution.profile.model };
         }
 
         if (result.stop === 'refusal') {
@@ -527,6 +537,7 @@ export class AgentRunner extends Events {
     this.setLive(session.id, { phase: 'compacting', text: '', tool: null, research: [], callStartedAt: Date.now() });
     const request: UserMessage = { id: newId('m'), createdAt: Date.now(), role: 'user', text: COMPACTION_REQUEST, context: '', embeddedPaths: [] };
     let text: string;
+    let stats: CallStats | undefined;
     try {
       const result = await resolution.provider.complete({
         system: SYSTEM_PROMPT,
@@ -540,6 +551,9 @@ export class AgentRunner extends Events {
         effort: session.effort ?? undefined,
       });
       text = result.text.trim();
+      stats = result.stats;
+      await this.priceCall(resolution, stats);
+      this.completeLater(session, resolution, stats, result.generationId);
     } catch (error) {
       if (run.stopped || isAbortError(error)) {
         throw error;
@@ -560,7 +574,7 @@ export class AgentRunner extends Events {
       return false;
     }
 
-    const summary: SummaryMessage = { id: newId('m'), createdAt: Date.now(), role: 'summary', text, replaced, tokensBefore, trigger };
+    const summary: SummaryMessage = { id: newId('m'), createdAt: Date.now(), role: 'summary', text, replaced, tokensBefore, trigger, stats };
     session.messages.splice(before, 0, summary);
     // Note copies before the summary are gone for the model: forget what it read, except notes
     // attached to entries that stay after the summary (the current message when it was kept).
@@ -621,6 +635,61 @@ export class AgentRunner extends Events {
       answer.partialReads = partial;
       this.ctx.sessions.touch(session);
     }
+  }
+
+  /**
+   * Fills in the price of a call the provider did not price itself, from the
+   * endpoint's model list or models.dev. Such prices are marked as estimates.
+   */
+  private async priceCall(resolution: ResolvedProvider, stats: CallStats): Promise<void> {
+    if (typeof stats.cost === 'number') {
+      return;
+    }
+    const profile = resolution.profile;
+    const listed = this.ctx.models.find(profile, stats.model ?? profile.model)?.prices ?? this.ctx.models.find(profile, profile.model)?.prices;
+    const prices = listed ?? (await this.ctx.catalog.lookup(profile).catch(() => null))?.prices ?? null;
+    if (!prices) {
+      return;
+    }
+    const cost = estimateCost(stats, prices);
+    if (cost !== null) {
+      stats.cost = cost;
+      stats.costEstimated = true;
+    }
+  }
+
+  /**
+   * Asks the provider for the exact price and upstream provider of a
+   * generation whose response lacked them (OpenRouter), and updates the
+   * stored statistics when the answer arrives.
+   */
+  private completeLater(session: Session, resolution: ResolvedProvider, stats: CallStats, generationId: string | undefined): void {
+    const lookup = resolution.provider.generationInfo?.bind(resolution.provider);
+    if (!lookup || !generationId || ((stats.cost ?? null) !== null && !stats.costEstimated && stats.provider)) {
+      return;
+    }
+    const attempt = (index: number): void => {
+      window.setTimeout(() => {
+        void lookup(generationId).then((info) => {
+          if (info && info.cost !== null) {
+            stats.cost = info.cost;
+            stats.costEstimated = false;
+          }
+          if (info?.provider) {
+            stats.provider = info.provider;
+          }
+          if (info) {
+            // The chat may have been deleted meanwhile: saving it would bring it back.
+            if (this.ctx.sessions.get(session.id) === session) {
+              this.ctx.sessions.touch(session);
+            }
+          } else if (index + 1 < GENERATION_LOOKUP_DELAYS_MS.length) {
+            attempt(index + 1);
+          }
+        });
+      }, GENERATION_LOOKUP_DELAYS_MS[index]);
+    };
+    attempt(0);
   }
 
   private pointAtFirstReference(sources: ReferenceSource[]): void {
