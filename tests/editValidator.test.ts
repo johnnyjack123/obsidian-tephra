@@ -58,10 +58,28 @@ test('ambiguous or missing old_text is rejected with an error for the model', ()
   assert.equal(missing.ok, false);
 });
 
-test('empty old_text is only allowed for an empty note', () => {
-  assert.equal(validateEdits(DOC, [{ oldText: '', newText: 'x' }], GUARD).ok, false);
+test('empty old_text fills an empty note or appends a paragraph', () => {
   const empty = validateEdits('', [{ oldText: '', newText: 'Erster Inhalt' }], GUARD);
-  assert.equal(empty.ok, true);
+  assert.ok(empty.ok);
+  assert.equal(empty.resultText, 'Erster Inhalt');
+  const blank = validateEdits('\n\n', [{ oldText: '', newText: '# Neu' }], GUARD);
+  assert.ok(blank.ok);
+  assert.equal(blank.resultText, '# Neu');
+
+  const appended = validateEdits(DOC, [{ oldText: '', newText: '## Quellen' }], GUARD);
+  assert.ok(appended.ok);
+  assert.equal(appended.resultText, `${DOC}\n\n## Quellen`);
+  assert.equal(appended.risks.length, 0);
+  const afterNewline = validateEdits('Text\n', [{ oldText: '', newText: 'Mehr' }], GUARD);
+  assert.ok(afterNewline.ok);
+  assert.equal(afterNewline.resultText, 'Text\n\nMehr');
+
+  const together = validateEdits(DOC, [{ oldText: 'Tippfeler', newText: 'Tippfehler' }, { oldText: '', newText: 'Ende' }], GUARD);
+  assert.ok(together.ok);
+  assert.ok(together.resultText.includes('Tippfehler') && together.resultText.endsWith('\n\nEnde'));
+
+  assert.equal(validateEdits(DOC, [{ oldText: '', newText: 'a' }, { oldText: '', newText: 'b' }], GUARD).ok, false);
+  assert.equal(validateEdits(DOC, [{ oldText: '', newText: '  ' }], GUARD).ok, false);
 });
 
 test('overlapping edits, no-ops and blocked ranges are rejected', () => {

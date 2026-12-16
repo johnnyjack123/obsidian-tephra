@@ -4,7 +4,7 @@ import { contentHash, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { ScopedAgentSettings } from '../settings';
 import type { ScopeEntry, Session } from '../types';
-import { describeMode } from './prompt';
+import { describeMode, EMPTY_NOTE_HINT } from './prompt';
 
 /** Context that accompanies a user message. */
 export interface TurnContext {
@@ -87,6 +87,9 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
         const chunk = content.slice(0, settings.maxNoteChars);
         const more = chunk.length < content.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
         attachments.push(`<note handle="${entry.handle}" title="${name}" chars="${content.length}">`, chunk, '</note>' + more);
+        if (content.trim().length === 0) {
+          attachments.push(EMPTY_NOTE_HINT);
+        }
         session.lastSeen[entry.path] = hash;
         coverage[entry.path] = recordRead(coverage[entry.path], content, outline, 0, chunk.length);
         embeddedPaths.push(entry.path);

@@ -15,6 +15,7 @@ import type { FlashcardService } from '../services/FlashcardService';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { SessionManager } from '../services/SessionManager';
 import { WebError, type WebResearch } from '../services/WebResearch';
+import { EMPTY_NOTE_HINT } from './prompt';
 import type { ScopedAgentSettings } from '../settings';
 import type { ChatTarget, ConsentMessage, ConsentStatus, ScopeEntry, Session, ToolCall, WebLink } from '../types';
 
@@ -157,7 +158,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     {
       name: 'edit_note',
       description:
-        'Change a shared note by replacing exact passages. Only works in the modes "propose" (the edits become suggestions the user accepts with one click) and "edit" (the edits are applied right away, highlighted and revertible); in "feedback" mode it is refused. Each old_text must be copied from the latest read_note output and occur exactly once. Keep edits small and targeted; one call may contain several replacements.',
+        'Change a shared note by replacing exact passages. Only works in the modes "propose" (the edits become suggestions the user accepts with one click) and "edit" (the edits are applied right away, highlighted and revertible); in "feedback" mode it is refused. Each old_text must be copied from the latest read_note output and occur exactly once. To write into an empty note or to add text at the end of a note, use one edit with an empty old_text (""). Keep edits small and targeted; one call may contain several replacements.',
       parameters: {
         type: 'object',
         properties: {
@@ -168,7 +169,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
             items: {
               type: 'object',
               properties: {
-                old_text: { type: 'string', description: 'Exact current text to replace (unique in the note).' },
+                old_text: { type: 'string', description: 'Exact current text to replace (unique in the note), or "" to add new_text at the end of the note (or into an empty note).' },
                 new_text: { type: 'string', description: 'Replacement text. To insert, repeat old_text and add the new text before or after it.' },
               },
               required: ['old_text', 'new_text'],
@@ -400,6 +401,9 @@ export class ToolExecutor {
       start > 0 || end < content.length ? `range="${start}-${end}"` : '',
     ].filter(Boolean);
     const parts = [`<note ${attributes.join(' ')}>`, chunk, '</note>'];
+    if (content.trim().length === 0) {
+      parts.push(EMPTY_NOTE_HINT);
+    }
     if (end < to) {
       parts.push(
         sectionLabel

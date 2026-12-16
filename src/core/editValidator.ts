@@ -92,7 +92,9 @@ function engine(): DiffMatchPatch {
 /**
  * Parses and checks the replacements the model asked for before anything is
  * applied. Every `oldText` must match the current note exactly once (or, with
- * tolerant whitespace matching, map to exactly one range), hunks must not
+ * tolerant whitespace matching, map to exactly one range); one edit per call
+ * may have an empty `oldText`, which fills an empty note or adds its text at
+ * the end of the note in a paragraph of its own. Hunks must not
  * overlap each other or blocked ranges, and hard limits apply. The result also
  * lists every risk that requires a confirmation in the chat, such as emptying
  * the note (the "select all + delete" case), large deletions, frontmatter
@@ -118,6 +120,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
   }
 
   const hunks: PlannedHunk[] = [];
+  let appended = false;
   edits.forEach((edit, index) => {
     const n = index + 1;
     if (typeof edit.oldText !== 'string' || typeof edit.newText !== 'string') {
@@ -125,10 +128,18 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
       return;
     }
     if (edit.oldText.length === 0) {
-      if (doc.trim().length === 0 && edits.length === 1) {
+      // An empty old_text writes into an empty note or adds text at the end of the note.
+      if (appended) {
+        errors.push(`Edit ${n}: only one edit per call may have an empty old_text. Put all text for the end of the note into that one edit.`);
+        return;
+      }
+      appended = true;
+      if (edit.newText.trim().length === 0) {
+        errors.push(`Edit ${n}: new_text must contain text when old_text is empty.`);
+      } else if (doc.trim().length === 0) {
         hunks.push({ from: 0, to: doc.length, oldText: doc, newText: edit.newText });
       } else {
-        errors.push(`Edit ${n}: old_text must not be empty. To insert text, include the neighbouring text in old_text and repeat it in new_text.`);
+        hunks.push({ from: doc.length, to: doc.length, oldText: '', newText: appendSeparator(doc, edit.newText) + edit.newText });
       }
       return;
     }
@@ -264,6 +275,14 @@ function assessRisks(doc: string, result: string, hunks: PlannedHunk[], stats: E
     risks.push({ code: 'headings-removed', message: t('risk.headingsRemoved', { count: headingsBefore - headingsAfter }) });
   }
   return risks;
+}
+
+/** Line breaks that put appended text into a paragraph of its own. */
+function appendSeparator(doc: string, newText: string): string {
+  if (newText.startsWith('\n') || doc.endsWith('\n\n')) {
+    return '';
+  }
+  return doc.endsWith('\n') ? '\n' : '\n\n';
 }
 
 function rangesTouch(aFrom: number, aTo: number, bFrom: number, bTo: number): boolean {

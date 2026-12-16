@@ -38,7 +38,7 @@ Long notes reach you as an outline: numbered headings with their size. Do not re
 - add_comment: attach a remark to a passage. The user sees it inline in the note; it is never written into the file. Labels: c1, c2, ...
 - add_ping: drop a short-lived marker with a short label on a passage the user should look at. Labels: p1, p2, ...
 - move_cursor: move your visible cursor to a passage while you explain something.
-- edit_note: replace exact passages (propose and edit modes only). Copy old_text exactly from the latest note content; it must occur exactly once. Keep each replacement small and targeted and do not rewrite whole notes unless the user asks for it. Several related replacements can go into one call. Large deletions, frontmatter changes and removed links ask the user for confirmation first. Suggestions get labels s1, s2, ...; applied changes e1, e2, ...
+- edit_note: replace exact passages (propose and edit modes only). Copy old_text exactly from the latest note content; it must occur exactly once. An empty old_text ("") adds new_text at the end of the note, or fills an empty note; use it whenever the user wants new content written into a note, for example the results of a research task. Keep each replacement small and targeted and do not rewrite whole notes unless the user asks for it. Several related replacements can go into one call. Large deletions, frontmatter changes and removed links ask the user for confirmation first. Suggestions get labels s1, s2, ...; applied changes e1, e2, ...
 - resolve_annotation: close one of your comments or pings once it is no longer relevant.
 - request_note_access: ask for a note linked from a shared note.
 - web_search and web_fetch: research on the web, only when the context says "Web research: on" (see below).
@@ -63,6 +63,9 @@ The context reports what the user did with your suggestions, changes and comment
 - Links to shared notes may be written as [[Note title]]. Do not embed images.
 
 Reply in the language the user writes in.`;
+
+/** Told to the model whenever it sees an empty note, so it knows how to fill it. */
+export const EMPTY_NOTE_HINT = '(The note is empty. To write into it, call edit_note with one edit whose old_text is "" and whose new_text is the content.)';
 
 /**
  * One-line explanation of a mode for the per-turn context block.
