@@ -1,0 +1,175 @@
+/**
+ * Minimal stand-in for the "obsidian" module, so services that import it can
+ * run under Node in integration tests. The test runner aliases "obsidian" to
+ * this file. Only what the tested services use is implemented.
+ */
+
+// Services schedule saves with window.setTimeout.
+(globalThis as { window?: unknown }).window ??= globalThis;
+
+type Handler = (...data: unknown[]) => unknown;
+
+/** Event emitter with Obsidian's `on`/`trigger` API. */
+export class Events {
+  private readonly handlers = new Map<string, Handler[]>();
+
+  /**
+   * Subscribes to an event.
+   *
+   * @param name - Event name.
+   * @param callback - Handler.
+   * @returns A reference for `offref`.
+   */
+  on(name: string, callback: Handler): { name: string; callback: Handler } {
+    const list = this.handlers.get(name) ?? [];
+    list.push(callback);
+    this.handlers.set(name, list);
+    return { name, callback };
+  }
+
+  /**
+   * Removes a handler.
+   *
+   * @param ref - Reference returned by `on`.
+   */
+  offref(ref: { name: string; callback: Handler }): void {
+    const list = this.handlers.get(ref.name) ?? [];
+    this.handlers.set(
+      ref.name,
+      list.filter((handler) => handler !== ref.callback),
+    );
+  }
+
+  /**
+   * Calls all handlers of an event.
+   *
+   * @param name - Event name.
+   * @param data - Arguments for the handlers.
+   */
+  trigger(name: string, ...data: unknown[]): void {
+    for (const handler of this.handlers.get(name) ?? []) {
+      handler(...data);
+    }
+  }
+}
+
+/** Records notices instead of showing them. */
+export class Notice {
+  /** Every notice shown since the last reset. */
+  static log: string[] = [];
+
+  /**
+   * @param message - Notice text.
+   */
+  constructor(message: string) {
+    Notice.log.push(String(message));
+  }
+}
+
+/** Platform flags. */
+export const Platform = { isDesktopApp: true, isMobile: false };
+
+/** Base class of files and folders. */
+export class TAbstractFile {
+  /** Name including extension. */
+  name: string;
+  /** Parent folder. */
+  parent: TFolder | null = null;
+
+  /**
+   * @param path - Vault path.
+   */
+  constructor(public path: string) {
+    this.name = path.split('/').pop() ?? path;
+  }
+}
+
+/** A file. */
+export class TFile extends TAbstractFile {
+  /** Extension without dot. */
+  extension: string;
+  /** Name without extension. */
+  basename: string;
+  /** File statistics. */
+  stat = { ctime: 0, mtime: 0, size: 0 };
+
+  /**
+   * @param path - Vault path.
+   */
+  constructor(path: string) {
+    super(path);
+    const dot = this.name.lastIndexOf('.');
+    this.extension = dot >= 0 ? this.name.slice(dot + 1) : '';
+    this.basename = dot >= 0 ? this.name.slice(0, dot) : this.name;
+  }
+}
+
+/** A folder. */
+export class TFolder extends TAbstractFile {
+  /** Files and folders directly inside. */
+  children: TAbstractFile[] = [];
+
+  /** Whether this is the vault root. */
+  isRoot(): boolean {
+    return this.path === '/' || this.path === '';
+  }
+}
+
+/** Placeholder; tests never have open Markdown views. */
+export class MarkdownView {}
+
+/** Placeholder for UI classes some modules extend. */
+export class Modal {}
+
+/** Placeholder for UI classes some modules extend. */
+export class ItemView {}
+
+/**
+ * Strips heading and block parts from a link.
+ *
+ * @param link - Link text.
+ * @returns The path part.
+ */
+export function getLinkpath(link: string): string {
+  const cut = link.search(/[#^]/);
+  return cut >= 0 ? link.slice(0, cut) : link;
+}
+
+/**
+ * Normalizes slashes like Obsidian.
+ *
+ * @param path - Any path.
+ * @returns The normalized path.
+ */
+export function normalizePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+}
+
+/**
+ * Delegates to `globalThis.__requestUrl`, which a test may set.
+ *
+ * @param params - Request parameters.
+ * @returns What the test's implementation returns.
+ */
+export async function requestUrl(params: unknown): Promise<unknown> {
+  const impl = (globalThis as { __requestUrl?: (p: unknown) => Promise<unknown> }).__requestUrl;
+  if (!impl) {
+    throw new Error('requestUrl is not mocked in this test');
+  }
+  return impl(params);
+}
+
+/** No-op. */
+export function setIcon(): void {}
+
+/**
+ * Fixed UI language for tests.
+ *
+ * @returns `en`.
+ */
+export function getLanguage(): string {
+  return 'en';
+}
+
+/** Renderer stub. */
+export const MarkdownRenderer = { render: async (): Promise<void> => undefined };

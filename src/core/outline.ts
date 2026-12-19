@@ -3,7 +3,7 @@
  * has read. Lets the agent read long notes section by section instead of all
  * at once. No Obsidian dependency, so it can be unit tested.
  */
-import { contentHash } from './text';
+import { contentHash, escapeBlockEnds } from './text';
 
 /** One heading and the text that belongs to it. */
 export interface OutlineSection {
@@ -282,7 +282,7 @@ export function formatOutline(outline: NoteOutline, content: string, maxEntries 
     shown = outline.sections.filter((s) => s.level <= level).slice(0, maxEntries);
   }
   for (const section of shown) {
-    lines.push(`${section.index}. ${'#'.repeat(section.level)} ${section.title || '(untitled)'} (${formatChars(section.end - section.start)} chars)`);
+    lines.push(`${section.index}. ${'#'.repeat(section.level)} ${escapeBlockEnds(section.title) || '(untitled)'} (${formatChars(section.end - section.start)} chars)`);
   }
   const omitted = outline.sections.length - shown.length;
   if (omitted > 0) {

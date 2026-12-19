@@ -1,6 +1,7 @@
 import DiffMatchPatch from 'diff-match-patch';
 import { describeQuoteFailure, findQuote } from './quote';
-import { countHeadings, countLinks, frontmatterRange } from './text';
+import { countHeadings, frontmatterRange, removedLinks } from './text';
+import { introducedUrls } from './web';
 import { t } from '../i18n';
 
 /** One replacement as requested by the model. */
@@ -49,10 +50,18 @@ export interface PlannedHunk {
 /** A reason why an edit needs the user's explicit confirmation. */
 export interface RiskFlag {
   /** Machine-readable code. */
-  code: 'empties-note' | 'replaces-note' | 'deletion-ratio' | 'deletion-size' | 'frontmatter' | 'links-removed' | 'headings-removed';
+  code: 'empties-note' | 'replaces-note' | 'deletion-ratio' | 'deletion-size' | 'frontmatter' | 'links-removed' | 'headings-removed' | ActiveContentCode;
   /** German explanation shown on the confirmation card. */
   message: string;
 }
+
+/**
+ * Risks of content that acts on its own once Obsidian shows the note: web
+ * addresses (which the agent could later fetch or the user could click),
+ * images and embeds (loaded automatically), raw HTML and code that plugins
+ * execute (`dataviewjs`, Dataview's inline `$=`).
+ */
+export type ActiveContentCode = 'adds-urls' | 'adds-embeds' | 'adds-html' | 'adds-code';
 
 /** Size statistics of a planned edit. */
 export interface EditStats {
@@ -104,9 +113,10 @@ function engine(): DiffMatchPatch {
  * @param edits - Replacements requested by the model.
  * @param guard - Confirmation thresholds.
  * @param blocked - Ranges that must not be edited (pending suggestions).
+ * @param isKnownUrl - Tells whether a web address came from elsewhere (search results, the user); new unknown addresses need confirmation.
  * @returns Either English error messages for the model, or the planned hunks with risks.
  */
-export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSettings, blocked: BlockedRange[] = []): ValidationResult {
+export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSettings, blocked: BlockedRange[] = [], isKnownUrl: (url: string) => boolean = () => false): ValidationResult {
   const errors: string[] = [];
   if (!Array.isArray(edits) || edits.length === 0) {
     return { ok: false, errors: ['edits must contain at least one {old_text, new_text} pair.'] };
@@ -143,7 +153,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
       }
       return;
     }
-    const match = findQuote(doc, edit.oldText);
+    const match = findQuote(doc, edit.oldText, { keepParagraphs: true });
     if (!match.ok) {
       errors.push(`Edit ${n}: ${describeQuoteFailure(match, 'old_text')}`);
       return;
@@ -179,7 +189,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
 
   const resultText = applyHunks(doc, hunks);
   const stats = measure(doc, hunks);
-  const risks = assessRisks(doc, resultText, hunks, stats, guard);
+  const risks = [...assessRisks(doc, resultText, hunks, stats, guard), ...activeContentRisks(doc, resultText, isKnownUrl)];
   return { ok: true, hunks, risks, stats, resultText };
 }
 
@@ -262,19 +272,98 @@ function assessRisks(doc: string, result: string, hunks: PlannedHunk[], stats: E
   if (guard.confirmFrontmatter && frontmatter && hunks.some((h) => rangesTouch(h.from, h.to, frontmatter.from, frontmatter.to))) {
     risks.push({ code: 'frontmatter', message: t('risk.frontmatter') });
   }
+  risks.push(...structureRisks(doc, result, guard));
+  return risks;
+}
+
+/** Removed or retargeted links and removed headings. */
+function structureRisks(before: string, after: string, guard: GuardSettings): RiskFlag[] {
+  const risks: RiskFlag[] = [];
   if (guard.confirmLinkRemoval) {
-    const before = countLinks(doc);
-    const after = countLinks(result);
-    if (after < before) {
-      risks.push({ code: 'links-removed', message: t('risk.linksRemoved', { count: before - after }) });
+    const removed = removedLinks(before, after);
+    if (removed > 0) {
+      risks.push({ code: 'links-removed', message: t('risk.linksRemoved', { count: removed }) });
     }
   }
-  const headingsBefore = countHeadings(doc);
-  const headingsAfter = countHeadings(result);
-  if (headingsBefore - headingsAfter >= 2) {
-    risks.push({ code: 'headings-removed', message: t('risk.headingsRemoved', { count: headingsBefore - headingsAfter }) });
+  const headingsRemoved = countHeadings(before) - countHeadings(after);
+  if (headingsRemoved >= 2) {
+    risks.push({ code: 'headings-removed', message: t('risk.headingsRemoved', { count: headingsRemoved }) });
   }
   return risks;
+}
+
+/** Code block languages and inline prefixes that plugins execute when the note is shown. */
+const EXECUTABLE_CODE = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*(?:dataviewjs|js-engine|run-js)\b|`[ \t]*\$=/gm;
+/** Markdown images (a remote one is loaded automatically); wiki embeds of notes (`![[…]]`) are excluded. */
+const EMBED = /!\[(?!\[)/g;
+const HTML_TAG = /<[A-Za-z!/?]/g;
+
+function occurrences(text: string, pattern: RegExp): number {
+  return text.match(pattern)?.length ?? 0;
+}
+
+/**
+ * Lists content a change adds that acts on its own once the note is shown:
+ * new web addresses the agent made up (an address can carry note content to
+ * a server once fetched or clicked), Markdown images, raw HTML and code that
+ * plugins run. Addresses that came from search results or the user are fine.
+ *
+ * @param before - Note text before the change.
+ * @param after - Note text after the change.
+ * @param isKnownUrl - Tells whether an address came from elsewhere and may be written freely.
+ * @returns One risk per kind of active content, with the new addresses named.
+ */
+export function activeContentRisks(before: string, after: string, isKnownUrl: (url: string) => boolean = () => false): RiskFlag[] {
+  const risks: RiskFlag[] = [];
+  const urls = introducedUrls(before, after).filter((url) => !isKnownUrl(url));
+  if (urls.length > 0) {
+    const listed = urls.slice(0, 5).join(', ') + (urls.length > 5 ? ', …' : '');
+    risks.push({ code: 'adds-urls', message: t('risk.addsUrls', { count: urls.length, urls: listed }) });
+  }
+  if (occurrences(after, EMBED) > occurrences(before, EMBED)) {
+    risks.push({ code: 'adds-embeds', message: t('risk.addsEmbeds') });
+  }
+  if (occurrences(after, HTML_TAG) > occurrences(before, HTML_TAG)) {
+    risks.push({ code: 'adds-html', message: t('risk.addsHtml') });
+  }
+  if (occurrences(after, EXECUTABLE_CODE) > occurrences(before, EXECUTABLE_CODE)) {
+    risks.push({ code: 'adds-code', message: t('risk.addsCode') });
+  }
+  return risks;
+}
+
+/**
+ * Checks what several edits of one run did to a note together, so a large
+ * deletion cannot be split into small steps that each stay below the limits.
+ * Compares the note as it was before the run's first edit with the planned
+ * result of the current one.
+ *
+ * @param baseline - Note text before the first edit of the run (or since the last confirmation).
+ * @param result - Note text after the edit being planned.
+ * @param guard - Confirmation thresholds.
+ * @returns Risks of the combined change, worded as such.
+ */
+export function assessCumulative(baseline: string, result: string, guard: GuardSettings): RiskFlag[] {
+  const diffs = engine().diff_main(baseline, result);
+  engine().diff_cleanupSemantic(diffs);
+  let removedChars = 0;
+  for (const [op, text] of diffs) {
+    if (op === DiffMatchPatch.DIFF_DELETE) {
+      removedChars += text.length;
+    }
+  }
+  const risks: RiskFlag[] = [];
+  if (baseline.trim().length > 0 && result.trim().length === 0) {
+    risks.push({ code: 'empties-note', message: t('risk.emptiesNote') });
+  }
+  if (baseline.trim().length > 0 && baseline.length > 0 && removedChars / baseline.length > guard.maxDeletionRatio) {
+    risks.push({ code: 'deletion-ratio', message: t('risk.deletionRatio', { percent: Math.round((removedChars / baseline.length) * 100), limit: Math.round(guard.maxDeletionRatio * 100) }) });
+  }
+  if (removedChars > guard.maxDeletedChars) {
+    risks.push({ code: 'deletion-size', message: t('risk.deletedChars', { count: removedChars, limit: guard.maxDeletedChars }) });
+  }
+  risks.push(...structureRisks(baseline, result, guard));
+  return risks.map((risk) => ({ ...risk, message: t('risk.cumulative', { reason: risk.message }) }));
 }
 
 /** Line breaks that put appended text into a paragraph of its own. */

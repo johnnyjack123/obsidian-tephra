@@ -11,6 +11,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 - **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
 - **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
 - **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
+  - **Ziehen und Ablegen:** Notizen und Ordner ziehst du aus dem Dateiexplorer direkt in den Tab. Die Dateien bleiben dabei, wo sie sind; das Plugin liest nur, welche es sind.
+  - **Ordner:** Ein freigegebener Ordner erscheint als eigene Zeile, die du aufklappst, um seine Notizen zu sehen. Freigegeben sind alle Markdown-Notizen darin, auch in Unterordnern und auch solche, die du später hineinlegst. Verschiebst du eine Notiz aus dem Ordner heraus, verliert der Agent den Zugriff darauf (wie beim Entziehen). Den ganzen Vault auf einmal freizugeben geht nicht.
+  - Entziehst du eine einzelne Notiz eines freigegebenen Ordners, bleibt sie entzogen, bis du sie wieder hineinziehst oder über „Notiz freigeben“ hinzufügst.
 - **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, steht in der Seitenleiste unter dem Kopf eine kompakte Zeile mit dem Namen dieses Chats. Daneben sind Knöpfe zum Öffnen und Entziehen. Arbeitet der Agent gerade, ist die Zeile hervorgehoben. Die Notiz selbst bleibt frei von Hinweisen.
 - **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/suggest`, `/edit`):
   - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
@@ -22,7 +25,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
   - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.
   - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
-- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Ist sie an, recherchiert er von sich aus, sobald eine Antwort von aktuellen oder genauen Fakten abhängt, statt zu sagen, dass er etwas nicht wissen kann. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
+- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Ist sie an, recherchiert er von sich aus, sobald eine Antwort von aktuellen oder genauen Fakten abhängt, statt zu sagen, dass er etwas nicht wissen kann. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen. Seiten abrufen tut aber immer das Plugin selbst, damit für jede Adresse die Herkunftsprüfung gilt (siehe Sicherheitsmodell).
 - **Denkaufwand** (pro Chat mit `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
 - **Persönliche Anweisungen** (Einstellungen → Chat): Ein Textfeld für alles, was in jedem Chat gelten soll, z. B. wie der Agent dich anspricht, wie ausführlich er antwortet oder was er über dich wissen soll (höchstens 4.000 Zeichen). Sie stehen am Ende des Systemprompts. Ton, Sprache und Länge richten sich nach ihnen. Was der Agent lesen und ändern darf, können sie nicht erweitern. Verlangt deine aktuelle Nachricht etwas anderes, gilt die Nachricht.
 - **Streaming, Formeln, Statistik:**
@@ -111,6 +114,8 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 3. **Prüfung vor jeder Änderung:**
    - Der Agent muss den zu ersetzenden Text wörtlich zitieren, und das Zitat muss eindeutig sein.
    - Ein „Alles markieren + Löschen“, das Ersetzen der ganzen Notiz, große Löschungen, Änderungen am Frontmatter sowie entfernte Links oder Überschriften musst du im Chat ausdrücklich bestätigen. Die Grenzwerte stellst du in den Einstellungen ein.
+   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen, HTML und ausführbaren Code (z. B. `dataviewjs`), denn Obsidian würde sie beim Anzeigen laden bzw. ausführen. Die Bestätigung zeigt den vollständigen neuen Text.
+   - Die Grenzen gelten auch für viele kleine Änderungen hintereinander: Verglichen wird zusätzlich mit dem Stand vor der Aufgabe, damit niemand eine große Löschung in kleine Schritte zerlegen kann.
    - Es gibt harte Obergrenzen pro Aufruf.
    - Vorschläge, über die du noch nicht entschieden hast, darf der Agent nicht überschreiben.
 4. **Sicheres Schreiben ohne Sperre:**
@@ -118,12 +123,14 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Bei geöffneten Notizen läuft die Änderung über den Editor, deshalb funktioniert Strg+Z wie gewohnt.
 5. **Webrecherche mit Herkunftsprüfung:**
    - Aufrufen darf der Agent nur Adressen, die aus einer Suche, aus deinen Nachrichten oder aus einer freigegebenen Notiz stammen. Eine selbst zusammengesetzte URL wird abgewiesen, damit eine eingeschleuste Anweisung keine Notizinhalte in einer Adresse nach außen schicken kann.
-   - Adressen im lokalen Netz und auf diesem Rechner sind gesperrt.
+   - Adressen, die der Agent selbst in eine Notiz geschrieben hat (auch über angenommene Vorschläge), zählen nicht als „aus der Notiz“. Das Plugin merkt sie sich in `agent-urls.json`, auch über einen Neustart hinweg.
+   - Adressen im lokalen Netz und auf diesem Rechner sind gesperrt. Am Desktop prüft das Plugin dabei auch, wohin ein Name tatsächlich aufgelöst wird, und jede Weiterleitung einzeln. Auf Mobilgeräten wird nur die Adresse selbst geprüft.
    - Webrecherche ist pro Chat ausgeschaltet, bis du sie einschaltest.
 6. **Sichere Chat-Anzeige:**
-   - Antworten des Modells werden vor der Anzeige bereinigt.
+   - Antworten des Modells werden vor der Anzeige bereinigt: Zeichen, mit denen HTML oder ein Bild beginnen würde, werden mit einem unsichtbaren Trennzeichen entschärft, unabhängig davon, wie der Markdown-Parser den Text liest. Nach dem Rendern entfernt das Plugin außerdem alle Bilder, eingebetteten Inhalte, Skripte und Ereignis-Attribute.
    - Kein HTML.
-   - Externe Bilder werden zu Links, damit über Bild-URLs keine Daten abfließen können.
+   - Externe Bilder werden zu Links. Beim Anzeigen eines Bildes würde Obsidian es vom fremden Server herunterladen; in der Bildadresse könnten Notizinhalte stecken, und der Server sähe außerdem deine IP-Adresse und den Zeitpunkt.
+   - Links zeigen nur auf `http`, `https`, `mailto` oder interne Notizen. Interne Links öffnen nur bestehende Notizen und legen keine neuen an.
    - `![[Einbettungen]]` werden zu Links, damit nicht freigegebene Notizen nicht angezeigt werden.
    - Codeblöcke, die Plugins ausführen würden (z. B. `dataviewjs`), werden als normaler Text angezeigt.
    - In Formeln werden `<` und `>` zu `\lt` und `\gt`.
@@ -136,18 +143,24 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Das Anthropic-SDK liest keine Zugangsdaten aus Umgebungsvariablen oder lokalen CLI-Profilen.
    - Header aus `ANTHROPIC_CUSTOM_HEADERS` werden entfernt.
    - Unverschlüsselte Verbindungen zu entfernten Servern werden in den Einstellungen als Warnung angezeigt.
+9. **Endpunkte pro Gerät bestätigt:** Ändert sich die Adresse, der Typ oder der Schlüsseleintrag eines Profils außerhalb der Einstellungen dieses Geräts (z. B. durch Sync der Plugin-Daten), sendet das Plugin nichts dorthin, bis du die neue Adresse in den Einstellungen bestätigst. Beim ersten Start mit dieser Prüfung gelten die vorhandenen Profile als bestätigt. Die Bestätigungen liegen im lokalen Speicher von Obsidian auf diesem Gerät, nicht im Vault.
+10. **Gespeicherte Sitzungen werden geprüft:** Sitzungsdateien liegen im Vault. Freigaben darin, die nicht die erwartete Form haben, werden beim Laden verworfen.
 
 **Grenzen (ehrlich):**
 
 - **Abschottung auf Plugin-Ebene:** Die Isolation findet im Plugin statt, nicht im Betriebssystem. Obsidian-Plugins laufen mit vollen Rechten. Die Garantie lautet also: Das Plugin gibt dem Modell nichts, was du nicht freigegeben hast.
 - **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte und deine persönlichen Anweisungen werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
-- **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt. Was der Agent in seinen eigenen Antworten bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
+- **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt, auch aus den Werkzeugaufrufen des Agenten. Was der Agent in seinen eigenen Antworten oder in einer Zusammenfassung des Chats bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
+- **Schlüsselbund:** Andere Obsidian-Plugins können den Schlüsselbund ebenfalls lesen. Die Verschlüsselung des Betriebssystems schützt die Datei auf der Platte, nicht vor Programmen, die unter deinem Benutzerkonto laufen.
+- **Eingebettete Inhalte in Notizen:** Bilder, Einbettungen und Code, die bereits in deinen Notizen stehen, rendert Obsidian wie gewohnt. Die Prüfung oben gilt für das, was der Agent neu hineinschreibt.
 
 ## Wo die Daten liegen
 
 Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
 
-Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit Karten und Lernstand. Wird die Notiz gelöscht, löscht das Plugin auch ihren Stapel, denn die Karten stammen aus ihrem Inhalt.
+Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit Karten und Lernstand. Wird die Notiz gelöscht, legt das Plugin ihren Stapel 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind Karten und Lernstand wieder da. Danach wird der Stapel gelöscht.
+
+Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/scoped-agent/agent-urls.json` (höchstens 5.000).
 
 Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.
 

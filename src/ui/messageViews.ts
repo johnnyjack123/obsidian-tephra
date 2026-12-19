@@ -1,5 +1,5 @@
-import { MarkdownRenderer, type App, type Component } from 'obsidian';
-import { sanitizeChatMarkdown } from '../core/markdownSafety';
+import { getLinkpath, MarkdownRenderer, Notice, type App, type Component } from 'obsidian';
+import { isLocalReference, isSafeLinkHref, isUnsafeAttribute, restoreNeutralized, sanitizeChatMarkdown, UNSAFE_ELEMENTS } from '../core/markdownSafety';
 import { summarizeCost } from '../core/models';
 import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
@@ -96,12 +96,53 @@ export async function renderChatMarkdown(ctx: Pick<MessageRenderContext, 'servic
 export async function renderSafeMarkdown(app: App, markdown: string, el: HTMLElement, sourcePath: string, component: Component): Promise<void> {
   el.empty();
   await MarkdownRenderer.render(app, sanitizeChatMarkdown(markdown), el, sourcePath, component);
-  // Defense in depth: drop anything that could load remote content.
-  el.querySelectorAll('img, iframe, video, audio, object, embed, script, link, style').forEach((node) => node.remove());
-  el.querySelectorAll('a.external-link').forEach((anchor) => {
+  cleanRenderedMarkdown(el);
+}
+
+/**
+ * Second line of defense after rendering (the sanitizer already keeps HTML,
+ * images and plugin code out of the Markdown): removes elements and
+ * attributes that could load remote content or run code, turns links with
+ * other schemes than http(s), mailto and in-page anchors into plain text,
+ * and removes the invisible neutralizers from the visible text.
+ *
+ * @param el - Element with rendered chat Markdown.
+ */
+export function cleanRenderedMarkdown(el: HTMLElement): void {
+  el.querySelectorAll(UNSAFE_ELEMENTS).forEach((node) => node.remove());
+  el.querySelectorAll('use').forEach((node) => {
+    if (!isLocalReference(node.getAttribute('href') ?? node.getAttribute('xlink:href') ?? '')) {
+      node.remove();
+    }
+  });
+  el.querySelectorAll('*').forEach((node) => {
+    for (const attribute of Array.from(node.attributes)) {
+      if (isUnsafeAttribute(attribute.name, attribute.value)) {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  });
+  el.querySelectorAll('a').forEach((anchor) => {
+    if (anchor.classList.contains('internal-link')) {
+      // Opened by wireInternalLinks, which only opens notes that exist.
+      return;
+    }
+    if (!isSafeLinkHref(anchor.getAttribute('href') ?? '')) {
+      const text = createSpan({ text: anchor.textContent ?? '' });
+      anchor.replaceWith(text);
+      return;
+    }
     anchor.setAttribute('rel', 'noopener noreferrer');
     anchor.setAttribute('target', '_blank');
   });
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text;
+    const restored = restoreNeutralized(text.data);
+    if (restored !== text.data) {
+      text.data = restored;
+    }
+  }
 }
 
 /**
@@ -116,6 +157,11 @@ export function wireInternalLinks(ctx: Pick<MessageRenderContext, 'services' | '
     if (target instanceof HTMLAnchorElement) {
       event.preventDefault();
       const href = target.getAttribute('data-href') ?? target.getAttribute('href') ?? '';
+      // Only existing notes: following a link to a missing note would create it.
+      if (!ctx.services.app.metadataCache.getFirstLinkpathDest(getLinkpath(href), ctx.session.originPath)) {
+        new Notice(t('notice.linkMissing', { link: shorten(href, 60) }));
+        return;
+      }
       void ctx.services.app.workspace.openLinkText(href, ctx.session.originPath, false);
     }
   });
@@ -511,13 +557,16 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
       el.createDiv({ cls: 'sa-consent__reason', text: edit.summary });
     }
     const details = el.createEl('details', { cls: 'sa-diff' });
+    // Open while the decision is pending, so the text is seen before it is allowed.
+    details.open = pending;
     details.createEl('summary', { text: t('consent.risky.hunks', { count: edit.hunks.length }) });
     for (const hunk of edit.hunks) {
       const block = details.createDiv({ cls: 'sa-diff__hunk' });
       if (hunk.oldText) {
-        block.createDiv({ cls: 'sa-diff__line sa-diff__line--delete', text: shorten(hunk.oldText, 1200) });
+        // The full text: the user must see everything they approve (the block scrolls).
+        block.createDiv({ cls: 'sa-diff__line sa-diff__line--delete', text: hunk.oldText });
       }
-      block.createDiv({ cls: 'sa-diff__line sa-diff__line--insert', text: hunk.newText ? shorten(hunk.newText, 1200) : t('consent.risky.nothing') });
+      block.createDiv({ cls: 'sa-diff__line sa-diff__line--insert', text: hunk.newText ? hunk.newText : t('consent.risky.nothing') });
     }
     if (pending) {
       const actions = el.createDiv({ cls: 'sa-consent__actions' });

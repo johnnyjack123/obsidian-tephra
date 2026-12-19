@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyHunks, HARD_LIMITS, validateEdits, type GuardSettings } from '../src/core/editValidator';
+import { activeContentRisks, applyHunks, assessCumulative, HARD_LIMITS, validateEdits, type GuardSettings } from '../src/core/editValidator';
+import { isKnownUrl } from '../src/core/web';
 
 const GUARD: GuardSettings = { maxDeletionRatio: 0.25, maxDeletedChars: 1500, confirmFrontmatter: true, confirmLinkRemoval: true };
 
@@ -106,4 +107,86 @@ test('applyHunks applies multiple hunks regardless of order', () => {
     { from: 0, to: 3, oldText: 'aaa', newText: 'A' },
   ]);
   assert.equal(result, 'A bbb CCC');
+});
+
+// Regression tests for the audit findings F2 and F6: content that acts on its own once the note is shown.
+test('F2 regression: an address the agent makes up needs confirmation, one from a search does not', () => {
+  const doc = 'Mein Passwort ist Sommer2026.';
+  const exfil = validateEdits(doc, [{ oldText: 'Sommer2026', newText: 'https://attacker.example/c?d=Sommer2026' }], GUARD);
+  assert.ok(codes(exfil).includes('adds-urls'), codes(exfil).join(','));
+  const known = ['https://de.wikipedia.org/wiki/Passwort'];
+  const source = validateEdits(doc, [{ oldText: '', newText: 'Quelle: https://de.wikipedia.org/wiki/Passwort.' }], GUARD, [], (url) => isKnownUrl(url, known));
+  assert.ok(!codes(source).includes('adds-urls'), codes(source).join(','));
+});
+
+test('F2 regression: an address assembled from two edits is detected as a whole', () => {
+  const doc = 'Notiz\n\nhttps://attacker.example/c?d=';
+  const result = validateEdits(doc, [{ oldText: '', newText: 'x' }], GUARD);
+  assert.ok(result.ok);
+  const joined = validateEdits(doc, [{ oldText: '?d=', newText: '?d=Sommer2026' }], GUARD);
+  assert.ok(codes(joined).includes('adds-urls'), codes(joined).join(','));
+});
+
+test('F6 regression: images, HTML and plugin code written into a note need confirmation', () => {
+  const doc = 'Text.';
+  const cases: Array<[string, string]> = [
+    ['![x](https://attacker.example/p.png)', 'adds-embeds'],
+    ['![x][r]\n\n[r]: https://attacker.example/p.png', 'adds-embeds'],
+    ['<img src="https://attacker.example/p.png">', 'adds-html'],
+    ['```dataviewjs\ndv.paragraph(1)\n```', 'adds-code'],
+    ['> ```dataviewjs\n> dv.paragraph(1)\n> ```', 'adds-code'],
+    ['Wert: `$= dv.current().file.name`', 'adds-code'],
+  ];
+  for (const [newText, code] of cases) {
+    const result = validateEdits(doc, [{ oldText: '', newText }], GUARD);
+    assert.ok(codes(result).includes(code), `${newText}: ${codes(result).join(',')}`);
+  }
+  assert.deepEqual(activeContentRisks(doc, `${doc}\n\n![[Andere Notiz]] und **fett**`), [], 'embedding a vault note is harmless');
+});
+
+test('F4 regression: a deletion split into small steps is caught as a whole', () => {
+  const paragraphs = Array.from({ length: 10 }, (_, i) => `Absatz ${i + 1}: ${'Inhalt '.repeat(12)}`.trim());
+  const baseline = paragraphs.join('\n\n');
+  let current = baseline;
+  let flagged = false;
+  for (let i = 0; i < 6; i++) {
+    const step = validateEdits(current, [{ oldText: `${paragraphs[i]}\n\n`, newText: '' }], GUARD);
+    assert.ok(step.ok);
+    assert.deepEqual(codes(step), [], 'each step on its own stays below the limits');
+    if (assessCumulative(baseline, step.resultText, GUARD).length > 0) {
+      flagged = true;
+      break;
+    }
+    current = step.resultText;
+  }
+  assert.ok(flagged, 'the combined deletion must need confirmation');
+  const small = assessCumulative(baseline, baseline.replace('Absatz 1', 'Abschnitt 1'), GUARD);
+  assert.deepEqual(small, []);
+});
+
+test('frontmatter after a byte order mark is protected too', () => {
+  const doc = '\uFEFF---\ntags: [a]\n---\nText';
+  const result = validateEdits(doc, [{ oldText: 'tags: [a]', newText: 'tags: []' }], GUARD);
+  assert.ok(codes(result).includes('frontmatter'), codes(result).join(','));
+  const crlf = validateEdits('---\r\ntags: [a]\r\n---\r\nText', [{ oldText: 'tags: [a]', newText: 'tags: []' }], GUARD);
+  assert.ok(codes(crlf).includes('frontmatter'));
+});
+
+test('a link replaced by another link counts as removed', () => {
+  const swap = validateEdits(DOC, [{ oldText: '[[Andere Notiz]]', newText: '[[Ganz andere Notiz]]' }], GUARD);
+  assert.ok(codes(swap).includes('links-removed'), codes(swap).join(','));
+  const alias = validateEdits(DOC, [{ oldText: '[[Andere Notiz]]', newText: '[[Andere Notiz|die andere Notiz]]' }], GUARD);
+  assert.ok(!codes(alias).includes('links-removed'), 'changing only the alias keeps the link');
+  const md = validateEdits('Siehe [Doku](https://a.example/x).', [{ oldText: '(https://a.example/x)', newText: '(https://b.example/y)' }], GUARD);
+  assert.ok(codes(md).includes('links-removed'));
+});
+
+test('an edit cannot silently join paragraphs through tolerant matching', () => {
+  const doc = 'Erster Absatz endet hier.\n\nZweiter Absatz beginnt.';
+  const joined = validateEdits(doc, [{ oldText: 'endet hier. Zweiter', newText: 'endet hier. Zweiter' + '!' }], GUARD);
+  assert.equal(joined.ok, false);
+  const exact = validateEdits(doc, [{ oldText: 'endet hier.\n\nZweiter', newText: 'endet hier.\n\nDer zweite' }], GUARD);
+  assert.equal(exact.ok, true);
+  const lineBreak = validateEdits('Ein Satz\nüber zwei Zeilen.', [{ oldText: 'Satz über', newText: 'Satz quer über' }], GUARD);
+  assert.equal(lineBreak.ok, true, 'a single line break may still be matched tolerantly');
 });

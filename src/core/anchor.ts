@@ -76,6 +76,100 @@ export function resolveAnchor(doc: string, anchor: TextAnchor): ResolvedRange | 
   return resolveByContext(doc, anchor);
 }
 
+/** Context characters that must match on each side at the last known position. */
+const STRICT_CONTEXT_AT_POSITION = 8;
+/** Context characters that must match on each side anywhere else. */
+const STRICT_CONTEXT_ELSEWHERE = 16;
+
+/**
+ * Finds the place for a write (accepting a suggestion, reverting a change)
+ * without guessing. Unlike {@link resolveAnchor}, which may place a highlight
+ * approximately, this only returns a range that contains exactly `expected`
+ * and is confirmed by its surroundings:
+ * 1. the last known position, if `expected` is there and the neighbouring
+ *    text matches the stored context on both sides (at least 8 characters);
+ * 2. otherwise the only occurrence of `expected` whose neighbouring text
+ *    matches the stored context on both sides (at least 16 characters).
+ * A side without stored context (the passage was at the start or end of the
+ * note) must still be at the start or end. Anything else returns `null`, so
+ * the caller marks the annotation as outdated instead of changing text
+ * somewhere else.
+ *
+ * @param doc - Current document text.
+ * @param anchor - The stored anchor (its context and last known position are used).
+ * @param expected - Text that must be at the returned range.
+ * @returns The range, or `null` if it cannot be confirmed.
+ */
+export function locateStrict(doc: string, anchor: TextAnchor, expected: string): { from: number; to: number } | null {
+  const len = expected.length;
+  const fits = (from: number, required: number): boolean => {
+    const to = from + len;
+    if (from < 0 || to > doc.length || doc.slice(from, to) !== expected) {
+      return false;
+    }
+    const before = commonSuffixLength(doc.slice(Math.max(0, from - anchor.prefix.length), from), anchor.prefix);
+    const after = commonPrefixLength(doc.slice(to, to + anchor.suffix.length), anchor.suffix);
+    const beforeOk = anchor.prefix.length === 0 ? from === 0 : before >= Math.min(required, anchor.prefix.length);
+    const afterOk = anchor.suffix.length === 0 ? to === doc.length : after >= Math.min(required, anchor.suffix.length);
+    return beforeOk && afterOk;
+  };
+  if (fits(anchor.start, STRICT_CONTEXT_AT_POSITION)) {
+    return { from: anchor.start, to: anchor.start + len };
+  }
+  let found: number | null = null;
+  const consider = (from: number): boolean => {
+    if (!fits(from, STRICT_CONTEXT_ELSEWHERE)) {
+      return true;
+    }
+    if (found !== null) {
+      found = -1;
+      return false;
+    }
+    found = from;
+    return true;
+  };
+  if (len > 0) {
+    let index = doc.indexOf(expected);
+    let count = 0;
+    while (index !== -1 && count < MAX_EXACT_CANDIDATES && consider(index)) {
+      count++;
+      index = doc.indexOf(expected, index + 1);
+    }
+  } else {
+    // An insertion point: look where the stored context meets.
+    const probe = anchor.prefix.slice(-STRICT_CONTEXT_ELSEWHERE);
+    let index = probe.length > 0 ? doc.indexOf(probe) : 0;
+    let count = 0;
+    while (index !== -1 && count < MAX_EXACT_CANDIDATES && consider(index + probe.length)) {
+      count++;
+      index = probe.length > 0 ? doc.indexOf(probe, index + 1) : -1;
+    }
+  }
+  return found === null || found === -1 ? null : { from: found, to: found + len };
+}
+
+/**
+ * Follows a range through a write: shifts it when the replacements lie before
+ * it, keeps it when they lie after it.
+ *
+ * @param from - Start of the range in the text before the write.
+ * @param to - End of the range in the text before the write.
+ * @param hunks - The write's replacements, with offsets into the text before it.
+ * @returns The range in the text after the write, or `null` if a replacement overlaps it.
+ */
+export function mapRangeThroughHunks(from: number, to: number, hunks: ReadonlyArray<{ from: number; to: number; newText: string }>): { from: number; to: number } | null {
+  let shift = 0;
+  for (const hunk of hunks) {
+    if (hunk.to <= from) {
+      // Before the range or ending where it starts (an insertion at its start goes before it).
+      shift += hunk.newText.length - (hunk.to - hunk.from);
+    } else if (hunk.from < to) {
+      return null;
+    }
+  }
+  return { from: from + shift, to: to + shift };
+}
+
 function resolveExact(doc: string, anchor: TextAnchor): ResolvedRange | null {
   const len = anchor.exact.length;
   let best: ResolvedRange | null = null;

@@ -43,13 +43,14 @@ function environmentHeaderNames(): Set<string> {
 /**
  * Creates the fetch used by the SDK: the given transport without headers
  * that came from the environment instead of the plugin configuration. If the
- * environment tried to override the credential, the configured key is set again.
+ * environment tried to override the credential, the configured key is set again
+ * in the header the SDK uses for it (`x-api-key`).
  *
  * @param apiKey - The key configured in the plugin, if any.
  * @param base - Underlying transport (streaming or buffered).
  * @returns A fetch-compatible function.
  */
-function createIsolatedFetch(apiKey: string | null, base: FetchLike): FetchLike {
+export function createIsolatedFetch(apiKey: string | null, base: FetchLike): FetchLike {
   return async (input, init) => {
     const blocked = environmentHeaderNames();
     if (blocked.size === 0 || !init?.headers) {
@@ -61,8 +62,8 @@ function createIsolatedFetch(apiKey: string | null, base: FetchLike): FetchLike 
         headers.delete(name);
       }
     }
-    if (apiKey && (blocked.has('authorization') || blocked.has('x-api-key'))) {
-      headers.set('authorization', `Bearer ${apiKey}`);
+    if (apiKey && blocked.has('x-api-key')) {
+      headers.set('x-api-key', apiKey);
     }
     return base(input, { ...init, headers });
   };
@@ -128,8 +129,10 @@ export class AnthropicProvider implements LlmProvider {
     const turns = buildTurns(request.history, { pruneStaleNotes: false, handles: request.handles });
     const tools: NonNullable<CreateParams['tools']> = request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
     if (request.nativeWeb && this.official) {
+      // Only the server-side search: the server-side web_fetch would open any URL in the context,
+      // including one the agent wrote into a note itself. The plugin's own web_fetch checks where a URL came from.
       if (supportsDynamicWebTools(model)) {
-        tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: WEB_MAX_USES }, { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: WEB_MAX_USES });
+        tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: WEB_MAX_USES });
       } else {
         tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: WEB_MAX_USES });
       }

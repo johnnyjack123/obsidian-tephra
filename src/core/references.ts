@@ -1,5 +1,6 @@
 import type { PassageReference } from '../types';
 import { resolveAnchor } from './anchor';
+import { escapeBlockEnds } from './text';
 
 /** Most passages that can be attached to one message. */
 export const MAX_REFERENCES = 6;
@@ -53,8 +54,8 @@ export function lineRange(doc: string, from: number, to: number): { first: numbe
 }
 
 function excerpt(text: string): { body: string; truncated: boolean } {
-  // Keep the block structure intact even if the passage contains the closing tag.
-  const safe = text.replace(/<\/selection>/gi, '<\\/selection>');
+  // Keep the block structure intact even if the passage contains a closing tag (also </note>, </selections>).
+  const safe = escapeBlockEnds(text);
   if (safe.length <= MAX_REFERENCE_CHARS) {
     return { body: safe, truncated: false };
   }

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildTurnContext, describeNow, languageName, type TurnEnvironment } from '../src/agent/context';
-import { createSession } from '../src/core/session';
+import { noteCreated, shareFolder } from '../src/core/folders';
+import { createSession, grantAccess } from '../src/core/session';
 import type { NoteAccess } from '../src/services/NoteAccess';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
@@ -36,4 +37,32 @@ test('every turn carries the time; the model is announced at the start and on a 
 
   const third = await buildTurnContext(session, notes, DEFAULT_SETTINGS, web, env('anthropic/claude-sonnet-5-5 via OpenRouter', '2026-12-18T08:05:00Z'));
   assert.match(third.context, /Model answering this chat: anthropic\/claude-sonnet-5-5 via OpenRouter - changed from openai\/gpt-5\.5 via OpenRouter since your last turn/);
+});
+
+test('shared folders: small ones list every note, large ones list handles only when they change', async () => {
+  const session = createSession('Start.md', 'propose', 'Test');
+  grantAccess(session, 'Start.md', 'origin');
+  shareFolder(session, 'Klein', ['Klein/a.md', 'Klein/b.md']);
+  shareFolder(session, 'Gross', Array.from({ length: 30 }, (_, i) => `Gross/n${i}.md`));
+  const read: string[] = [];
+  const counting = { readContent: async (path: string) => (read.push(path), 'Some text.') } as unknown as NoteAccess;
+  const env: TurnEnvironment = { now: new Date('2026-12-16T19:41:00Z'), timeZone: 'UTC', language: 'en', model: null };
+
+  const first = await buildTurnContext(session, counting, DEFAULT_SETTINGS, web, env);
+  assert.match(first.context, /Shared folder "Klein" \(2 notes; notes added to it later are shared with you automatically\):\n {2}- n\d+ "a", 10 chars - not read yet\n/);
+  assert.match(first.context, /Shared folder "Gross" \(30 notes/);
+  assert.equal((first.context.match(/\(Gross\/n\d+\.md\) - not read yet/g) ?? []).length, 30);
+  assert.ok(!read.some((path) => path.startsWith('Gross/')), 'notes of a large folder are not read for the list');
+
+  const second = await buildTurnContext(session, counting, DEFAULT_SETTINGS, web, env);
+  assert.doesNotMatch(second.context, /\(Gross\/n\d+\.md\)/);
+  assert.match(second.context, /\(30 more notes not read yet, unchanged since they were listed in an earlier context\)/);
+
+  noteCreated(session, 'Gross/neu.md');
+  const third = await buildTurnContext(session, counting, DEFAULT_SETTINGS, web, env);
+  assert.equal((third.context.match(/\(Gross\/[^)]+\.md\) - not read yet/g) ?? []).length, 31, 'listed again after a change');
+
+  session.announcedFolders = undefined;
+  const afterSummary = await buildTurnContext(session, counting, DEFAULT_SETTINGS, web, env);
+  assert.match(afterSummary.context, /\(Gross\/n0\.md\) - not read yet/);
 });

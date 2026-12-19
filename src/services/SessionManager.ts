@@ -1,6 +1,7 @@
 import { Events, type EventRef } from 'obsidian';
-import { createSession, migrateSession, redactPath, renamePath } from '../core/session';
-import { locale } from '../i18n';
+import { folderDeleted, folderRenamed, isInFolder, normalizeFolder, reconcileFolder } from '../core/folders';
+import { createSession, migrateSession, newId, redactPath, renamePath } from '../core/session';
+import { locale, t } from '../i18n';
 import type { SessionStore } from '../store/SessionStore';
 import type { Session, SessionMode } from '../types';
 
@@ -199,8 +200,88 @@ export class SessionManager extends Events {
     }
   }
 
+  /**
+   * Updates shared folders after a folder was renamed or moved, and the
+   * paths of their notes (Obsidian also reports each note; renaming twice is harmless).
+   *
+   * @param oldFolder - Previous folder path.
+   * @param newFolder - New folder path.
+   */
+  handleFolderRename(oldFolder: string, newFolder: string): void {
+    const from = normalizeFolder(oldFolder);
+    const to = normalizeFolder(newFolder);
+    for (const session of this.sessions.values()) {
+      let touched = folderRenamed(session, from, to);
+      for (const path of Object.keys(session.handles)) {
+        if (isInFolder(path, from)) {
+          touched = renamePath(session, path, `${to}/${path.slice(from.length + 1)}`) || touched;
+        }
+      }
+      if (touched) {
+        this.touch(session);
+      }
+    }
+  }
+
+  /**
+   * Removes the grants of a deleted folder and its notes from every scope
+   * (in case Obsidian does not report each note on its own).
+   *
+   * @param folder - Path of the deleted folder.
+   */
+  handleFolderDelete(folder: string): void {
+    const path = normalizeFolder(folder);
+    const notes = new Set<string>();
+    for (const session of this.sessions.values()) {
+      session.scope.filter((entry) => isInFolder(entry.path, path)).forEach((entry) => notes.add(entry.path));
+      if (folderDeleted(session, path)) {
+        this.touch(session);
+      }
+    }
+    notes.forEach((note) => this.handleDelete(note));
+  }
+
+  /**
+   * Brings every shared folder in line with the vault: shares notes that were
+   * added to it and revokes notes that left it. Each change is noted in the chat.
+   *
+   * @param listNotes - Lists the vault paths of all Markdown notes in a folder and its subfolders.
+   * @returns Number of notes added or revoked.
+   */
+  reconcileFolders(listNotes: (folder: string) => string[]): number {
+    let changes = 0;
+    for (const session of this.sessions.values()) {
+      let touched = false;
+      for (const grant of [...(session.folders ?? [])]) {
+        const { added, revoked } = reconcileFolder(session, grant.path, listNotes(grant.path));
+        for (const entry of added) {
+          this.noteEvent(session, t('event.folderAdded', { title: titleOf(entry.path), folder: grant.path || '/' }));
+        }
+        for (const path of revoked) {
+          this.noteEvent(session, t('event.folderRemoved', { title: titleOf(path), folder: grant.path || '/' }));
+        }
+        if (added.length + revoked.length > 0) {
+          changes += added.length + revoked.length;
+          touched = true;
+        }
+      }
+      if (touched) {
+        this.touch(session);
+      }
+    }
+    return changes;
+  }
+
+  private noteEvent(session: Session, text: string): void {
+    session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text, tone: 'info' });
+  }
+
   /** Writes all pending changes to disk. */
   async flush(): Promise<void> {
     await this.store.flush();
   }
+}
+
+function titleOf(path: string): string {
+  return path.split('/').pop()?.replace(/\.md$/, '') ?? path;
 }

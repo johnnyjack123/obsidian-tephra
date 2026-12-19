@@ -1,15 +1,16 @@
-import { Component, ItemView, MarkdownView, Menu, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
+import { Component, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import type { LiveTurn } from '../agent/AgentRunner';
 import { createAnchor } from '../core/anchor';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
 import { MAX_REFERENCES } from '../core/references';
-import { grantAccess, newId, revokeAccess, scopeEntryFor } from '../core/session';
+import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, unshareFolder } from '../core/folders';
+import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatCost, formatNumber, formatTokens, t, type MessageKey } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
-import type { Annotation, CallStats, EffortSetting, PassageReference, Session, SessionMode } from '../types';
+import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
 import { badge, button, formatTime, icon, noteTitle } from './dom';
 import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
 import { FlashcardPanel } from './FlashcardPanel';
@@ -95,6 +96,8 @@ export class ChatView extends ItemView {
   private overviewListEl: HTMLElement | null = null;
   private chatPanel!: HTMLElement;
   private scopePanel!: HTMLElement;
+  /** Shared folders whose notes are shown in the access tab. */
+  private readonly expandedFolders = new Set<string>();
   private annotationsPanel!: HTMLElement;
   private cardsPanel!: HTMLElement;
   private cards!: FlashcardPanel;
@@ -166,6 +169,7 @@ export class ChatView extends ItemView {
     this.liveEl = this.chatPanel.createDiv({ cls: 'sa-live is-hidden' });
 
     this.scopePanel = root.createDiv({ cls: 'sa-panel sa-panel--scope is-hidden', attr: { role: 'tabpanel' } });
+    this.wireScopeDrop(this.scopePanel);
     this.annotationsPanel = root.createDiv({ cls: 'sa-panel sa-panel--annotations is-hidden', attr: { role: 'tabpanel' } });
     this.cardsPanel = root.createDiv({ cls: 'sa-panel sa-panel--cards is-hidden', attr: { role: 'tabpanel' } });
     this.cards = new FlashcardPanel(this.cardsPanel, {
@@ -609,7 +613,7 @@ export class ChatView extends ItemView {
       const row = container.createDiv({ cls: `sa-access-note${running ? ' is-running' : ''}`, attr: { role: 'status' } });
       icon(row, running ? 'bot' : 'shield-check', 'sa-access-note__icon');
       const prefix = running ? t('access.note.running') : t('access.note.shared');
-      const via = entry?.source === 'link-request' ? t('access.note.viaLink') : t('access.note.viaUser');
+      const via = entry?.source === 'link-request' ? t('access.note.viaLink') : entry?.source === 'folder' ? t('access.note.viaFolder', { folder: entry.folder || '/' }) : t('access.note.viaUser');
       const text = row.createDiv({ cls: 'sa-access-note__text', attr: { title: `${prefix}${origin} (${via})` } });
       text.appendText(prefix);
       text.createEl('strong', { text: origin });
@@ -617,7 +621,7 @@ export class ChatView extends ItemView {
         void this.openChat(session.id);
       });
       button(row, { icon: 'shield-off', ariaLabel: t('access.note.revoke', { title: origin }), variant: 'ghost', cls: 'sa-btn--small' }, () => {
-        if (revokeAccess(session, path)) {
+        if (revokeNote(session, path)) {
           this.pushEvent(session, t('event.revoked', { title: noteTitle(path) }), 'info');
           this.services.bridge.refreshAll();
         }
@@ -1784,7 +1788,8 @@ export class ChatView extends ItemView {
     const pending = session?.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending') ?? [];
     let applied = 0;
     for (const path of new Set(pending.map((a) => a.path))) {
-      applied += await this.services.annotations.acceptAll(path);
+      // Only this chat's suggestions: other chats on the same note keep theirs.
+      applied += await this.services.annotations.acceptAll(path, session?.id);
     }
     new Notice(t('notice.accepted', { count: applied }));
   }
@@ -1820,7 +1825,11 @@ export class ChatView extends ItemView {
       if (!target) {
         return;
       }
-      grantAccess(target, file.path, file.path === target.originPath ? 'origin' : 'user');
+      if (file.path === target.originPath) {
+        shareNote(target, file.path).source = 'origin';
+      } else {
+        shareNote(target, file.path);
+      }
       this.pushEvent(target, t('event.shared', { title: noteTitle(file.path) }), 'info');
       this.renderAll();
     }).open();
@@ -1838,31 +1847,21 @@ export class ChatView extends ItemView {
     intro.createDiv({ cls: 'sa-callout__text', text: t('scope.intro', { mode: t(mode.label) }) });
 
     const list = panel.createDiv({ cls: 'sa-list', attr: { role: 'list' } });
-    if (!session || session.scope.length === 0) {
+    if (!session || session.scope.length === 0 && (session.folders ?? []).length === 0) {
       list.createDiv({ cls: 'sa-list__empty', text: t('scope.empty') });
     } else {
-      for (const entry of session.scope) {
-        const row = list.createDiv({ cls: 'sa-row', attr: { role: 'listitem' } });
-        icon(row, 'file-text', 'sa-row__icon');
-        const main = row.createDiv({ cls: 'sa-row__main' });
-        const titleLine = main.createDiv({ cls: 'sa-row__title' });
-        const link = titleLine.createEl('a', { cls: 'sa-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
-        link.addEventListener('click', (event) => {
-          event.preventDefault();
-          void this.app.workspace.openLinkText(entry.path, '', false);
-        });
-        badge(titleLine, entry.handle, 'agent');
-        const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
-        badge(titleLine, sourceLabel, 'neutral');
-        main.createDiv({ cls: 'sa-row__meta', text: entry.path });
-
-        const controls = row.createDiv({ cls: 'sa-row__controls' });
-        button(controls, { icon: 'shield-off', ariaLabel: t('scope.revokeAria', { title: noteTitle(entry.path) }), variant: 'ghost' }, () => {
-          revokeAccess(session, entry.path);
-          this.pushEvent(session, t('event.revoked', { title: noteTitle(entry.path) }), 'info');
-        });
+      const { notes, folders } = groupScope(session);
+      for (const entry of notes) {
+        this.renderScopeRow(list, session, entry);
+      }
+      for (const { grant, entries } of folders) {
+        this.renderScopeFolder(list, session, grant, entries);
       }
     }
+
+    const drop = panel.createDiv({ cls: 'sa-dropzone', attr: { 'aria-hidden': 'true' } });
+    icon(drop, 'folder-input', 'sa-dropzone__icon');
+    drop.createSpan({ cls: 'sa-dropzone__text', text: t('scope.drop') });
 
     const footer = panel.createDiv({ cls: 'sa-panel__footer' });
     button(footer, { label: t('scope.add'), icon: 'plus', variant: 'secondary', disabled: !this.notePath }, () => this.pickNoteToShare());
@@ -1876,6 +1875,181 @@ export class ChatView extends ItemView {
         this.services.sessions.touch(session);
       });
     }
+  }
+
+  private renderScopeRow(parent: HTMLElement, session: Session, entry: ScopeEntry): void {
+    const row = parent.createDiv({ cls: 'sa-row', attr: { role: 'listitem' } });
+    icon(row, 'file-text', 'sa-row__icon');
+    const main = row.createDiv({ cls: 'sa-row__main' });
+    const titleLine = main.createDiv({ cls: 'sa-row__title' });
+    const link = titleLine.createEl('a', { cls: 'sa-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      void this.app.workspace.openLinkText(entry.path, '', false);
+    });
+    badge(titleLine, entry.handle, 'agent');
+    if (entry.source !== 'folder') {
+      const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
+      badge(titleLine, sourceLabel, 'neutral');
+    }
+    main.createDiv({ cls: 'sa-row__meta', text: entry.path });
+
+    const controls = row.createDiv({ cls: 'sa-row__controls' });
+    button(controls, { icon: 'shield-off', ariaLabel: t('scope.revokeAria', { title: noteTitle(entry.path) }), variant: 'ghost' }, () => {
+      // Inside a shared folder the note is also excluded, so the folder does not share it again.
+      revokeNote(session, entry.path);
+      this.pushEvent(session, t('event.revoked', { title: noteTitle(entry.path) }), 'info');
+    });
+  }
+
+  private renderScopeFolder(parent: HTMLElement, session: Session, grant: FolderGrant, entries: ScopeEntry[]): void {
+    const folderName = grant.path.split('/').pop() || grant.path || '/';
+    const group = parent.createDiv({ cls: 'sa-folder', attr: { role: 'listitem' } });
+    const expanded = this.expandedFolders.has(grant.path);
+    const row = group.createDiv({ cls: 'sa-row sa-row--folder' });
+    const toggle = row.createEl('button', {
+      cls: 'sa-folder__toggle',
+      attr: { type: 'button', 'aria-expanded': String(expanded), 'aria-label': t('scope.folder.toggle', { folder: grant.path || '/' }) },
+    });
+    icon(toggle, expanded ? 'chevron-down' : 'chevron-right', 'sa-folder__chevron');
+    icon(toggle, expanded ? 'folder-open' : 'folder', 'sa-row__icon');
+    toggle.addEventListener('click', () => {
+      if (this.expandedFolders.has(grant.path)) {
+        this.expandedFolders.delete(grant.path);
+      } else {
+        this.expandedFolders.add(grant.path);
+      }
+      this.renderScopePanel();
+    });
+    const main = row.createDiv({ cls: 'sa-row__main' });
+    const titleLine = main.createDiv({ cls: 'sa-row__title' });
+    titleLine.createSpan({ cls: 'sa-row__link', text: folderName });
+    badge(titleLine, t('scope.source.folder'), 'neutral');
+    main.createDiv({ cls: 'sa-row__meta', text: grant.path || '/' });
+    main.createDiv({ cls: 'sa-row__meta', text: t('scope.folder.count', { count: entries.length }) });
+    if (grant.excluded.length > 0) {
+      main.createDiv({ cls: 'sa-row__meta', text: t('scope.folder.excluded', { count: grant.excluded.length }) });
+    }
+    const controls = row.createDiv({ cls: 'sa-row__controls' });
+    button(controls, { icon: 'shield-off', ariaLabel: t('scope.folder.revokeAria', { folder: grant.path || '/' }), variant: 'ghost' }, () => {
+      const revoked = unshareFolder(session, grant.path);
+      this.expandedFolders.delete(grant.path);
+      this.pushEvent(session, t('event.folderRevoked', { folder: grant.path || '/', count: revoked.length }), 'info');
+    });
+
+    if (!expanded) {
+      return;
+    }
+    const children = group.createDiv({ cls: 'sa-folder__children', attr: { role: 'list' } });
+    if (entries.length === 0) {
+      children.createDiv({ cls: 'sa-list__empty', text: t('scope.folder.empty') });
+    }
+    for (const entry of entries) {
+      this.renderScopeRow(children, session, entry);
+    }
+  }
+
+  /**
+   * What is being dragged over the chat, if it can be shared: Obsidian's
+   * drag manager tells for drags from the file explorer; other drags are
+   * read from their text (obsidian:// addresses, wiki links) on drop.
+   */
+  private draggedItems(event: DragEvent): Array<TFile | TFolder> | null {
+    const draggable = (this.app as unknown as { dragManager?: { draggable?: { type?: string; file?: unknown; files?: unknown[] } | null } }).dragManager?.draggable;
+    if (draggable) {
+      const items = draggable.type === 'files' && Array.isArray(draggable.files) ? draggable.files : [draggable.file];
+      const usable = items.filter((item): item is TFile | TFolder => item instanceof TFile || item instanceof TFolder);
+      return usable.length > 0 ? usable : null;
+    }
+    if (event.type !== 'drop') {
+      return event.dataTransfer?.types.includes('text/plain') ? [] : null;
+    }
+    const items: Array<TFile | TFolder> = [];
+    for (const reference of parseDroppedText(event.dataTransfer?.getData('text/plain') ?? '', this.app.vault.getName())) {
+      const file =
+        reference.kind === 'path'
+          ? this.app.vault.getAbstractFileByPath(reference.path) ?? this.app.vault.getAbstractFileByPath(`${reference.path}.md`)
+          : this.app.metadataCache.getFirstLinkpathDest(reference.link, this.notePath ?? '');
+      if (file instanceof TFile || file instanceof TFolder) {
+        items.push(file);
+      }
+    }
+    return items;
+  }
+
+  private wireScopeDrop(panel: HTMLElement): void {
+    const leave = (): void => {
+      panel.removeClass('is-drop-target');
+    };
+    this.registerDomEvent(panel, 'dragover', (event) => {
+      if (this.tab !== 'scope' || !this.draggedItems(event)) {
+        return;
+      }
+      // Accept the drop here; the file itself is only read, never moved.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'link';
+      }
+      (this.app as unknown as { dragManager?: { setAction?: (action: string) => void } }).dragManager?.setAction?.(t('scope.drop.action'));
+      panel.addClass('is-drop-target');
+    });
+    this.registerDomEvent(panel, 'dragleave', (event) => {
+      if (!(event.relatedTarget instanceof Node) || !panel.contains(event.relatedTarget)) {
+        leave();
+      }
+    });
+    this.registerDomEvent(panel, 'drop', (event) => {
+      leave();
+      const items = this.tab === 'scope' ? this.draggedItems(event) : null;
+      if (!items) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      this.shareDropped(items);
+    });
+  }
+
+  private shareDropped(items: Array<TFile | TFolder>): void {
+    if (!this.notePath) {
+      new Notice(t('notice.openNoteFirst'));
+      return;
+    }
+    if (items.length === 0) {
+      new Notice(t('scope.drop.unsupported'));
+      return;
+    }
+    const session = this.ensureSession();
+    if (!session) {
+      return;
+    }
+    let skipped = 0;
+    for (const item of items) {
+      if (item instanceof TFolder) {
+        if (item.isRoot()) {
+          new Notice(t('scope.drop.root'));
+          continue;
+        }
+        const notes = markdownNotesIn(item);
+        shareFolder(session, item.path, notes);
+        this.expandedFolders.add(normalizeFolder(item.path));
+        this.pushEvent(session, t('event.folderShared', { folder: item.path, count: notes.length }), 'info');
+      } else if (item.extension === 'md') {
+        if (item.path === session.originPath) {
+          shareNote(session, item.path).source = 'origin';
+        } else {
+          shareNote(session, item.path);
+        }
+        this.pushEvent(session, t('event.shared', { title: noteTitle(item.path) }), 'info');
+      } else {
+        skipped++;
+      }
+    }
+    if (skipped > 0) {
+      new Notice(t('scope.drop.unsupported'));
+    }
+    this.renderAll();
   }
 
   // ----------------------------------------------------------- annotations
@@ -2093,4 +2267,20 @@ function contextRing(ratio: number): SVGSVGElement {
   bar.setAttribute('stroke-dasharray', `${(circumference * ratio).toFixed(2)} ${circumference.toFixed(2)}`);
   bar.setAttribute('transform', 'rotate(-90 8 8)');
   return svg;
+}
+
+/** Vault paths of all Markdown notes in a folder and its subfolders. */
+function markdownNotesIn(folder: TFolder): string[] {
+  const notes: string[] = [];
+  const visit = (current: TFolder): void => {
+    for (const child of current.children) {
+      if (child instanceof TFolder) {
+        visit(child);
+      } else if (child instanceof TFile && child.extension === 'md') {
+        notes.push(child.path);
+      }
+    }
+  };
+  visit(folder);
+  return notes;
 }

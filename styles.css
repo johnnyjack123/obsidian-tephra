@@ -2457,6 +2457,79 @@ body.is-mobile .sa-context__text {
   min-height: var(--sa-hit-small);
 }
 
+/* Access tab: shared folders and the drop zone for notes and folders. */
+.sa-folder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1);
+}
+
+.sa-folder__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-hair);
+  flex: none;
+  min-width: var(--sa-hit-small);
+  min-height: var(--sa-hit-small);
+  padding: 0;
+  border: none;
+  border-radius: var(--sa-radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sa-text-muted);
+  cursor: pointer;
+}
+
+.sa-folder__toggle:hover {
+  color: var(--sa-text);
+}
+
+.sa-folder__toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-folder__toggle .sa-row__icon {
+  margin-top: 0;
+  color: var(--sa-agent);
+}
+
+.sa-folder__children {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1);
+  margin-left: var(--sa-space-4);
+  padding-left: var(--sa-space-2);
+  border-left: var(--sa-border);
+}
+
+.sa-dropzone {
+  display: flex;
+  align-items: center;
+  gap: var(--sa-space-2);
+  margin-top: var(--sa-space-3);
+  padding: var(--sa-space-3);
+  border: var(--sa-border-width) dashed var(--sa-border-strong);
+  border-radius: var(--sa-radius-m);
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  line-height: var(--sa-line-body);
+  transition: background-color var(--sa-duration-in) var(--sa-ease), border-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-dropzone__icon {
+  flex: none;
+  color: var(--sa-agent);
+}
+
+/* While something is dragged over the tab: the whole zone is highlighted, not by color alone (solid border). */
+.sa-panel--scope.is-drop-target .sa-dropzone {
+  border-style: solid;
+  border-color: var(--sa-agent-line);
+  background: var(--sa-agent-tint);
+  color: var(--sa-text);
+}
+
 /* Narrow sidebars: controls move below the text. */
 @container (max-width: 320px) {
   .sa-row {
@@ -2736,7 +2809,8 @@ body.is-mobile .sa-context__text {
   .sa-ask-btn,
   .sa-tab,
   .sa-search,
-  .sa-chat-item {
+  .sa-chat-item,
+  .sa-dropzone {
     transition: none;
   }
 

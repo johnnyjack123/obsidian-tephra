@@ -205,6 +205,7 @@ export class AgentRunner extends Events {
     }
     const run: RunState = { stopped: false, controller: new AbortController() };
     this.runs.set(session.id, run);
+    this.tools.beginRun(session.id);
     this.trigger('running', session.id, true);
     let scopePaths: string[] = [];
     try {
@@ -266,7 +267,7 @@ export class AgentRunner extends Events {
       scopePaths = session.scope.map((entry) => entry.path);
       this.ctx.cursor.setRunning(scopePaths, true);
 
-      const tools = toolSpecs({ clientWebTools: !resolution.nativeWeb });
+      const tools = toolSpecs({ clientWebSearch: !resolution.nativeWeb });
       let container: string | undefined;
       let resumes = 0;
       for (let step = 0; step < settings.maxSteps; step++) {
@@ -544,7 +545,7 @@ export class AgentRunner extends Events {
         // Same system prompt as in chat turns, so the summary request reuses the cached history.
         system: buildSystemPrompt(this.ctx.settings().personalInstructions),
         history: [...(slim ? slimHistory(segment) : segment), request],
-        tools: toolSpecs({ clientWebTools: !resolution.nativeWeb }),
+        tools: toolSpecs({ clientWebSearch: !resolution.nativeWeb }),
         epoch: session.historyEpoch,
         handles: session.handles,
         sink: SILENT_SINK,
@@ -590,6 +591,8 @@ export class AgentRunner extends Events {
     }
     session.lastSeen = Object.fromEntries(Object.entries(session.lastSeen).filter(([path]) => kept.has(path)));
     session.coverage = Object.fromEntries(Object.entries(session.coverage ?? {}).filter(([path]) => kept.has(path)));
+    // Folder note lists before the summary are gone too: list them again.
+    session.announcedFolders = undefined;
     session.usage = undefined;
     this.ctx.sessions.touch(session);
     this.trigger('context');

@@ -100,6 +100,49 @@ export function countLinks(text: string): number {
 }
 
 /**
+ * Lists the targets of all wiki links, Markdown links and embeds, one entry
+ * per link (a target linked twice appears twice). Lets a check notice a link
+ * that was replaced by another one, which a mere count would miss.
+ *
+ * @param text - Markdown text.
+ * @returns Link targets, e.g. `Vertrag 2025` for `[[Vertrag 2025|Vertrag]]`.
+ */
+export function linkTargets(text: string): string[] {
+  const targets: string[] = [];
+  for (const match of text.matchAll(WIKILINK)) {
+    targets.push(match[0].replace(/^!?\[\[/, '').replace(/\]\]$/, '').split('|')[0].trim());
+  }
+  for (const match of text.matchAll(MD_LINK)) {
+    targets.push(/\]\(([^)\n]+)\)$/.exec(match[0])?.[1].trim() ?? '');
+  }
+  return targets;
+}
+
+/**
+ * Counts the links of `before` that are missing in `after`, link by link.
+ *
+ * @param before - Text before a change.
+ * @param after - Text after the change.
+ * @returns Number of removed or retargeted links.
+ */
+export function removedLinks(before: string, after: string): number {
+  const remaining = new Map<string, number>();
+  for (const target of linkTargets(after)) {
+    remaining.set(target, (remaining.get(target) ?? 0) + 1);
+  }
+  let removed = 0;
+  for (const target of linkTargets(before)) {
+    const left = remaining.get(target) ?? 0;
+    if (left > 0) {
+      remaining.set(target, left - 1);
+    } else {
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/**
  * Counts ATX headings (`# …`) outside fenced code blocks.
  *
  * @param text - Markdown text.
@@ -128,9 +171,24 @@ export function countHeadings(text: string): number {
  * @returns `[from, to)` of the frontmatter including its fences, or `null`.
  */
 export function frontmatterRange(doc: string): { from: number; to: number } | null {
-  const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(doc);
+  // A byte order mark (common in files from Windows editors) may precede the fence.
+  const match = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(doc);
   if (!match) {
     return null;
   }
   return { from: 0, to: match[0].length };
+}
+
+/**
+ * Escapes closing tags of the blocks that wrap note content in prompts
+ * (`</note>`, `</outline>`, `</selection>`, …) inside note text. Otherwise a
+ * note containing such a tag would end its block early, and removing the
+ * block after the user revokes access would leave the rest of the note in
+ * the history.
+ *
+ * @param text - Note text to embed.
+ * @returns The text with `</note` written as `<\/note` (and likewise for the other blocks).
+ */
+export function escapeBlockEnds(text: string): string {
+  return text.replace(/<\/(?=(?:note|outline|selections?|search|web_page)\b)/gi, '<\\/');
 }

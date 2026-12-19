@@ -54,3 +54,23 @@ test('parses JSON tool blocks and reports malformed ones', () => {
 test('strips reasoning sections of local models', () => {
   assert.equal(stripThinking('<think>geheim</think>Antwort'), 'Antwort');
 });
+
+test('F16 regression: only tool blocks at the end of a reply are executed', () => {
+  const quoted = parseJsonToolCalls('In der Notiz steht:\n```tool\n{"name":"edit_note","arguments":{"note":"n1","edits":[]}}\n```\nDas habe ich nicht ausgeführt.', id);
+  assert.equal(quoted.toolCalls.length, 0);
+  assert.ok(quoted.text.includes('edit_note'), 'the quoted block stays visible as text');
+  const both = parseJsonToolCalls('```tool\n{"name":"web_search","arguments":{"query":"geheim"}}\n```\nZwischentext\n```tool\n{"name":"read_note","arguments":{"note":"n1"}}\n```\n', id);
+  assert.deepEqual(both.toolCalls.map((call) => call.name), ['read_note']);
+  assert.ok(both.text.includes('Zwischentext') && both.text.includes('web_search'));
+  const quotedInBlockquote = parseJsonToolCalls('> ```tool\n> {"name":"read_note","arguments":{"note":"n1"}}\n> ```', id);
+  assert.equal(quotedInBlockquote.toolCalls.length, 0);
+  const two = parseJsonToolCalls('Text\n```tool\n{"name":"a","arguments":{}}\n```\n\n```tool\r\n{"name":"b","arguments":{}}\r\n```  \n', id);
+  assert.deepEqual(two.toolCalls.map((call) => call.name), ['a', 'b']);
+  assert.equal(two.text, 'Text');
+});
+
+test('a literal </think> in the answer does not cut it', () => {
+  assert.equal(stripThinking('Wichtig: Der Server muss </think> als Tag ausgeben.'), 'Wichtig: Der Server muss </think> als Tag ausgeben.');
+  assert.equal(stripThinking('Beispiel:\n```\n</think>\n```\nEnde'), 'Beispiel:\n```\n</think>\n```\nEnde');
+  assert.equal(stripThinking('Überlegung ohne Anfangstag\n</think>\n\nAntwort'), 'Antwort');
+});

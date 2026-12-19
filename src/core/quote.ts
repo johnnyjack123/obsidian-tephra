@@ -3,7 +3,16 @@ import { normalizeForMatch } from './text';
 /** Result of looking up a model-supplied quote in a note. */
 export type QuoteMatch =
   | { ok: true; from: number; to: number; tolerant: boolean }
-  | { ok: false; reason: 'empty' | 'not-found' | 'ambiguous'; count: number };
+  | { ok: false; reason: 'empty' | 'not-found' | 'ambiguous' | 'paragraph-break'; count: number };
+
+/** Options for {@link findQuote}. */
+export interface QuoteOptions {
+  /**
+   * Refuse a tolerant match that spans a blank line the quote does not have.
+   * Used for edits: replacing such a match would silently join paragraphs.
+   */
+  keepParagraphs?: boolean;
+}
 
 /**
  * Locates a quote the model copied from a note. An exact match is preferred;
@@ -13,9 +22,10 @@ export type QuoteMatch =
  *
  * @param doc - Current note text.
  * @param quote - Text the model quoted.
+ * @param options - Matching options.
  * @returns The unique range, or the reason why no unique range exists.
  */
-export function findQuote(doc: string, quote: string): QuoteMatch {
+export function findQuote(doc: string, quote: string, options: QuoteOptions = {}): QuoteMatch {
   if (quote.trim().length === 0) {
     return { ok: false, reason: 'empty', count: 0 };
   }
@@ -39,6 +49,9 @@ export function findQuote(doc: string, quote: string): QuoteMatch {
     const from = normalizedDoc.map[start];
     // Map the end back to just after the last matched original character.
     const to = normalizedDoc.map[end - 1] + 1;
+    if (options.keepParagraphs && /\n[ \t]*\n/.test(doc.slice(from, to)) && !/\n[ \t]*\n/.test(quote)) {
+      return { ok: false, reason: 'paragraph-break', count: 1 };
+    }
     return { ok: true, from, to, tolerant: true };
   }
   if (tolerant.length > 1) {
@@ -72,5 +85,7 @@ export function describeQuoteFailure(match: Extract<QuoteMatch, { ok: false }>, 
       return `${what} occurs ${match.count} times in the note. Include more surrounding words so it matches exactly once.`;
     case 'not-found':
       return `${what} was not found in the current note. The note may have changed: call read_note again and copy the text exactly.`;
+    case 'paragraph-break':
+      return `${what} matches only if blank lines between paragraphs are ignored. Copy the passage exactly, including its line breaks, or edit each paragraph separately.`;
   }
 }

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sanitizeChatMarkdown } from '../src/core/markdownSafety';
+import { restoreNeutralized, sanitizeChatMarkdown } from '../src/core/markdownSafety';
+
+/** What the user sees once the renderer removed the invisible neutralizers. */
+const visible = (markdown: string): string => restoreNeutralized(sanitizeChatMarkdown(markdown));
 
 test('LaTeX delimiters become Obsidian math delimiters', () => {
   assert.equal(sanitizeChatMarkdown('Area \\( \\pi r^2 \\) here'), 'Area $\\pi r^2$ here');
@@ -22,8 +25,8 @@ test('an unclosed display formula is closed', () => {
 });
 
 test('math in code spans and code blocks stays untouched', () => {
-  assert.equal(sanitizeChatMarkdown('Use `\\(x\\)` literally'), 'Use `\\(x\\)` literally');
-  assert.equal(sanitizeChatMarkdown('```latex\n\\[ a<b \\]\n```'), '```latex\n\\[ a<b \\]\n```');
+  assert.equal(visible('Use `\\(x\\)` literally'), 'Use `\\(x\\)` literally');
+  assert.equal(visible('```latex\n\\[ a<b \\]\n```'), '```latex\n\\[ a<b \\]\n```');
 });
 
 test('HTML outside math is still neutralized', () => {

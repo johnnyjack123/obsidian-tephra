@@ -66,6 +66,26 @@ export interface Deck {
   cards: Flashcard[];
   /** Last change (ms). */
   updatedAt: number;
+  /**
+   * When the deck's note was deleted (ms), or absent while the note exists.
+   * The deck is kept for a while, so restoring the note from the trash or a
+   * sync that deletes and recreates it does not lose the learning progress.
+   */
+  orphanedAt?: number;
+}
+
+/** How long a deck is kept after its note was deleted. */
+export const ORPHAN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Tells whether a deck whose note was deleted may now be removed for good.
+ *
+ * @param deck - A deck.
+ * @param now - Current time (ms).
+ * @returns `true` if the note has been gone longer than {@link ORPHAN_RETENTION_MS}.
+ */
+export function shouldPurge(deck: Deck, now: number): boolean {
+  return typeof deck.orphanedAt === 'number' && now - deck.orphanedAt > ORPHAN_RETENTION_MS;
 }
 
 /** A card as the agent proposes it. */
@@ -491,5 +511,9 @@ export function migrateDeck(value: unknown): Deck | null {
       lastVerdict: verdictOf(card.lastVerdict),
     });
   }
-  return { schema: 1, id: data.id, path: data.path, cards, updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0 };
+  const deck: Deck = { schema: 1, id: data.id, path: data.path, cards, updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0 };
+  if (typeof data.orphanedAt === 'number') {
+    deck.orphanedAt = data.orphanedAt;
+  }
+  return deck;
 }

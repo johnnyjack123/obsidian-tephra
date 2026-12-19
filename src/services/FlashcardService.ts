@@ -8,6 +8,7 @@ import {
   deckStats,
   migrateDeck,
   nextReview,
+  shouldPurge,
   parseCheck,
   type CardInput,
   type Deck,
@@ -38,6 +39,8 @@ const SILENT_SINK: StreamSink = { text: () => undefined, thinking: () => undefin
 export class FlashcardService extends Events {
   private readonly dir: string;
   private readonly decks = new Map<string, Deck>();
+  /** Decks whose note was deleted, by deck id; kept for {@link ORPHAN_RETENTION_MS}. */
+  private readonly orphans = new Map<string, Deck>();
   private readonly timers = new Map<string, number>();
 
   /**
@@ -76,7 +79,9 @@ export class FlashcardService extends Events {
       }
       try {
         const deck = migrateDeck(JSON.parse(await this.adapter.read(file)));
-        if (deck) {
+        if (deck && deck.orphanedAt !== undefined) {
+          this.orphans.set(deck.id, deck);
+        } else if (deck) {
           this.decks.set(deck.path, deck);
         } else {
           console.warn(`[scoped-agent] Ignoring invalid flashcard file ${file}`);
@@ -224,13 +229,79 @@ export class FlashcardService extends Events {
       this.timers.delete(deck.id);
     }
     this.trigger('changed', path);
+    await this.removeFile(deck.id);
+  }
+
+  private async removeFile(id: string): Promise<void> {
     try {
-      const file = this.fileFor(deck.id);
+      const file = this.fileFor(id);
       if (await this.adapter.exists(file)) {
         await this.adapter.remove(file);
       }
     } catch (error) {
       console.error('[scoped-agent] Could not delete a flashcard deck', error);
+    }
+  }
+
+  /**
+   * Keeps the deck of a deleted note aside instead of deleting it, so it
+   * comes back if the note is restored (trash, sync).
+   *
+   * @param path - Path of the deleted note.
+   */
+  orphanDeck(path: string): void {
+    const deck = this.decks.get(path);
+    if (!deck) {
+      return;
+    }
+    this.decks.delete(path);
+    deck.orphanedAt = Date.now();
+    this.orphans.set(deck.id, deck);
+    this.trigger('changed', path);
+    this.scheduleSave(deck);
+  }
+
+  /**
+   * Gives a note that appeared again (restored, synced) the deck it had.
+   *
+   * @param path - Path of the created note.
+   */
+  adoptDeck(path: string): void {
+    if (this.decks.has(path)) {
+      return;
+    }
+    const orphan = [...this.orphans.values()].filter((deck) => deck.path === path).sort((a, b) => (b.orphanedAt ?? 0) - (a.orphanedAt ?? 0))[0];
+    if (!orphan) {
+      return;
+    }
+    this.orphans.delete(orphan.id);
+    delete orphan.orphanedAt;
+    this.decks.set(path, orphan);
+    this.changed(orphan);
+  }
+
+  /**
+   * Matches the decks with the notes in the vault (once the vault is loaded):
+   * decks of missing notes are set aside, set-aside decks whose note exists
+   * again are taken back, and decks of notes deleted more than
+   * {@link ORPHAN_RETENTION_MS} ago are removed.
+   *
+   * @param noteExists - Tells whether a note exists.
+   * @param now - Current time (ms).
+   */
+  async reconcile(noteExists: (path: string) => boolean, now = Date.now()): Promise<void> {
+    for (const deck of [...this.decks.values()]) {
+      if (!noteExists(deck.path)) {
+        this.orphanDeck(deck.path);
+      }
+    }
+    for (const deck of [...this.orphans.values()]) {
+      if (noteExists(deck.path)) {
+        this.adoptDeck(deck.path);
+      } else if (shouldPurge(deck, now)) {
+        this.orphans.delete(deck.id);
+        await this.removeFile(deck.id);
+      }
     }
   }
 
@@ -294,6 +365,10 @@ export class FlashcardService extends Events {
   private changed(deck: Deck): void {
     deck.updatedAt = Date.now();
     this.trigger('changed', deck.path);
+    this.scheduleSave(deck);
+  }
+
+  private scheduleSave(deck: Deck): void {
     const existing = this.timers.get(deck.id);
     if (existing !== undefined) {
       window.clearTimeout(existing);
@@ -312,7 +387,7 @@ export class FlashcardService extends Events {
       window.clearTimeout(timer);
       this.timers.delete(id);
     }
-    const deck = [...this.decks.values()].find((d) => d.id === id);
+    const deck = [...this.decks.values()].find((d) => d.id === id) ?? this.orphans.get(id);
     if (!deck) {
       return;
     }

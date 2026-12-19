@@ -1,4 +1,4 @@
-import { getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, type Editor } from 'obsidian';
+import { getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, TFolder, Vault, type Editor } from 'obsidian';
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
 import { createAnchor } from './core/anchor';
 import { changesRecents, rememberModel, splitModelName } from './core/models';
@@ -9,6 +9,8 @@ import { buildEditorExtension, pathOf } from './editor/extension';
 import type { EditorActions } from './editor/widgets';
 import { setLanguage, t } from './i18n';
 import { createProvider, readApiKey } from './llm/factory';
+import { AgentUrlRegistry } from './services/AgentUrlRegistry';
+import { EndpointApprovals } from './services/EndpointApprovals';
 import { AnnotationService } from './services/AnnotationService';
 import { CursorService } from './services/CursorService';
 import { FlashcardService } from './services/FlashcardService';
@@ -43,22 +45,35 @@ export default class ScopedAgentPlugin extends Plugin {
   private catalog!: ModelCatalog;
   private modelLists!: ModelLists;
   private flashcards!: FlashcardService;
+  private agentUrls!: AgentUrlRegistry;
+  private endpoints!: EndpointApprovals;
+  private folderSyncTimer: number | null = null;
   private runner!: AgentRunner;
 
   /** Wires up services, views, editor extensions and commands. */
   async onload(): Promise<void> {
     setLanguage(getLanguage());
     this.config = mergeSettings(await this.loadData());
+    this.endpoints = new EndpointApprovals(this.app);
+    this.endpoints.load(this.config.profiles);
     const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     this.sessions = new SessionManager(new SessionStore(this.app.vault.adapter, pluginDir));
     await this.sessions.load();
     this.notes = new NoteAccess(this.app);
+    this.agentUrls = new AgentUrlRegistry(this.app.vault.adapter, pluginDir);
+    await this.agentUrls.load();
+    this.register(this.notes.onWrite((write) => this.agentUrls.recordWrite(write)));
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(this.app.vault.adapter, `${pluginDir}/models-dev.json`, () => this.config.modelsDev);
-    this.modelLists = new ModelLists((profile) => createProvider(this.app, profile, false));
+    this.modelLists = new ModelLists((profile) => {
+      if (!this.endpoints.isApproved(profile)) {
+        throw new Error(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
+      }
+      return createProvider(this.app, profile, false);
+    });
     this.flashcards = new FlashcardService(this.app.vault.adapter, pluginDir, (session) => this.resolveProvider(session));
     await this.flashcards.load();
     this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references);
@@ -71,6 +86,7 @@ export default class ScopedAgentPlugin extends Plugin {
       web: this.web,
       flashcards: this.flashcards,
       settings: () => this.config,
+      agentUrls: this.agentUrls,
       providerFor: (session) => this.resolveProvider(session),
       catalog: this.catalog,
       models: this.modelLists,
@@ -90,6 +106,7 @@ export default class ScopedAgentPlugin extends Plugin {
       catalog: this.catalog,
       models: this.modelLists,
       flashcards: this.flashcards,
+      endpoints: this.endpoints,
       rememberModel: (profileId, model) => this.rememberModel(profileId, model),
       openSettings: () => this.openSettings(),
       webStatus: (session) => this.webStatus(session),
@@ -168,18 +185,36 @@ export default class ScopedAgentPlugin extends Plugin {
           this.references.rename(oldPath, file.path);
           this.flashcards.rename(oldPath, file.path);
           this.bridge.refreshAll();
+        } else if (file instanceof TFolder) {
+          this.sessions.handleFolderRename(oldPath, file.path);
         }
+        // A note may have entered or left a shared folder.
+        this.scheduleFolderSync();
       }),
     );
     this.registerEvent(
       this.app.vault.on('delete', (file) => {
         if (file instanceof TFile) {
           this.sessions.handleDelete(file.path);
-          // Cards are derived from the note's content: they go with it, like its chats' copies of it.
-          void this.flashcards.deleteDeck(file.path);
+          // Cards are set aside, not deleted: restoring the note (trash, sync) brings them back.
+          this.flashcards.orphanDeck(file.path);
+        } else if (file instanceof TFolder) {
+          this.sessions.handleFolderDelete(file.path);
         }
       }),
     );
+    this.app.workspace.onLayoutReady(() => {
+      // Registered only now: while the vault loads, Obsidian reports every existing file as created.
+      this.registerEvent(
+        this.app.vault.on('create', (file) => {
+          if (file instanceof TFile && file.extension === 'md') {
+            this.flashcards.adoptDeck(file.path);
+          }
+          this.scheduleFolderSync();
+        }),
+      );
+      this.reconcileWithVault();
+    });
 
     this.addRibbonIcon('bot', t('command.openChat'), () => {
       void this.activateView();
@@ -188,13 +223,63 @@ export default class ScopedAgentPlugin extends Plugin {
     this.addSettingTab(new ScopedAgentSettingTab(this.app, this, services));
   }
 
+  /**
+   * Matches stored state with the vault once it is loaded (it may have
+   * changed while the plugin was off): notes that no longer exist leave every
+   * scope, shared folders pick up new notes and drop notes that left them,
+   * and flashcard decks follow their notes.
+   */
+  private reconcileWithVault(): void {
+    const exists = (path: string): boolean => this.app.vault.getAbstractFileByPath(path) instanceof TFile;
+    for (const session of this.sessions.all()) {
+      for (const entry of [...session.scope]) {
+        if (!exists(entry.path)) {
+          this.sessions.handleDelete(entry.path);
+        }
+      }
+    }
+    this.sessions.reconcileFolders((folder) => this.notesInFolder(folder));
+    void this.flashcards.reconcile(exists);
+  }
+
+  private scheduleFolderSync(): void {
+    if (this.folderSyncTimer !== null) {
+      window.clearTimeout(this.folderSyncTimer);
+    }
+    // Debounced: a renamed folder reports itself and every note in it; check membership once all are through.
+    this.folderSyncTimer = window.setTimeout(() => {
+      this.folderSyncTimer = null;
+      if (this.sessions.reconcileFolders((folder) => this.notesInFolder(folder)) > 0) {
+        this.bridge.refreshAll();
+      }
+    }, 300);
+  }
+
+  private notesInFolder(folder: string): string[] {
+    const root = folder === '' ? this.app.vault.getRoot() : this.app.vault.getAbstractFileByPath(folder);
+    if (!(root instanceof TFolder)) {
+      return [];
+    }
+    const notes: string[] = [];
+    Vault.recurseChildren(root, (child) => {
+      if (child instanceof TFile && child.extension === 'md') {
+        notes.push(child.path);
+      }
+    });
+    return notes;
+  }
+
   /** Stops running agents and writes pending session changes. */
   onunload(): void {
+    if (this.folderSyncTimer !== null) {
+      window.clearTimeout(this.folderSyncTimer);
+    }
     for (const session of this.sessions.all()) {
       this.runner.stop(session.id);
     }
     void this.sessions.flush();
     void this.flashcards.flush();
+    void this.agentUrls.flush();
   }
 
   private async saveSettings(): Promise<void> {
@@ -250,6 +335,10 @@ export default class ScopedAgentPlugin extends Plugin {
     const profile = this.profileFor(session);
     if (!profile) {
       return { ok: false, message: t('provider.noProfile') };
+    }
+    if (!this.endpoints.isApproved(profile)) {
+      // Changed outside this device's settings (sync, another program): nothing is sent until the user confirms it.
+      return { ok: false, message: t('provider.unapproved', { name: profile.name, url: profile.baseUrl }) };
     }
     const key = readApiKey(this.app, profile);
     if (profile.kind === 'anthropic' && !key) {

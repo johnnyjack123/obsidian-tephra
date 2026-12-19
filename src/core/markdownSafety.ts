@@ -15,7 +15,21 @@ import { t } from '../i18n';
  * Math stays renderable for MathJax: `\(…\)` and `\[…\]` are rewritten to
  * Obsidian's `$…$` and `$$…$$`, and inside math `<` and `>` become `\lt` and
  * `\gt` instead of HTML entities (which MathJax would print literally).
+ *
+ * The security guarantee does not depend on recognizing code spans, code
+ * blocks or other Markdown context correctly: a final pass over the whole text
+ * ({@link neutralizeMarkup}) puts an invisible {@link NEUTRALIZER} into every
+ * `<` that could open a tag, every `![` and after every inline backtick run.
+ * No Markdown parser turns the result into HTML, an image or a plugin code
+ * span, whatever it considers code. The renderer removes the neutralizers from
+ * the displayed text afterwards ({@link restoreNeutralized}).
  */
+
+/**
+ * Invisible character (zero-width space) that breaks Markdown and HTML
+ * syntax without changing what the text looks like.
+ */
+export const NEUTRALIZER = '​';
 
 const SAFE_CODE_LANGUAGES = new Set([
   'text', 'txt', 'plain', 'markdown', 'md', 'js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'json', 'yaml', 'yml',
@@ -23,7 +37,21 @@ const SAFE_CODE_LANGUAGES = new Set([
   'kotlin', 'c', 'cpp', 'csharp', 'cs', 'go', 'rust', 'ruby', 'php', 'swift', 'dart', 'diff', 'latex', 'tex', 'r',
 ]);
 
-const FENCE = /^([ \t]{0,3})(`{3,}|~{3,})(.*)$/;
+/**
+ * Container prefix of a line (indentation, blockquote markers and list
+ * markers) followed by a run of three or more backticks or tildes: a line
+ * that may open or close a fenced code block, also inside quotes and lists.
+ */
+const FENCE = /^((?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*)(`{3,}|~{3,})(.*)$/;
+
+/**
+ * Matches a fence line, or returns `null`. A backtick fence's info string
+ * cannot contain backticks; such a line is inline code, not a fence.
+ */
+function matchFence(line: string): RegExpExecArray | null {
+  const match = FENCE.exec(line);
+  return match && !(match[2][0] === '`' && match[3].includes('`')) ? match : null;
+}
 
 interface MathState {
   /** Closing delimiter of a display formula that spans lines, if one is open. */
@@ -43,7 +71,7 @@ export function sanitizeChatMarkdown(markdown: string): string {
   const math: MathState = { display: null };
 
   for (const line of lines) {
-    const fenceMatch = FENCE.exec(line);
+    const fenceMatch = matchFence(line);
     if (fence) {
       if (fenceMatch && fenceMatch[2][0] === fence.marker[0] && fenceMatch[2].length >= fence.marker.length && fenceMatch[3].trim() === '') {
         fence = null;
@@ -66,7 +94,115 @@ export function sanitizeChatMarkdown(markdown: string): string {
   if (fence) {
     out.push(fence.marker);
   }
-  return out.join('\n');
+  return neutralizeMarkup(out.join('\n'));
+}
+
+/**
+ * Context-free last line of defense, applied to the whole text after every
+ * other step: whatever a parser considers code or text, the result contains
+ * no `<` that can open a tag, no `![` and no inline code that starts with a
+ * plugin prefix such as Dataview's `=` or `$=`. Every line that may open a
+ * fenced code block (also inside blockquotes and lists) gets a safe language.
+ *
+ * @param markdown - Markdown after the line-based sanitizing.
+ * @returns Markdown with neutralizers; looks the same once rendered.
+ */
+export function neutralizeMarkup(markdown: string): string {
+  return markdown
+    .split('\n')
+    .map((line) => {
+      const fence = matchFence(line);
+      if (fence) {
+        const info = fence[3].trim();
+        const language = info.split(/\s+/)[0]?.toLowerCase() ?? '';
+        const safeInfo = language.length === 0 || SAFE_CODE_LANGUAGES.has(language) ? fence[3] : 'text';
+        return neutralizeInline(fence[1]) + fence[2] + neutralizeInline(safeInfo);
+      }
+      return neutralizeInline(line);
+    })
+    .join('\n');
+}
+
+function neutralizeInline(text: string): string {
+  return (
+    text
+      // Every tag, comment, declaration and processing instruction starts like this.
+      .replace(/<(?=[A-Za-z/!?])/g, `<${NEUTRALIZER}`)
+      // Images and embeds: "!" directly followed by "[".
+      .replace(/!(?=\[)/g, `!${NEUTRALIZER}`)
+      // Inline code: the first character of every code span becomes invisible, so
+      // post-processors of other plugins never see their prefix (e.g. "$=").
+      .replace(/(`+)( ?)/g, `$1$2${NEUTRALIZER}`)
+  );
+}
+
+/**
+ * Removes the neutralizers from rendered text so copied text and code are clean.
+ *
+ * @param text - Text content of a rendered node.
+ * @returns The text without neutralizers.
+ */
+export function restoreNeutralized(text: string): string {
+  return text.split(NEUTRALIZER).join('');
+}
+
+/**
+ * Tells whether a link in rendered chat Markdown may stay clickable: web and
+ * mail addresses and links within the page. Other schemes (`obsidian://`,
+ * `file://`, `javascript:`, …) could trigger actions or open local files.
+ *
+ * @param href - The link's `href` attribute.
+ * @returns `true` if the link is safe to keep.
+ */
+export function isSafeLinkHref(href: string): boolean {
+  const value = href.trim();
+  if (value.startsWith('#')) {
+    return true;
+  }
+  return /^(?:https?:\/\/|mailto:)/i.test(value);
+}
+
+/**
+ * Elements that load remote resources, run code or change the page; removed
+ * from rendered chat Markdown. SVG `<use>` is handled by {@link isLocalReference}:
+ * formula renderers point it at glyphs in the same page.
+ */
+export const UNSAFE_ELEMENTS = 'img, picture, source, iframe, frame, frameset, video, audio, track, object, embed, applet, script, noscript, link, style, meta, base, form, input:not([type="checkbox"]), textarea, select, button:not(.copy-code-button), image, feImage, foreignObject, svg a';
+
+/**
+ * Tells whether a reference stays inside the page (`#id`), so following it
+ * loads nothing from elsewhere.
+ *
+ * @param value - Value of an `href` or `xlink:href` attribute.
+ * @returns `true` for a fragment reference.
+ */
+export function isLocalReference(value: string): boolean {
+  return /^#[^\s]*$/.test(value.trim());
+}
+
+/**
+ * Tells whether an attribute of a rendered element must be removed because
+ * it could load a remote resource or run code.
+ *
+ * @param name - Attribute name.
+ * @param value - Attribute value.
+ * @returns `true` if the attribute is unsafe.
+ */
+export function isUnsafeAttribute(name: string, value: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.startsWith('on')) {
+    return true;
+  }
+  if (['src', 'srcset', 'poster', 'background', 'ping', 'action', 'formaction', 'data', 'codebase', 'lowsrc', 'dynsrc'].includes(lower)) {
+    return true;
+  }
+  if (lower === 'xlink:href') {
+    return !isLocalReference(value);
+  }
+  if (lower === 'style') {
+    return /url\s*\(|image-set|@import|expression\s*\(/i.test(value);
+  }
+  return false;
 }
 
 /**
@@ -208,9 +344,8 @@ function imageLabel(alt: string): string {
 }
 
 function sanitizeText(text: string): string {
-  // Escaping "<" is enough to prevent any HTML tag; ">" stays so blockquotes keep working.
+  // Raw HTML is handled by neutralizeMarkup for the whole text; here images and embeds become readable links.
   return text
-    .replace(/</g, '&lt;')
     .replace(/!\[\[([^\]]*)\]\]/g, '[[$1]]')
     .replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_m, alt: string, url: string) => `[${imageLabel(alt)}](${url})`)
     .replace(/!\[([^\]]*)\]\[([^\]]*)\]/g, (_m, alt: string, ref: string) => `[${imageLabel(alt)}][${ref}]`);

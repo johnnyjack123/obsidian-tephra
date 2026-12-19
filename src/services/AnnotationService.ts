@@ -1,12 +1,12 @@
 import { Events, Notice, type EventRef } from 'obsidian';
-import { createAnchor, resolveAnchor } from '../core/anchor';
+import { createAnchor, locateStrict, mapRangeThroughHunks, resolveAnchor } from '../core/anchor';
 import type { PlannedHunk } from '../core/editValidator';
 import { newId, nextLabel } from '../core/session';
 import type { RenderItem } from '../editor/state';
 import { t } from '../i18n';
 import type { ScopedAgentSettings } from '../settings';
 import type { Annotation, ChangeAnnotation, CommentAnnotation, PingAnnotation, Session, SuggestionAnnotation } from '../types';
-import type { NoteAccess } from './NoteAccess';
+import type { NoteAccess, NoteWrite } from './NoteAccess';
 import type { SessionManager } from './SessionManager';
 
 /** An annotation together with the session that owns it. */
@@ -52,6 +52,36 @@ export class AnnotationService extends Events {
     private readonly settings: () => ScopedAgentSettings,
   ) {
     super();
+    this.notes.onWrite((write) => this.followWrite(write));
+  }
+
+  /**
+   * Moves the anchors of all annotations on a note along with a write, so
+   * later accepts and reverts find their text where it is now, also when the
+   * note is not open in an editor (where the editor would map positions
+   * itself). Annotations whose text the write touched keep their anchor.
+   *
+   * @param write - The completed write.
+   */
+  followWrite(write: NoteWrite): void {
+    const dirty = new Set<Session>();
+    for (const { session, annotation } of this.forPath(write.path)) {
+      const anchor = annotation.anchor;
+      const range = write.before.slice(anchor.start, anchor.end) === anchor.exact ? { from: anchor.start, to: anchor.end } : locateStrict(write.before, anchor, anchor.exact);
+      if (!range) {
+        continue;
+      }
+      const mapped = mapRangeThroughHunks(range.from, range.to, write.hunks);
+      if (!mapped) {
+        continue;
+      }
+      // The revision (updatedAt) stays: positions the editor reports for this annotation remain valid.
+      annotation.anchor = createAnchor(write.after, mapped.from, mapped.to);
+      dirty.add(session);
+    }
+    for (const session of dirty) {
+      this.sessions.persistQuietly(session);
+    }
   }
 
   /**
@@ -443,7 +473,7 @@ export class AnnotationService extends Events {
       new Notice(t('notice.suggestionOutdated', { label: annotation.label }));
       return false;
     }
-    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText);
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText, 'accept');
     if (!result.ok) {
       new Notice(result.reason === 'changed' ? t('notice.suggestionChanged', { label: annotation.label }) : t('notice.suggestionWriteFailed', { label: annotation.label }));
       return false;
@@ -493,11 +523,14 @@ export class AnnotationService extends Events {
    * Accepts every pending, applicable suggestion on a note.
    *
    * @param path - Vault path.
+   * @param sessionId - Only suggestions of this chat; all chats if omitted (the command for the whole note).
    * @returns Number of applied suggestions.
    */
-  async acceptAll(path: string): Promise<number> {
+  async acceptAll(path: string, sessionId?: string): Promise<number> {
     let applied = 0;
-    const pending = this.forPath(path).filter(({ annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending');
+    const pending = this.forPath(path).filter(
+      ({ session, annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending' && (sessionId === undefined || session.id === sessionId),
+    );
     for (const { annotation } of pending) {
       if (await this.acceptSuggestion(annotation.id)) {
         applied++;
@@ -594,7 +627,7 @@ export class AnnotationService extends Events {
       new Notice(t('notice.revertOutdated', { label: annotation.label }));
       return false;
     }
-    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText);
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText, 'revert');
     if (!result.ok) {
       new Notice(t('notice.revertFailed', { label: annotation.label }));
       return false;
@@ -724,15 +757,12 @@ export class AnnotationService extends Events {
     this.trigger('changed', owned.annotation.path);
   }
 
+  /** Where to write: the editor's position if it holds the expected text, otherwise only a place confirmed by its context. */
   private locate(content: string, annotation: Annotation, expected: string, hint?: { from: number; to: number }): { from: number; to: number } | null {
     if (hint && content.slice(hint.from, hint.to) === expected) {
       return hint;
     }
-    const range = resolveAnchor(content, { ...annotation.anchor, exact: expected });
-    if (range && content.slice(range.from, range.to) === expected) {
-      return range;
-    }
-    return null;
+    return locateStrict(content, annotation.anchor, expected);
   }
 
   private scheduleMeta(): void {

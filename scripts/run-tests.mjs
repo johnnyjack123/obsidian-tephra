@@ -1,5 +1,5 @@
 // Bundles every tests/*.test.ts file with esbuild and runs them with the Node test runner.
-// Only pure modules (no "obsidian" import) can be tested this way.
+// Modules that import "obsidian" get the stand-in from tests/support/obsidian-mock.ts.
 import esbuild from "esbuild";
 import { readdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -18,6 +18,7 @@ await esbuild.build({
   format: "esm",
   outdir,
   outExtension: { ".js": ".mjs" },
+  alias: { obsidian: "./tests/support/obsidian-mock.ts" },
   logLevel: "warning",
 });
 

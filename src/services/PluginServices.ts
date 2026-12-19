@@ -5,6 +5,7 @@ import type { ScopedAgentSettings } from '../settings';
 import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
+import type { EndpointApprovals } from './EndpointApprovals';
 import type { FlashcardService } from './FlashcardService';
 import type { ModelCatalog } from './ModelCatalog';
 import type { ModelLists } from './ModelLists';
@@ -40,6 +41,8 @@ export interface PluginServices {
   models: ModelLists;
   /** Flashcard decks per note and the explanation check. */
   flashcards: FlashcardService;
+  /** Model endpoints entered or confirmed on this device. */
+  endpoints: EndpointApprovals;
   /**
    * Puts a model at the top of the recently used models.
    *

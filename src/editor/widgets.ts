@@ -119,7 +119,7 @@ export class CommentCardWidget extends ItemWidget {
     const card = createDiv({ cls: 'sa-card sa-card--comment', attr: { role: 'note', 'aria-label': t('widget.comment', { label: this.item.label }) } });
     const header = card.createDiv({ cls: 'sa-card__header' });
     setIcon(header.createSpan({ cls: 'sa-card__icon' }), 'message-square');
-    header.createSpan({ cls: 'sa-card__title', text: `${this.agentName} · Kommentar` });
+    header.createSpan({ cls: 'sa-card__title', text: t('widget.cardComment', { agent: this.agentName }) });
     badge(header, this.item.label);
     const close = header.createEl('button', { cls: 'sa-icon-btn', attr: { 'aria-label': t('widget.collapse'), type: 'button' } });
     setIcon(close, 'chevron-up');
@@ -158,7 +158,7 @@ export class PingWidget extends ItemWidget {
 
 function suggestionActions(parent: HTMLElement, view: EditorView, item: RenderItem, actions: EditorActions): void {
   if (item.outdated) {
-    badge(parent, 'veraltet', 'warning');
+    badge(parent, t('widget.outdated'), 'warning');
   } else {
     iconButton(parent, 'check', t('widget.accept'), 'accept', () => actions.acceptSuggestion(item.id, currentRange(view, item.id)));
   }
@@ -195,13 +195,13 @@ export class SuggestionCardWidget extends ItemWidget {
     const card = createDiv({ cls: `sa-card sa-card--suggestion${this.item.outdated ? ' is-outdated' : ''}`, attr: { 'aria-label': t('widget.suggestion', { label: this.item.label }) } });
     const header = card.createDiv({ cls: 'sa-card__header' });
     setIcon(header.createSpan({ cls: 'sa-card__icon' }), 'git-pull-request-draft');
-    header.createSpan({ cls: 'sa-card__title', text: `${this.agentName} · Vorschlag` });
+    header.createSpan({ cls: 'sa-card__title', text: t('widget.cardSuggestion', { agent: this.agentName }) });
     badge(header, this.item.label);
     if (this.item.note) {
       card.createDiv({ cls: 'sa-card__meta', text: this.item.note });
     }
     const body = card.createDiv({ cls: 'sa-card__body sa-card__body--insert' });
-    body.setText(this.item.text.length > 0 ? this.item.text : '(Text wird entfernt)');
+    body.setText(this.item.text.length > 0 ? this.item.text : t('widget.removesText'));
     const actions = card.createDiv({ cls: 'sa-card__actions' });
     suggestionActions(actions, view, this.item, this.actions);
     return card;

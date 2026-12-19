@@ -131,6 +131,15 @@ export class SessionStore {
   }
 }
 
+/**
+ * Checks the basic shape of a stored session before it is used. Session files
+ * live in the vault, so they may come from sync or another program; scope
+ * entries, handles and shared folders that do not have the expected form are
+ * dropped by `migrateSession` instead of granting anything.
+ *
+ * @param value - Parsed JSON.
+ * @returns `true` if the value can be used as a session.
+ */
 function isSession(value: unknown): value is Session {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -142,6 +151,7 @@ function isSession(value: unknown): value is Session {
     typeof candidate.originPath === 'string' &&
     Array.isArray(candidate.scope) &&
     Array.isArray(candidate.messages) &&
+    candidate.messages.every((message) => typeof message === 'object' && message !== null && typeof (message as { role?: unknown }).role === 'string') &&
     Array.isArray(candidate.annotations)
   );
 }

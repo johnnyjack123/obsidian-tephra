@@ -1,6 +1,7 @@
 import type { DeckStats } from '../core/flashcards';
+import { groupScope } from '../core/folders';
 import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
-import { contentHash, shorten } from '../core/text';
+import { contentHash, escapeBlockEnds, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { ScopedAgentSettings } from '../settings';
 import type { ScopeEntry, Session } from '../types';
@@ -84,12 +85,17 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   }
   const coverage = (session.coverage ??= {});
 
+  // Notes of large shared folders that the agent has not opened are listed by handle only, without reading them.
+  const groups = groupScope(session);
+  const isDetailed = (entry: ScopeEntry, groupSize: number): boolean =>
+    groupSize <= FOLDER_DETAIL_LIMIT || entry.path === session.originPath || session.lastSeen[entry.path] !== undefined || coverage[entry.path] !== undefined;
+  const detailedEntries = [...groups.notes, ...groups.folders.flatMap((group) => group.entries.filter((entry) => isDetailed(entry, group.entries.length)))];
   const infos: NoteInfo[] = [];
-  for (const entry of session.scope) {
+  for (const entry of detailedEntries) {
     const content = await notes.readContent(entry.path);
     infos.push({
       entry,
-      title: entry.path.split('/').pop()?.replace(/\.md$/, '') ?? entry.path,
+      title: titleOf(entry.path),
       content,
       outline: content === null ? null : parseOutline(content),
       attached: null,
@@ -108,7 +114,7 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
       if (session.lastSeen[entry.path] !== hash) {
         const chunk = content.slice(0, settings.maxNoteChars);
         const more = chunk.length < content.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
-        attachments.push(`<note handle="${entry.handle}" title="${name}" chars="${content.length}">`, chunk, '</note>' + more);
+        attachments.push(`<note handle="${entry.handle}" title="${name}" chars="${content.length}">`, escapeBlockEnds(chunk), '</note>' + more);
         if (content.trim().length === 0) {
           attachments.push(EMPTY_NOTE_HINT);
         }
@@ -142,11 +148,37 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
     lines.push(`Flashcards of this note: ${cards.total} (${cards.due} due)`);
   }
   lines.push('Shared notes:');
-  for (const info of infos) {
-    lines.push(describeNote(session, info, settings));
+  const infoFor = new Map(infos.map((info) => [info.entry.path, info]));
+  for (const entry of groups.notes) {
+    lines.push(describeNote(session, infoFor.get(entry.path) as NoteInfo, settings));
   }
-  if (infos.length === 0) {
+  if (groups.notes.length === 0 && groups.folders.length === 0) {
     lines.push('- (none)');
+  }
+  const announced = (session.announcedFolders ??= {});
+  for (const { grant, entries } of groups.folders) {
+    lines.push(`Shared folder "${escapeAttr(grant.path)}" (${entries.length} notes; notes added to it later are shared with you automatically):`);
+    // The handle list is repeated only when the folder changed, or after a summary dropped the earlier one.
+    const signature = entries.map((entry) => entry.handle).join(',');
+    const listed = announced[grant.path] === signature;
+    let unlisted = 0;
+    for (const entry of entries) {
+      const info = infoFor.get(entry.path);
+      if (info) {
+        lines.push(`  ${describeNote(session, info, settings)}`);
+      } else if (!listed) {
+        lines.push(`  - ${entry.handle} "${titleOf(entry.path)}" (${escapeAttr(entry.path)}) - not read yet`);
+      } else {
+        unlisted++;
+      }
+    }
+    if (unlisted > 0) {
+      lines.push(`  (${unlisted} more notes not read yet, unchanged since they were listed in an earlier context)`);
+    }
+    if (entries.length === 0) {
+      lines.push('  - (no notes yet)');
+    }
+    announced[grant.path] = signature;
   }
 
   const decisions: string[] = [];
@@ -265,4 +297,11 @@ function describeNote(session: Session, info: NoteInfo, settings: ScopedAgentSet
 
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/** Shared folders up to this size list every note with its reading state. */
+const FOLDER_DETAIL_LIMIT = 25;
+
+function titleOf(path: string): string {
+  return path.split('/').pop()?.replace(/\.md$/, '') ?? path;
 }

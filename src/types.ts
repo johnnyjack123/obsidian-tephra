@@ -20,7 +20,7 @@ export type SessionMode = 'feedback' | 'propose' | 'edit';
 export type EffortSetting = 'default' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** How a note ended up in the session scope. */
-export type ScopeSource = 'origin' | 'user' | 'link-request';
+export type ScopeSource = 'origin' | 'user' | 'link-request' | 'folder';
 
 /**
  * One note the agent may access in a session. The agent only ever sees the
@@ -35,6 +35,22 @@ export interface ScopeEntry {
   grantedAt: number;
   /** How the grant came about, shown in the scope panel. */
   source: ScopeSource;
+  /** For notes shared through a folder (`source: 'folder'`): that folder's path. */
+  folder?: string;
+}
+
+/**
+ * A folder the user shared: every Markdown note in it and its subfolders is
+ * shared, including notes added later. Notes the user revoked one by one
+ * stay out.
+ */
+export interface FolderGrant {
+  /** Vault path of the folder (`''` for the whole vault), kept up to date on renames. */
+  path: string;
+  /** Epoch milliseconds when the folder was shared. */
+  grantedAt: number;
+  /** Notes in the folder the user revoked individually. */
+  excluded: string[];
 }
 
 /**
@@ -401,6 +417,10 @@ export interface Session {
   model?: string | null;
   /** Notes the agent may currently access. */
   scope: ScopeEntry[];
+  /** Folders the user shared (missing in older sessions); their notes are in `scope`. */
+  folders?: FolderGrant[];
+  /** Per shared folder, the list of notes the agent was last told about (to list unchanged folders briefly). */
+  announcedFolders?: Record<string, string>;
   /** Stable handle per path, so a re-shared note gets its old handle back. */
   handles: Record<string, string>;
   /** Counter for new handles. */

@@ -8,6 +8,26 @@ import { agentEditAnnotation } from '../editor/state';
 export type GuardedWriteResult = { ok: true; content: string } | { ok: false; reason: 'missing' | 'changed' | 'failed' };
 
 /**
+ * Who caused a write: an edit by the agent, a suggestion of the agent the
+ * user accepted, or the user reverting a change.
+ */
+export type WriteOrigin = 'agent' | 'accept' | 'revert';
+
+/** A completed write, as reported to {@link NoteAccess.onWrite} listeners. */
+export interface NoteWrite {
+  /** Vault path of the note. */
+  path: string;
+  /** Note text before the write. */
+  before: string;
+  /** Note text after the write. */
+  after: string;
+  /** The replacements, with offsets into `before`. */
+  hunks: PlannedHunk[];
+  /** Who caused the write. */
+  origin: WriteOrigin;
+}
+
+/**
  * The only place that reads or writes note content. Reads prefer the live
  * editor buffer (which may be ahead of the file on disk); writes are always
  * conditional on the note still containing exactly what the edit was planned
@@ -17,10 +37,40 @@ export type GuardedWriteResult = { ok: true; content: string } | { ok: false; re
  * the agent must go through the scope checks in the tool executor first.
  */
 export class NoteAccess {
+  private readonly writeListeners: Array<(write: NoteWrite) => void> = [];
+
   /**
    * @param app - The Obsidian app.
    */
   constructor(private readonly app: App) {}
+
+  /**
+   * Registers a listener that runs after every successful write, before the
+   * write's caller continues. Lets annotations follow the text and remembers
+   * what the agent wrote.
+   *
+   * @param listener - Called with the completed write.
+   * @returns A function that removes the listener.
+   */
+  onWrite(listener: (write: NoteWrite) => void): () => void {
+    this.writeListeners.push(listener);
+    return () => {
+      const index = this.writeListeners.indexOf(listener);
+      if (index !== -1) {
+        this.writeListeners.splice(index, 1);
+      }
+    };
+  }
+
+  private notifyWrite(write: NoteWrite): void {
+    for (const listener of [...this.writeListeners]) {
+      try {
+        listener(write);
+      } catch (error) {
+        console.error('[scoped-agent] Write listener failed', error);
+      }
+    }
+  }
 
   /**
    * Returns the Markdown file at a path.
@@ -98,9 +148,18 @@ export class NoteAccess {
    * @param path - Vault path.
    * @param expected - The exact text the hunks were planned against.
    * @param hunks - Non-overlapping replacements with offsets into `expected`.
+   * @param origin - Who causes the write.
    * @returns The new content or why nothing was written.
    */
-  async applyPlanned(path: string, expected: string, hunks: PlannedHunk[]): Promise<GuardedWriteResult> {
+  async applyPlanned(path: string, expected: string, hunks: PlannedHunk[], origin: WriteOrigin = 'agent'): Promise<GuardedWriteResult> {
+    const result = await this.writePlanned(path, expected, hunks);
+    if (result.ok) {
+      this.notifyWrite({ path, before: expected, after: result.content, hunks, origin });
+    }
+    return result;
+  }
+
+  private async writePlanned(path: string, expected: string, hunks: PlannedHunk[]): Promise<GuardedWriteResult> {
     const cm = this.editorFor(path);
     if (cm) {
       if (cm.state.doc.toString() !== expected) {
@@ -141,9 +200,10 @@ export class NoteAccess {
    * @param to - End offset in the current text.
    * @param expectedText - Text that must currently be in `[from, to)`.
    * @param newText - Replacement.
+   * @param origin - Who causes the write.
    * @returns The new content or why nothing was written.
    */
-  async replaceRange(path: string, from: number, to: number, expectedText: string, newText: string): Promise<GuardedWriteResult> {
+  async replaceRange(path: string, from: number, to: number, expectedText: string, newText: string, origin: WriteOrigin): Promise<GuardedWriteResult> {
     const current = await this.readContent(path);
     if (current === null) {
       return { ok: false, reason: 'missing' };
@@ -151,6 +211,6 @@ export class NoteAccess {
     if (current.slice(from, to) !== expectedText) {
       return { ok: false, reason: 'changed' };
     }
-    return this.applyPlanned(path, current, [{ from, to, oldText: expectedText, newText }]);
+    return this.applyPlanned(path, current, [{ from, to, oldText: expectedText, newText }], origin);
   }
 }

@@ -1,4 +1,4 @@
-import type { ChatMessage, ScopeEntry, ScopeSource, Session, SessionMode } from '../types';
+import type { ChatMessage, FolderGrant, ScopeEntry, ScopeSource, Session, SessionMode } from '../types';
 
 /**
  * Creates a random id with a readable prefix.
@@ -61,6 +61,27 @@ export function migrateSession(session: Session): Session {
   for (const entry of session.scope) {
     delete (entry as ScopeEntry & { access?: unknown }).access;
   }
+  // Stored in the vault: anything malformed grants nothing.
+  session.scope = session.scope.filter(isValidScopeEntry);
+  session.handles = Object.fromEntries(
+    Object.entries(typeof session.handles === 'object' && session.handles !== null ? session.handles : {}).filter(([, handle]) => typeof handle === 'string' && /^n\d+$/.test(handle)),
+  );
+  if (session.folders !== undefined) {
+    session.folders = Array.isArray(session.folders) ? session.folders.filter(isValidFolderGrant) : undefined;
+    if (!session.folders) {
+      delete session.folders;
+    }
+  }
+  for (const entry of session.scope) {
+    // A note shared through a folder that is no longer shared keeps its access as an individual grant.
+    if (entry.source === 'folder' && !session.folders?.some((grant) => grant.path === entry.folder)) {
+      entry.source = 'user';
+      delete entry.folder;
+    }
+  }
+  if (typeof session.announcedFolders !== 'object' || session.announcedFolders === null || Array.isArray(session.announcedFolders)) {
+    delete session.announcedFolders;
+  }
   for (const message of session.messages) {
     if (message.role === 'consent') {
       const status = message.status as string;
@@ -86,6 +107,30 @@ export function migrateSession(session: Session): Session {
     delete session.model;
   }
   return session;
+}
+
+function isValidScopeEntry(value: unknown): value is ScopeEntry {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.handle === 'string' &&
+    /^n\d+$/.test(entry.handle) &&
+    typeof entry.path === 'string' &&
+    entry.path.length > 0 &&
+    typeof entry.grantedAt === 'number' &&
+    ['origin', 'user', 'link-request', 'folder'].includes(entry.source as string) &&
+    (entry.folder === undefined || typeof entry.folder === 'string')
+  );
+}
+
+function isValidFolderGrant(value: unknown): value is FolderGrant {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const grant = value as Record<string, unknown>;
+  return typeof grant.path === 'string' && typeof grant.grantedAt === 'number' && Array.isArray(grant.excluded) && grant.excluded.every((path) => typeof path === 'string');
 }
 
 /**
@@ -164,7 +209,10 @@ export function revokeAccess(session: Session, path: string): boolean {
 }
 
 /**
- * Replaces every embedded copy of a note's content in the history with a placeholder.
+ * Replaces every embedded copy of a note's content in the history with a
+ * placeholder: tool results and attached context with the note, and the
+ * arguments of tool calls on the note (quotes, comments, old and new text).
+ * The agent's own answers are kept; they may still mention what it read.
  *
  * @param messages - Chat history to modify in place.
  * @param path - Vault path whose content must be removed.
@@ -176,6 +224,13 @@ export function redactPath(messages: ChatMessage[], path: string, handle: string
     if (message.role === 'tool' && message.embeddedPath === path) {
       message.content = placeholder;
       message.embeddedPath = undefined;
+    }
+    if (message.role === 'assistant') {
+      for (const call of message.toolCalls) {
+        if (call.arguments.note === handle) {
+          call.arguments = { note: handle, redacted: true };
+        }
+      }
     }
     if (message.role === 'user' && message.embeddedPaths.includes(path)) {
       message.context = stripEmbeddedNote(message.context, handle, placeholder);

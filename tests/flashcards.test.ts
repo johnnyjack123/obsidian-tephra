@@ -9,6 +9,8 @@ import {
   delayParts,
   MAX_CARDS_PER_CALL,
   migrateDeck,
+  ORPHAN_RETENTION_MS,
+  shouldPurge,
   nextReview,
   parseCardInputs,
   parseCheck,
@@ -124,4 +126,13 @@ test('migrates deck files and rejects foreign JSON', () => {
   assert.equal(deck.cards[0].review.last, null);
   assert.equal(migrateDeck({ schema: 2 }), null);
   assert.equal(migrateDeck(null), null);
+});
+
+test('F14 regression: decks of deleted notes are kept 30 days, then purged', () => {
+  const deck = createDeck('deck-1', 'x.md', NOW);
+  assert.equal(shouldPurge(deck, NOW + 365 * DAY), false, 'a deck in use is never purged');
+  deck.orphanedAt = NOW;
+  assert.equal(shouldPurge(deck, NOW + ORPHAN_RETENTION_MS - 1), false);
+  assert.equal(shouldPurge(deck, NOW + ORPHAN_RETENTION_MS + 1), true);
+  assert.equal(migrateDeck(JSON.parse(JSON.stringify(deck)))?.orphanedAt, NOW, 'the mark survives saving');
 });

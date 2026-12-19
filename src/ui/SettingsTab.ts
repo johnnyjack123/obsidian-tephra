@@ -74,7 +74,9 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       .addButton((buttonComponent) =>
         buttonComponent.setButtonText(t('settings.add')).onClick(async () => {
           const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
-          settings.profiles.push({ ...preset.make(), id: newId('profile'), apiKeySecret: '' });
+          const created = { ...preset.make(), id: newId('profile'), apiKeySecret: '' };
+          settings.profiles.push(created);
+          this.services.endpoints.approve(created);
           await save();
           this.display();
         }),
@@ -425,6 +427,22 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       summary.createSpan({ cls: 'sa-badge sa-badge--agent', text: t('settings.profile.default') });
     }
 
+    if (!this.services.endpoints.isApproved(profile)) {
+      // Changed outside the settings of this device: show where requests would go before anything is sent.
+      new Setting(card)
+        .setName(t('settings.profile.unapproved.title'))
+        .setDesc(t('settings.profile.unapproved', { url: profile.baseUrl || '—' }))
+        .setClass('mod-warning')
+        .addButton((buttonComponent) =>
+          buttonComponent
+            .setButtonText(t('settings.profile.approve'))
+            .setWarning()
+            .onClick(() => {
+              this.services.endpoints.approve(profile);
+              this.display();
+            }),
+        );
+    }
     new Setting(card).setName(t('settings.profile.name')).addText((text) =>
       text.setValue(profile.name).onChange(async (value) => {
         profile.name = value.trim() || t('settings.profile.fallbackName');
@@ -437,6 +455,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         .setValue(profile.kind)
         .onChange(async (value) => {
           profile.kind = value as ProviderKind;
+          this.services.endpoints.approve(profile);
           await save();
           this.display();
         }),
@@ -447,6 +466,8 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       .addText((text) =>
         text.setValue(profile.baseUrl).onChange(async (value) => {
           profile.baseUrl = value.trim();
+          // Typed on this device: requests may go there.
+          this.services.endpoints.approve(profile);
           urlSetting.descEl.toggleClass('mod-warning', isInsecureRemote(profile.baseUrl));
           this.services.runner.resetContextWindows();
           await save();
@@ -471,6 +492,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       .addComponent((el) =>
         new SecretComponent(this.app, el).setValue(profile.apiKeySecret).onChange(async (value) => {
           profile.apiKeySecret = value ?? '';
+          this.services.endpoints.approve(profile);
           await save();
         }),
       );
@@ -502,6 +524,10 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
           .setIcon('scan-search')
           .setTooltip(t('settings.profile.context.detect'))
           .onClick(async () => {
+            if (!this.services.endpoints.isApproved(profile)) {
+              new Notice(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
+              return;
+            }
             const detected = await detectContextWindow(createProvider(this.app, profile, false), profile, this.services.catalog);
             const message = !detected
               ? t('settings.profile.context.unknown')
@@ -593,6 +619,10 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     }
     actions.addButton((buttonComponent) =>
       buttonComponent.setButtonText(t('settings.profile.test')).onClick(async () => {
+        if (!this.services.endpoints.isApproved(profile)) {
+          new Notice(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
+          return;
+        }
         buttonComponent.setDisabled(true);
         try {
           const provider = createProvider(this.app, profile, false);

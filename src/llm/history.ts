@@ -158,34 +158,44 @@ function reorderToolResults(turns: Turn[]): Turn[] {
   return ordered;
 }
 
-const TOOL_BLOCK = /```tool\s*\n([\s\S]*?)```/g;
+/**
+ * A ```tool block at the very end of the text (only whitespace after it). The
+ * body may not contain a line starting with a fence, so the match cannot
+ * swallow an earlier block and the text between.
+ */
+const TRAILING_TOOL_BLOCK = /(?:^|\n)[ \t]*```tool[ \t]*\r?\n((?:(?!\n[ \t]*```)[\s\S])*?)\r?\n?[ \t]*```[ \t]*\s*$/;
 
 /**
  * Extracts tool calls written as fenced ```tool blocks (JSON tool mode for
- * models without native tool calling).
+ * models without native tool calling). Only blocks at the end of the reply
+ * count, as the protocol asks: a block quoted in the middle of an answer
+ * (for example from a note or a web page) is never executed.
  *
  * @param text - Raw model output.
  * @param makeId - Generates ids for the parsed calls.
- * @returns The text without tool blocks plus the parsed calls.
+ * @returns The text without the trailing tool blocks plus the parsed calls.
  */
 export function parseJsonToolCalls(text: string, makeId: () => string): { text: string; toolCalls: ToolCall[] } {
-  const toolCalls: ToolCall[] = [];
-  const cleaned = text.replace(TOOL_BLOCK, (_match, body: string) => {
+  const bodies: string[] = [];
+  let rest = text;
+  for (let match = TRAILING_TOOL_BLOCK.exec(rest); match; match = TRAILING_TOOL_BLOCK.exec(rest)) {
+    bodies.unshift(match[1]);
+    rest = rest.slice(0, match.index);
+  }
+  const toolCalls: ToolCall[] = bodies.map((body) => {
     try {
       const parsed: unknown = JSON.parse(body.trim());
       if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { name?: unknown }).name === 'string') {
         const call = parsed as { name: string; arguments?: unknown };
         const args = typeof call.arguments === 'object' && call.arguments !== null ? (call.arguments as Record<string, unknown>) : {};
-        toolCalls.push({ id: makeId(), name: call.name, arguments: args });
-      } else {
-        toolCalls.push({ id: makeId(), name: 'invalid_tool_call', arguments: { raw: body.trim() } });
+        return { id: makeId(), name: call.name, arguments: args };
       }
     } catch {
-      toolCalls.push({ id: makeId(), name: 'invalid_tool_call', arguments: { raw: body.trim() } });
+      // Reported to the model as an invalid call below.
     }
-    return '';
+    return { id: makeId(), name: 'invalid_tool_call', arguments: { raw: body.trim() } };
   });
-  return { text: cleaned.trim(), toolCalls };
+  return { text: rest.trim(), toolCalls };
 }
 
 /**
@@ -216,5 +226,12 @@ export function jsonToolProtocol(tools: Array<{ name: string; description: strin
  * @returns Text without reasoning sections.
  */
 export function stripThinking(text: string): string {
-  return text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*?<\/think>/, '').trim();
+  let result = text.replace(/<think>[\s\S]*?<\/think>/g, '');
+  // Some models omit the opening tag: then the reasoning ends with a "</think>" line. A "</think>"
+  // inside a sentence or after a code fence is part of the answer and must not cut it.
+  const orphan = /^[ \t]*<\/think>[ \t]*$/m.exec(result);
+  if (orphan && !result.slice(0, orphan.index).includes('```')) {
+    result = result.slice(orphan.index + orphan[0].length);
+  }
+  return result.trim();
 }

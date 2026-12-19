@@ -1,5 +1,6 @@
-import { requestUrl, type App } from 'obsidian';
-import { decodeDuckDuckGoHref, parseFetchableUrl, tidyText } from '../core/web';
+import { Platform, requestUrl, type App } from 'obsidian';
+import { decodeDuckDuckGoHref, isPrivateAddress, parseFetchableUrl, tidyText } from '../core/web';
+import { BlockedTargetError, fetchChecked, PRE_CONNECT_ERRORS, type PageFetcherDeps } from './pageFetcher';
 import { t } from '../i18n';
 import type { ScopedAgentSettings } from '../settings';
 
@@ -130,7 +131,7 @@ export class WebResearch {
     if (!url) {
       throw new WebError('That address cannot be fetched (only public http/https pages are allowed).', t('web.error.blocked'));
     }
-    const response = await this.request(url.toString(), { Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' });
+    const response = await this.requestPage(url, { Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' });
     if (response.status >= 400) {
       throw new WebError(`The page returned HTTP ${response.status}.`, t('web.error.http', { status: response.status }));
     }
@@ -154,7 +155,39 @@ export class WebResearch {
     }
     const max = this.settings().web.maxPageChars;
     const start = Math.max(0, Math.min(Math.floor(offset), text.length));
-    return { url: url.toString(), title, text: text.slice(start, start + max), totalChars: text.length };
+    return { url: response.url, title, text: text.slice(start, start + max), totalChars: text.length };
+  }
+
+  /**
+   * Fetches a page the agent asked for. On the desktop every address and
+   * redirect is checked before it is contacted (see {@link fetchChecked}).
+   * Obsidian's own request function is used only on mobile, and on the
+   * desktop when Node could not connect at all (networks that need a
+   * proxy); then the name is resolved and checked first, but redirects
+   * cannot be checked.
+   */
+  private async requestPage(url: URL, headers: Record<string, string>): Promise<{ status: number; text: string; headers: Record<string, string>; url: string }> {
+    const deps = nodeFetcherDeps();
+    if (deps) {
+      try {
+        return await fetchChecked(url, { 'user-agent': navigator.userAgent, ...headers }, deps, { maxBytes: MAX_DOWNLOAD_CHARS * 2 });
+      } catch (error) {
+        if (error instanceof BlockedTargetError) {
+          console.warn('[scoped-agent]', error.message);
+          throw new WebError('That address or one it redirects to is local or private and cannot be fetched.', t('web.error.blocked'));
+        }
+        const code = (error as { code?: unknown }).code;
+        if (typeof code !== 'string' || !PRE_CONNECT_ERRORS.has(code)) {
+          console.warn('[scoped-agent] Web request failed', error);
+          throw new WebError('The request failed (network error or the site refused the connection).', t('web.error.network'));
+        }
+        if (await resolvesToPrivate(url.hostname, deps)) {
+          throw new WebError('That address is local or private and cannot be fetched.', t('web.error.blocked'));
+        }
+      }
+    }
+    const response = await this.request(url.toString(), headers);
+    return { ...response, url: url.toString() };
   }
 
   private apiKey(): string | null {
@@ -278,4 +311,42 @@ function oneLine(text: string): string {
 
 function stripTags(text: string): string {
   return text.replace(/<[^>]*>/g, '');
+}
+
+/** Node modules for {@link fetchChecked}, or `null` where Node is not available (mobile). */
+function nodeFetcherDeps(): PageFetcherDeps | null {
+  if (!Platform.isDesktopApp || typeof require !== 'function') {
+    return null;
+  }
+  try {
+    // Loaded lazily: these modules only exist in the desktop app.
+    const dns = require('node:dns') as typeof import('node:dns');
+    const tls = require('node:tls') as typeof import('node:tls') & { getCACertificates?: (type: string) => string[] };
+    let ca: string[] | undefined;
+    try {
+      // Trust the system's certificates too (company proxies), where Node can list them.
+      const system = tls.getCACertificates?.('system');
+      ca = system && system.length > 0 ? [...tls.rootCertificates, ...system] : undefined;
+    } catch {
+      ca = undefined;
+    }
+    return {
+      http: require('node:http') as typeof import('node:http'),
+      https: require('node:https') as typeof import('node:https'),
+      zlib: require('node:zlib') as typeof import('node:zlib'),
+      lookup: (hostname, options, callback) => dns.lookup(hostname, { ...options, all: true }, callback),
+      ca,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Resolves a name and tells whether any address is private; `false` if it cannot be resolved here. */
+function resolvesToPrivate(hostname: string, deps: PageFetcherDeps): Promise<boolean> {
+  return new Promise((resolve) => {
+    deps.lookup(hostname, { all: true }, (error, addresses) => {
+      resolve(!error && Array.isArray(addresses) && addresses.some((entry) => isPrivateAddress(entry.address)));
+    });
+  });
 }
