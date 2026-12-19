@@ -44,9 +44,16 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
   - Von Hand geht es mit `/compact`.
 - **Lernkarten** (Tab „Lernkarten“ oder `/cards`): Bitte den Agenten, aus der Notiz Lernkarten zu machen. Er legt sie mit einem eigenen Werkzeug an, in jedem Modus, denn die Notiz bleibt unverändert.
-  - **Abfragekarten** für Fakten und Begriffe: Frage lesen, Antwort aufdecken, selbst bewerten.
-  - **Erklärkarten** für Konzepte und Zusammenhänge: Du erklärst den Sachverhalt in eigenen Worten. Das Modell des Chats prüft die Erklärung gegen Musterlösung und Kernpunkte. Es sagt, was stimmt, was fehlt, was nicht stimmt, und gibt einen Tipp. Gesendet werden nur die Karte und deine Erklärung, nicht die Notiz.
-  - **Wiederholung nach Abständen:** Du bewertest jede Karte mit Nochmal, Schwer, Gut oder Leicht (Tasten 1 bis 4). Danach kommt sie in Minuten, Tagen oder Wochen wieder. Bei Erklärkarten ist die Bewertung vorgeschlagen, die zur Prüfung passt.
+  - **Lernen wie mit Karteikarten:** Im Tab liegt oben die nächste fällige Karte. Ein Klick oder Tipp dreht sie animiert um.
+    - Dann wischst du sie mit Maus, Finger oder Stift nach rechts, wenn du es wusstest, oder nach links, wenn nicht.
+    - Dasselbe geht mit den Knöpfen unter der Karte oder mit der Tastatur: Leertaste dreht um, ← und → bewerten.
+    - Darunter steht die Liste aller Karten.
+  - **Abfragekarten** für Fakten und Begriffe: Frage lesen, umdrehen, wischen.
+  - **Erklärkarten** für Konzepte und Zusammenhänge: Du erklärst den Sachverhalt unter der Karte in eigenen Worten.
+    - Das Modell des Chats prüft die Erklärung gegen Musterlösung und Kernpunkte. Es sagt, was stimmt, was fehlt, was nicht stimmt, und gibt einen Tipp.
+    - Danach dreht sich die Karte zur Musterlösung um, und der Knopf, der zur Prüfung passt, ist markiert.
+    - Gesendet werden nur die Karte und deine Erklärung, nicht die Notiz.
+  - **Wiederholung nach Abständen:** „Gewusst“ schiebt die Karte je nach Lernstand um Tage oder Wochen hinaus. „Nicht gewusst“ holt sie nach 10 Minuten zurück und legt sie ans Ende der aktuellen Runde. Ist nichts fällig, kannst du alle Karten in einer Übungsrunde durchgehen.
   - **Gespeichert zur Notiz:** Jede Notiz hat ihren eigenen Stapel. Er liegt im Plugin-Ordner, nicht in der Datei, zieht beim Umbenennen mit und bleibt auch ohne Chat erhalten. Doppelte Fragen legt der Agent nicht an.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
 - **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile (Endpunkte) sind möglich.

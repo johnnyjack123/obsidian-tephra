@@ -97,6 +97,9 @@ body {
   --sa-duration-pulse: 1.8s;
   --sa-duration-flash: 1.6s;
   --sa-ease: var(--anim-motion-smooth, cubic-bezier(0.2, 0.8, 0.2, 1));
+  --sa-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --sa-duration-flip: 0.5s;
+  --sa-ease-flip: cubic-bezier(0.45, 0.05, 0.25, 1);
 
   /* Focus and hit targets */
   --sa-focus-ring: 0 0 0 2px var(--background-modifier-border-focus);
@@ -117,6 +120,11 @@ body {
   --sa-ping-start-scale: 0.4;
   --sa-z-cursor: 2;
   --sa-preview-lines: 2;
+  /* Flashcards: depth of the flip, tilt while swiping, size of the card. */
+  --sa-perspective: 1200px;
+  --sa-swipe-tilt: 12deg;
+  --sa-enter-scale: 0.96;
+  --sa-flashcard-min-height: 14em;
 }
 
 body.is-mobile {
@@ -2756,67 +2764,18 @@ body.is-mobile .sa-context__text {
 
 .sa-cards__summary {
   display: flex;
-  flex-direction: column;
-  gap: var(--sa-space-3);
-  padding: var(--sa-space-3);
-  border: var(--sa-border);
-  border-radius: var(--sa-radius-l);
-  background: var(--sa-surface-raised);
-  box-shadow: var(--sa-elevation);
-}
-
-.sa-cards__stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--sa-space-2);
-}
-
-.sa-cards__stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sa-space-hair);
-  padding: var(--sa-space-2) var(--sa-space-1);
-  border-radius: var(--sa-radius-m);
-  background: var(--sa-surface-sunken);
-}
-
-.sa-cards__stat.is-due {
-  background: var(--sa-agent-tint);
-}
-
-.sa-cards__stat-value {
-  font-size: var(--sa-font-m);
-  font-weight: var(--sa-weight-strong);
-  font-variant-numeric: tabular-nums;
-}
-
-.sa-cards__stat-label {
-  color: var(--sa-text-muted);
-  font-size: var(--sa-font-xs);
-}
-
-.sa-cards__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sa-space-2);
-}
-
-.sa-cards__actions .sa-btn {
-  flex: 1 1 auto;
-}
-
-.sa-cards__hint {
-  color: var(--sa-text-muted);
-  font-size: var(--sa-font-xs);
-  line-height: var(--sa-line-body);
-}
-
-.sa-cards__head {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sa-space-2);
+  min-width: 0;
+}
+
+.sa-cards__counts {
+  min-width: 0;
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .sa-cards__head-actions {
@@ -2898,23 +2857,20 @@ body.is-mobile .sa-context__text {
 
 .sa-card-row__question,
 .sa-card-row__answer,
-.sa-study__front,
-.sa-study__back {
+.sa-flip__body {
   overflow-wrap: anywhere;
   line-height: var(--sa-line-body);
 }
 
 .sa-card-row__question > :first-child,
 .sa-card-row__answer > :first-child,
-.sa-study__front > :first-child,
-.sa-study__back > :first-child {
+.sa-flip__body > :first-child {
   margin-top: 0;
 }
 
 .sa-card-row__question > :last-child,
 .sa-card-row__answer > :last-child,
-.sa-study__front > :last-child,
-.sa-study__back > :last-child {
+.sa-flip__body > :last-child {
   margin-bottom: 0;
 }
 
@@ -2941,7 +2897,7 @@ body.is-mobile .sa-context__text {
 }
 
 .sa-card-points__title,
-.sa-study__rate-title {
+.sa-flip__side {
   color: var(--sa-text-muted);
   font-size: var(--sa-font-xs);
   font-weight: var(--sa-weight-strong);
@@ -2990,48 +2946,330 @@ body.is-mobile .sa-context__text {
   transition: transform var(--sa-duration-move) var(--sa-ease);
 }
 
-.sa-study__card {
+.sa-study__progress-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1-5);
+}
+
+.sa-study__progress-row:empty {
+  display: none;
+}
+
+/* The cards fly out sideways; the panel must not scroll horizontally meanwhile. */
+.sa-panel--cards {
+  overflow-x: hidden;
+}
+
+/* Flashcard: a two-sided card that turns over on a tap and can be swiped. */
+.sa-flip__card {
+  position: relative;
+  border-radius: var(--sa-radius-l);
+  perspective: var(--sa-perspective);
+  transform: translateX(var(--sa-drag-x, 0px)) rotate(calc(var(--sa-drag-ratio, 0) * var(--sa-swipe-tilt)));
+  transition: transform var(--sa-duration-move) var(--sa-ease);
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+  outline: none;
+}
+
+.sa-flip__card:focus-visible {
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-flip__card.is-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+.sa-flip__card.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--sa-duration-move) var(--sa-ease-exit),
+    opacity var(--sa-duration-move) var(--sa-ease-exit);
+}
+
+.sa-flip__card.is-entering {
+  animation: sa-card-in var(--sa-duration-move) var(--sa-ease);
+}
+
+@keyframes sa-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--sa-space-3)) scale(var(--sa-enter-scale));
+  }
+}
+
+.sa-flip__inner {
+  display: grid;
+  min-height: var(--sa-flashcard-min-height);
+  transform-style: preserve-3d;
+  transition: transform var(--sa-duration-flip) var(--sa-ease-flip);
+}
+
+/* Turns over the top edge, like a card flipped on a table. */
+.sa-flip__card.is-flipped .sa-flip__inner {
+  transform: rotateX(180deg);
+}
+
+.sa-flip__face {
   display: flex;
   flex-direction: column;
   gap: var(--sa-space-3);
+  grid-area: 1 / 1;
+  min-width: 0;
   padding: var(--sa-space-4);
   border: var(--sa-border);
   border-radius: var(--sa-radius-l);
   background: var(--sa-surface-raised);
   box-shadow: var(--sa-elevation);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
-.sa-study__meta {
+.sa-flip__face--back {
+  transform: rotateX(180deg);
+  border-color: var(--sa-agent-line);
+}
+
+.sa-flip__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sa-space-2);
+  min-width: 0;
 }
 
-.sa-study__source {
+.sa-flip__source {
   min-width: 0;
   color: var(--sa-text-faint);
   font-size: var(--sa-font-xs);
   overflow-wrap: anywhere;
 }
 
-.sa-study__front {
-  font-size: var(--sa-font-m);
-  font-weight: var(--sa-weight-strong);
+/* The text sits in the middle of the card's height. */
+.sa-flip__body {
+  margin-block: auto;
 }
 
-.sa-study__show {
-  width: 100%;
+.sa-flip__question {
+  font-size: var(--sa-font-m);
+  font-weight: var(--sa-weight-strong);
+  text-align: center;
+}
+
+.sa-flip__answer + .sa-card-points {
+  margin-top: var(--sa-space-3);
+}
+
+.sa-flip__hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sa-space-1);
+  color: var(--sa-text-faint);
+  font-size: var(--sa-font-xs);
+  --icon-size: var(--sa-icon-xs);
+}
+
+/* Stamps shown while dragging: green "know it" to the right, red "still learning" to the left. */
+.sa-flip__verdict {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--sa-mark-line) solid transparent;
+  border-radius: var(--sa-radius-l);
+  pointer-events: none;
+}
+
+.sa-flip__verdict--known {
+  opacity: var(--sa-swipe-known, 0);
+  border-color: var(--sa-insert-line);
+  background: var(--sa-insert-bg);
+  color: var(--sa-insert-fg);
+}
+
+.sa-flip__verdict--unknown {
+  opacity: var(--sa-swipe-unknown, 0);
+  border-color: var(--sa-delete-line);
+  background: var(--sa-delete-bg);
+  color: var(--sa-delete-fg);
+}
+
+.sa-flip__verdict-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1-5);
+  padding: var(--sa-space-1-5) var(--sa-space-3);
+  border: var(--sa-mark-line) solid currentColor;
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-surface-raised);
+  font-size: var(--sa-font-m);
+  font-weight: var(--sa-weight-strong);
+  box-shadow: var(--sa-elevation);
+  --icon-size: var(--sa-icon-s);
+}
+
+/* "Still learning", flip and "know it" under the card. */
+.sa-swipe-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--sa-space-2);
+}
+
+.sa-swipe-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sa-space-hair);
+  min-width: 0;
+  min-height: var(--sa-hit);
+  height: auto;
+  padding: var(--sa-space-1-5) var(--sa-space-2);
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-l);
+  box-shadow: none;
+  color: var(--sa-text);
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    background-color var(--sa-duration-in) var(--sa-ease),
+    border-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-swipe-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-swipe-btn__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1);
+  min-width: 0;
+  font-size: var(--sa-font-s);
+  font-weight: var(--sa-weight-strong);
+  overflow-wrap: anywhere;
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-swipe-btn__delay {
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-swipe-btn--unknown {
+  border-color: var(--sa-delete-line);
+  background: var(--sa-delete-bg);
+}
+
+.sa-swipe-btn--unknown:hover {
+  background: var(--sa-delete-bg-hover);
+}
+
+.sa-swipe-btn--unknown .sa-swipe-btn__label {
+  color: var(--sa-delete-fg);
+}
+
+.sa-swipe-btn--known {
+  border-color: var(--sa-insert-line);
+  background: var(--sa-insert-bg);
+}
+
+.sa-swipe-btn--known:hover {
+  background: var(--sa-insert-bg-hover);
+}
+
+.sa-swipe-btn--known .sa-swipe-btn__label {
+  color: var(--sa-insert-fg);
+}
+
+/* The rating the explanation check suggests: thicker border and a marker, not only color. */
+.sa-swipe-btn.is-suggested {
+  border-width: var(--sa-mark-line);
+}
+
+.sa-swipe-btn.is-suggested .sa-swipe-btn__label::before {
+  content: "•";
+}
+
+.sa-swipe-flip {
+  align-self: center;
+  width: var(--sa-hit);
+  min-height: var(--sa-hit);
+  padding: 0;
+  border-radius: var(--sa-radius-pill);
+}
+
+.sa-study > .sa-study__hint {
+  text-align: center;
+}
+
+/* Shown when no card is due. */
+.sa-study__caught-up {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sa-space-2);
+  padding: var(--sa-space-6) var(--sa-space-4);
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-l);
+  background: var(--sa-surface-raised);
+  box-shadow: var(--sa-elevation);
+  text-align: center;
+}
+
+.sa-study__explain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-2);
+}
+
+/* The whole deck, below the card. */
+.sa-cards__all > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sa-space-1-5);
+  min-height: var(--sa-hit-small);
+  padding: 0 var(--sa-space-1);
+  border-radius: var(--sa-radius-s);
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-weight: var(--sa-weight-strong);
+  cursor: pointer;
+  list-style: none;
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-cards__all > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sa-cards__all > summary:hover {
+  background: var(--sa-surface-hover);
+  color: var(--sa-text);
+}
+
+.sa-cards__all > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-cards__all[open] > summary {
+  margin-bottom: var(--sa-space-2);
 }
 
 .sa-study__hint {
   color: var(--sa-text-faint);
   font-size: var(--sa-font-xs);
   line-height: var(--sa-line-body);
-}
-
-.sa-study__divider {
-  border-top: var(--sa-border);
 }
 
 .sa-study__input {
@@ -3062,121 +3300,6 @@ body.is-mobile .sa-context__text {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sa-space-2);
-}
-
-.sa-study__model > summary {
-  min-height: var(--sa-hit-small);
-  color: var(--sa-text-muted);
-  font-size: var(--sa-font-xs);
-  font-weight: var(--sa-weight-strong);
-  cursor: pointer;
-  border-radius: var(--sa-radius-s);
-}
-
-.sa-study__model > summary:focus-visible {
-  outline: none;
-  box-shadow: var(--sa-focus-ring);
-}
-
-.sa-study__model[open] > summary {
-  margin-bottom: var(--sa-space-2);
-}
-
-.sa-study__model .sa-card-points {
-  margin-top: var(--sa-space-2);
-}
-
-.sa-study__rate {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sa-space-2);
-}
-
-.sa-study__rate-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--sa-space-1-5);
-}
-
-.sa-rate {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sa-space-hair);
-  min-height: var(--sa-hit);
-  padding: var(--sa-space-1-5) var(--sa-space-1);
-  border: var(--sa-border);
-  border-radius: var(--sa-radius-m);
-  background: var(--sa-control);
-  box-shadow: none;
-  color: var(--sa-text);
-  cursor: pointer;
-  transition:
-    background-color var(--sa-duration-in) var(--sa-ease),
-    border-color var(--sa-duration-in) var(--sa-ease);
-}
-
-.sa-rate:focus-visible {
-  outline: none;
-  box-shadow: var(--sa-focus-ring);
-}
-
-.sa-rate__label {
-  font-size: var(--sa-font-s);
-  font-weight: var(--sa-weight-strong);
-}
-
-.sa-rate__delay {
-  color: var(--sa-text-muted);
-  font-size: var(--sa-font-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.sa-rate--again {
-  background: var(--sa-delete-bg);
-  border-color: var(--sa-delete-line);
-}
-
-.sa-rate--again:hover {
-  background: var(--sa-delete-bg-hover);
-}
-
-.sa-rate--hard {
-  background: var(--sa-warning-bg);
-  border-color: var(--sa-warning-line);
-}
-
-.sa-rate--hard:hover {
-  background: var(--sa-surface-hover);
-}
-
-.sa-rate--good {
-  background: var(--sa-insert-bg);
-  border-color: var(--sa-insert-line);
-}
-
-.sa-rate--good:hover {
-  background: var(--sa-insert-bg-hover);
-}
-
-.sa-rate--easy {
-  background: var(--sa-agent-tint);
-  border-color: var(--sa-agent-line);
-}
-
-.sa-rate--easy:hover {
-  background: var(--sa-agent-soft);
-}
-
-/* The rating the check suggests: thicker border and a marker, not only color. */
-.sa-rate.is-suggested {
-  border-width: var(--sa-mark-line);
-  border-style: solid;
-}
-
-.sa-rate.is-suggested .sa-rate__label::before {
-  content: "• ";
 }
 
 /* Feedback of the explanation check */
@@ -3248,16 +3371,16 @@ body.is-mobile .sa-context__text {
   }
 }
 
-@container (max-width: 280px) {
-  .sa-study__rate-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sa-study__progress-fill,
   .sa-card-row__summary,
-  .sa-rate {
+  .sa-swipe-btn,
+  .sa-flip__card,
+  .sa-flip__inner {
     transition: none;
+  }
+
+  .sa-flip__card.is-entering {
+    animation: none;
   }
 }
