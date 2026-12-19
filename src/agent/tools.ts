@@ -78,7 +78,7 @@ export interface ToolSpecOptions {
 }
 
 /** Risk codes of active content (see `activeContentRisks` in core/editValidator); confirmed by accepting a suggestion. */
-const ACTIVE_CONTENT_CODES = new Set<RiskFlag['code']>(['adds-urls', 'adds-embeds', 'adds-html', 'adds-code']);
+const ACTIVE_CONTENT_CODES = new Set<RiskFlag['code']>(['adds-urls', 'adds-embeds', 'adds-html', 'plugin-code']);
 
 const NOTE_PARAM = { type: 'string', description: 'Handle of a shared note, e.g. "n1".' };
 const QUOTE_PARAM = { type: 'string', description: 'Short passage copied exactly from the latest read_note or search_note output that occurs only once in the note (3-12 words).' };

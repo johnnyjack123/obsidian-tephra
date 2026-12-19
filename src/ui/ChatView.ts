@@ -11,7 +11,7 @@ import { formatCost, formatNumber, formatTokens, t, type MessageKey } from '../i
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
-import { badge, button, formatTime, icon, noteTitle } from './dom';
+import { badge, button, formatTime, icon, noteTitle, noticeAccepted } from './dom';
 import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
 import { FlashcardPanel } from './FlashcardPanel';
 import { ConfirmModal, NotePickerModal } from './modals';
@@ -1786,12 +1786,14 @@ export class ChatView extends ItemView {
   private async acceptAllPending(): Promise<void> {
     const session = this.currentSession();
     const pending = session?.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending') ?? [];
-    let applied = 0;
+    const total = { applied: 0, held: 0 };
     for (const path of new Set(pending.map((a) => a.path))) {
       // Only this chat's suggestions: other chats on the same note keep theirs.
-      applied += await this.services.annotations.acceptAll(path, session?.id);
+      const result = await this.services.annotations.acceptAll(path, session?.id);
+      total.applied += result.applied;
+      total.held += result.held;
     }
-    new Notice(t('notice.accepted', { count: applied }));
+    noticeAccepted(total);
   }
 
   private pushEvent(session: Session, text: string, tone: 'info' | 'warning' | 'error'): void {

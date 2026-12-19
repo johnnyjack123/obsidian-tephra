@@ -133,9 +133,9 @@ test('F6 regression: images, HTML and plugin code written into a note need confi
     ['![x](https://attacker.example/p.png)', 'adds-embeds'],
     ['![x][r]\n\n[r]: https://attacker.example/p.png', 'adds-embeds'],
     ['<img src="https://attacker.example/p.png">', 'adds-html'],
-    ['```dataviewjs\ndv.paragraph(1)\n```', 'adds-code'],
-    ['> ```dataviewjs\n> dv.paragraph(1)\n> ```', 'adds-code'],
-    ['Wert: `$= dv.current().file.name`', 'adds-code'],
+    ['```dataviewjs\ndv.paragraph(1)\n```', 'plugin-code'],
+    ['> ```dataviewjs\n> dv.paragraph(1)\n> ```', 'plugin-code'],
+    ['Wert: `$= dv.current().file.name`', 'plugin-code'],
   ];
   for (const [newText, code] of cases) {
     const result = validateEdits(doc, [{ oldText: '', newText }], GUARD);
@@ -189,4 +189,16 @@ test('an edit cannot silently join paragraphs through tolerant matching', () => 
   assert.equal(exact.ok, true);
   const lineBreak = validateEdits('Ein Satz\nüber zwei Zeilen.', [{ oldText: 'Satz über', newText: 'Satz quer über' }], GUARD);
   assert.equal(lineBreak.ok, true, 'a single line break may still be matched tolerantly');
+});
+
+test('plugin code: editing or removing an existing block needs confirmation, classic code does not', () => {
+  const doc = ['# Notiz', '', '```dataview', 'LIST FROM "Projekte"', '```', '', '```python', 'print(1)', '```', '', 'Text.'].join('\n');
+  const edited = validateEdits(doc, [{ oldText: 'LIST FROM "Projekte"', newText: 'LIST FROM "Privat"' }], GUARD);
+  assert.ok(codes(edited).includes('plugin-code'), 'changing a query inside a dataview block');
+  const removed = validateEdits(doc, [{ oldText: '```dataview\nLIST FROM "Projekte"\n```', newText: '' }], GUARD);
+  assert.ok(codes(removed).includes('plugin-code'), 'removing the block');
+  const python = validateEdits(doc, [{ oldText: 'print(1)', newText: 'print(2)' }], GUARD);
+  assert.ok(!codes(python).includes('plugin-code'), 'a classic code block is fine');
+  const prose = validateEdits(doc, [{ oldText: 'Text.', newText: 'Mehr Text.' }], GUARD);
+  assert.deepEqual(codes(prose), [], 'editing around plugin code is fine');
 });

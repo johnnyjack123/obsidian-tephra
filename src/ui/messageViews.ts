@@ -6,7 +6,7 @@ import { shorten } from '../core/text';
 import { formatCost, formatDuration, formatNumber, formatTokens, t } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
 import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, PartialRead, ResearchItem, Session, SummaryMessage, ToolMessage, UserMessage, WebLink } from '../types';
-import { badge, button, formatTime, icon, noteTitle } from './dom';
+import { badge, button, formatTime, icon, noteTitle, noticeAccepted } from './dom';
 
 /** Context passed to the message renderers. */
 export interface MessageRenderContext {
@@ -435,7 +435,11 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
       const actions = el.createDiv({ cls: 'sa-activity__actions' });
       const many = status.pending > 1;
       button(actions, { icon: 'check', label: many ? t('activity.acceptAll', { count: status.pending }) : t('activity.accept'), variant: 'accept', cls: 'sa-btn--small' }, () => {
-        void ctx.services.annotations.acceptBatch(batchId);
+        void ctx.services.annotations.acceptBatch(batchId).then((result) => {
+          if (result.held > 0) {
+            noticeAccepted(result);
+          }
+        });
       });
       button(actions, { icon: 'x', ariaLabel: many ? t('activity.rejectAll') : t('activity.reject'), title: many ? t('activity.rejectAll') : t('activity.reject'), variant: 'reject', cls: 'sa-btn--small' }, () => {
         ctx.services.annotations.rejectBatch(batchId);

@@ -17,7 +17,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 - **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, steht in der Seitenleiste unter dem Kopf eine kompakte Zeile mit dem Namen dieses Chats. Daneben sind Knöpfe zum Öffnen und Entziehen. Arbeitet der Agent gerade, ist die Zeile hervorgehoben. Die Notiz selbst bleibt frei von Hinweisen.
 - **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/suggest`, `/edit`):
   - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
-  - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen.
+  - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen. Vorschläge, die Plugin-Code anlegen, ändern oder entfernen, nimmt „alle annehmen“ nicht mit: Sie musst du einzeln annehmen.
   - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
   - In beiden schreibenden Modi kann der Agent auch eine **leere Notiz füllen** oder neuen Text **ans Ende anhängen**, z. B. die Ergebnisse einer Recherche.
 - **Inline-Kommentare:** Kommentare erscheinen als Markierung mit Kennung (z. B. `c3`). Ein Klick klappt sie auf, dort kannst du sie erledigen, löschen oder beantworten. In der Datei stehen sie nicht.
@@ -114,7 +114,8 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 3. **Prüfung vor jeder Änderung:**
    - Der Agent muss den zu ersetzenden Text wörtlich zitieren, und das Zitat muss eindeutig sein.
    - Ein „Alles markieren + Löschen“, das Ersetzen der ganzen Notiz, große Löschungen, Änderungen am Frontmatter sowie entfernte Links oder Überschriften musst du im Chat ausdrücklich bestätigen. Die Grenzwerte stellst du in den Einstellungen ein.
-   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen, HTML und ausführbaren Code (z. B. `dataviewjs`), denn Obsidian würde sie beim Anzeigen laden bzw. ausführen. Die Bestätigung zeigt den vollständigen neuen Text.
+   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen sowie HTML, denn Obsidian würde sie beim Anzeigen laden. Die Bestätigung zeigt den vollständigen neuen Text.
+   - **Plugin-Code** fragt jedes Mal nach: Legt der Agent einen Codeblock an, den ein Plugin ausführt oder auswertet (z. B. `dataview`, `dataviewjs`, `tasks`, `button`), ändert er so einen Block oder entfernt er ihn, musst du das im Modus *Bearbeiten* bestätigen. Dasselbe gilt für Inline-Abfragen wie `` `= this.file.name` `` oder `` `$= …` ``. Gewöhnliche Codeblöcke (z. B. `python`, `js`, `json`, `mermaid`) und Codeblöcke ohne Sprache gelten nicht als Plugin-Code. Unbekannte Sprachen behandelt das Plugin vorsichtshalber als Plugin-Code.
    - Die Grenzen gelten auch für viele kleine Änderungen hintereinander: Verglichen wird zusätzlich mit dem Stand vor der Aufgabe, damit niemand eine große Löschung in kleine Schritte zerlegen kann.
    - Es gibt harte Obergrenzen pro Aufruf.
    - Vorschläge, über die du noch nicht entschieden hast, darf der Agent nicht überschreiben.

@@ -26,6 +26,7 @@ import { SessionStore } from './store/SessionStore';
 import type { Session } from './types';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/ChatView';
 import { ScopedAgentSettingTab } from './ui/SettingsTab';
+import { noticeAccepted } from './ui/dom';
 
 /**
  * Scoped Agent: a sidebar AI agent that only sees the notes the user
@@ -462,7 +463,7 @@ export default class ScopedAgentPlugin extends Plugin {
           return false;
         }
         if (!checking) {
-          void this.annotations.acceptAll(file.path).then((count) => new Notice(t('notice.accepted', { count })));
+          void this.annotations.acceptAll(file.path).then((result) => noticeAccepted(result));
         }
         return true;
       },

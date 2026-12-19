@@ -1,5 +1,6 @@
-import { setIcon } from 'obsidian';
-import { locale } from '../i18n';
+import { Notice, setIcon } from 'obsidian';
+import { locale, t } from '../i18n';
+import type { BulkAcceptResult } from '../services/AnnotationService';
 
 /** Visual variants of buttons, matching the classes in styles.css. */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accept' | 'reject';
@@ -107,4 +108,15 @@ export function formatTime(timestamp: number): string {
   return sameDay
     ? date.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
     : date.toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Reports the outcome of accepting several suggestions at once, including
+ * the ones held back because they touch plugin code.
+ *
+ * @param result - Applied and held suggestions.
+ */
+export function noticeAccepted(result: BulkAcceptResult): void {
+  const text = t('notice.accepted', { count: result.applied });
+  new Notice(result.held > 0 ? `${text} ${t('notice.heldPluginCode', { count: result.held })}` : text);
 }

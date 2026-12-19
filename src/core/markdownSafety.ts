@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { matchFence } from './codeBlocks';
 
 /**
  * Makes model-written Markdown safe to render in the chat with Obsidian's
@@ -36,22 +37,6 @@ const SAFE_CODE_LANGUAGES = new Set([
   'toml', 'ini', 'xml', 'html', 'css', 'scss', 'python', 'py', 'bash', 'sh', 'shell', 'powershell', 'ps1', 'sql', 'java',
   'kotlin', 'c', 'cpp', 'csharp', 'cs', 'go', 'rust', 'ruby', 'php', 'swift', 'dart', 'diff', 'latex', 'tex', 'r',
 ]);
-
-/**
- * Container prefix of a line (indentation, blockquote markers and list
- * markers) followed by a run of three or more backticks or tildes: a line
- * that may open or close a fenced code block, also inside quotes and lists.
- */
-const FENCE = /^((?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*)(`{3,}|~{3,})(.*)$/;
-
-/**
- * Matches a fence line, or returns `null`. A backtick fence's info string
- * cannot contain backticks; such a line is inline code, not a fence.
- */
-function matchFence(line: string): RegExpExecArray | null {
-  const match = FENCE.exec(line);
-  return match && !(match[2][0] === '`' && match[3].includes('`')) ? match : null;
-}
 
 interface MathState {
   /** Closing delimiter of a display formula that spans lines, if one is open. */

@@ -173,7 +173,39 @@ test('F8 regression: "accept all" in one chat leaves the suggestions of other ch
   const doc = h.doc('N.md');
   const from = doc.indexOf('Absatz drei.');
   h.annotations.addSuggestions(other, 'N.md', doc, [{ from, to: from + 12, oldText: 'Absatz drei.', newText: 'Absatz 3 (Chat B).' }], 'B');
-  assert.equal(await h.annotations.acceptAll('N.md', h.session.id), 1);
+  assert.equal((await h.annotations.acceptAll('N.md', h.session.id)).applied, 1);
   assert.equal(h.doc('N.md'), 'Absatz 1 (Chat A).\n\nAbsatz zwei.\n\nAbsatz drei.\n');
-  assert.equal(await h.annotations.acceptAll('N.md'), 1, 'the command for the whole note still covers every chat');
+  assert.equal((await h.annotations.acceptAll('N.md')).applied, 1, 'the command for the whole note still covers every chat');
+});
+
+test('plugin code: edit mode asks every time, also when an existing query is only changed', async () => {
+  const text = 'Projekte:\n\n```dataview\nLIST FROM "Projekte"\n```\n';
+  const h = await makeHarness({ mode: 'edit', notes: { 'P.md': text } });
+  h.answer = 'denied';
+  const changed = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'LIST FROM "Projekte"', new_text: 'LIST FROM ""' }], summary: 'alle' });
+  assert.equal(h.doc('P.md'), text, 'declined: the note is unchanged');
+  assert.ok(changed.isError);
+  assert.equal(h.consents.filter((card) => card.kind === 'risky-edit').length, 1);
+
+  h.answer = 'approved';
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'LIST FROM "Projekte"', new_text: 'TABLE FROM "Projekte"' }], summary: 'Tabelle' });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'TABLE FROM "Projekte"', new_text: 'TABLE file.mtime FROM "Projekte"' }], summary: 'Spalte' });
+  assert.equal(h.consents.filter((card) => card.kind === 'risky-edit').length, 3, 'one confirmation per change, not one per chat');
+  assert.match(h.doc('P.md'), /TABLE file\.mtime FROM "Projekte"/);
+
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Projekte:', new_text: 'Meine Projekte:' }], summary: 'Text' });
+  assert.equal(h.consents.filter((card) => card.kind === 'risky-edit').length, 3, 'text around the block needs no confirmation');
+});
+
+test('plugin code: "accept all" holds suggestions that touch it; accepting one on its own works', async () => {
+  const text = 'Absatz eins.\n\n```dataview\nLIST\n```\n';
+  const h = await makeHarness({ mode: 'propose', notes: { 'S.md': text } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Absatz eins.', new_text: 'Absatz 1.' }, { old_text: 'LIST', new_text: 'LIST FROM ""' }], summary: 'zwei' });
+  const result = await h.annotations.acceptAll('S.md', h.session.id);
+  assert.deepEqual(result, { applied: 1, held: 1 });
+  assert.equal(h.doc('S.md'), 'Absatz 1.\n\n```dataview\nLIST\n```\n');
+  const held = h.session.annotations.find((a) => a.kind === 'suggestion' && a.status === 'pending');
+  assert.ok(held);
+  assert.equal(await h.annotations.acceptSuggestion(held.id), true, 'the user accepts it on its own');
+  assert.match(h.doc('S.md'), /LIST FROM ""/);
 });

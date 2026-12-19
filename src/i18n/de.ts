@@ -205,6 +205,7 @@ export const de: Messages = {
   'notice.noProfile': 'Kein Modell passt zu „{name}“.',
   'notice.rejected': '{count} Vorschläge abgelehnt.',
   'notice.accepted': '{count} Vorschläge angenommen.',
+  'notice.heldPluginCode': '{count} Vorschlag/Vorschläge ändern Plugin-Code (z. B. dataview) und wurden nicht angenommen. Prüfe sie in der Notiz und nimm sie einzeln an.',
   'notice.notRunning': 'Der Agent läuft gerade nicht.',
   'notice.noSession': 'Diese Notiz hat noch keinen Chat.',
   'notice.reattachHint': 'Öffne „{title}“ und markiere die Stelle, an die {label} gehört.',
@@ -411,7 +412,7 @@ export const de: Messages = {
   'risk.addsUrls': 'Die Änderung fügt {count} neue Webadresse(n) ein: {urls}. Selbst geschriebene Adressen kann der Agent nicht aufrufen.',
   'risk.addsEmbeds': 'Die Änderung fügt ein Bild oder eine Einbettung ein. Obsidian lädt sie automatisch, sobald die Notiz angezeigt wird.',
   'risk.addsHtml': 'Die Änderung fügt HTML ein.',
-  'risk.addsCode': 'Die Änderung fügt Code ein, den Plugins wie Dataview beim Anzeigen der Notiz ausführen.',
+  'risk.pluginCode': 'Die Änderung fügt Code hinzu, ändert oder entfernt Code, den Plugins beim Anzeigen der Notiz ausführen oder rendern (z. B. dataviewjs, dataview, tasks oder eine Inline-Abfrage wie `= …`). Prüfe ihn, bevor du zustimmst.',
   'risk.cumulative': 'Zusammen mit den vorherigen Änderungen dieses Durchlaufs: {reason}',
 
   // Einstellungen

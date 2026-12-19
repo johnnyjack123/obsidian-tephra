@@ -1,5 +1,6 @@
 import { Events, Notice, type EventRef } from 'obsidian';
 import { createAnchor, locateStrict, mapRangeThroughHunks, resolveAnchor } from '../core/anchor';
+import { pluginCodeChanged } from '../core/codeBlocks';
 import type { PlannedHunk } from '../core/editValidator';
 import { newId, nextLabel } from '../core/session';
 import type { RenderItem } from '../editor/state';
@@ -27,6 +28,14 @@ export interface ReportedPosition {
   to: number;
   /** Revision the editor's item had. */
   revision: number;
+}
+
+/** Outcome of accepting several suggestions at once. */
+export interface BulkAcceptResult {
+  /** Suggestions written into the note. */
+  applied: number;
+  /** Suggestions left pending because they touch plugin code; the user accepts each on its own. */
+  held: number;
 }
 
 /**
@@ -459,9 +468,17 @@ export class AnnotationService extends Events {
    * @returns `true` if the suggestion was applied.
    */
   async acceptSuggestion(id: string, hint?: { from: number; to: number }): Promise<boolean> {
+    return (await this.tryAccept(id, hint, false)) === 'accepted';
+  }
+
+  /**
+   * Applies a suggestion. Accepted in bulk, a suggestion that touches plugin
+   * code is held back: the user accepts it on its own, after seeing it.
+   */
+  private async tryAccept(id: string, hint: { from: number; to: number } | undefined, bulk: boolean): Promise<'accepted' | 'held' | 'failed'> {
     const owned = this.find(id);
     if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
-      return false;
+      return 'failed';
     }
     const { session, annotation } = owned;
     const content = await this.notes.readContent(annotation.path);
@@ -471,12 +488,15 @@ export class AnnotationService extends Events {
       this.sessions.touch(session);
       this.trigger('changed', annotation.path);
       new Notice(t('notice.suggestionOutdated', { label: annotation.label }));
-      return false;
+      return 'failed';
+    }
+    if (bulk && pluginCodeChanged(content, content.slice(0, range.from) + annotation.newText + content.slice(range.to))) {
+      return 'held';
     }
     const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText, 'accept');
     if (!result.ok) {
       new Notice(result.reason === 'changed' ? t('notice.suggestionChanged', { label: annotation.label }) : t('notice.suggestionWriteFailed', { label: annotation.label }));
-      return false;
+      return 'failed';
     }
     const now = Date.now();
     annotation.status = 'accepted';
@@ -500,7 +520,7 @@ export class AnnotationService extends Events {
     session.annotations.push(change);
     this.sessions.touch(session);
     this.trigger('changed', annotation.path);
-    return true;
+    return 'accepted';
   }
 
   /**
@@ -524,19 +544,26 @@ export class AnnotationService extends Events {
    *
    * @param path - Vault path.
    * @param sessionId - Only suggestions of this chat; all chats if omitted (the command for the whole note).
-   * @returns Number of applied suggestions.
+   * @returns Applied suggestions, and those held back because they touch plugin code.
    */
-  async acceptAll(path: string, sessionId?: string): Promise<number> {
-    let applied = 0;
+  async acceptAll(path: string, sessionId?: string): Promise<BulkAcceptResult> {
     const pending = this.forPath(path).filter(
       ({ session, annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending' && (sessionId === undefined || session.id === sessionId),
     );
-    for (const { annotation } of pending) {
-      if (await this.acceptSuggestion(annotation.id)) {
-        applied++;
+    return this.acceptMany(pending.map(({ annotation }) => annotation.id));
+  }
+
+  private async acceptMany(ids: string[]): Promise<BulkAcceptResult> {
+    const result: BulkAcceptResult = { applied: 0, held: 0 };
+    for (const id of ids) {
+      const outcome = await this.tryAccept(id, undefined, true);
+      if (outcome === 'accepted') {
+        result.applied++;
+      } else if (outcome === 'held') {
+        result.held++;
       }
     }
-    return applied;
+    return result;
   }
 
   /**
@@ -564,19 +591,14 @@ export class AnnotationService extends Events {
    * Accepts every pending suggestion of one edit_note call.
    *
    * @param batchId - Batch id.
-   * @returns Number of applied suggestions.
+   * @returns Applied suggestions, and those held back because they touch plugin code.
    */
-  async acceptBatch(batchId: string): Promise<number> {
-    let applied = 0;
+  async acceptBatch(batchId: string): Promise<BulkAcceptResult> {
+    const ids: string[] = [];
     for (const session of this.sessions.all()) {
-      const pending = session.annotations.filter((a): a is SuggestionAnnotation => a.kind === 'suggestion' && a.batchId === batchId && a.status === 'pending');
-      for (const suggestion of pending) {
-        if (await this.acceptSuggestion(suggestion.id)) {
-          applied++;
-        }
-      }
+      ids.push(...session.annotations.filter((a): a is SuggestionAnnotation => a.kind === 'suggestion' && a.batchId === batchId && a.status === 'pending').map((a) => a.id));
     }
-    return applied;
+    return this.acceptMany(ids);
   }
 
   /**

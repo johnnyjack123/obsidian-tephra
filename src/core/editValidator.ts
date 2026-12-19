@@ -2,6 +2,7 @@ import DiffMatchPatch from 'diff-match-patch';
 import { describeQuoteFailure, findQuote } from './quote';
 import { countHeadings, frontmatterRange, removedLinks } from './text';
 import { introducedUrls } from './web';
+import { pluginCodeChanged } from './codeBlocks';
 import { t } from '../i18n';
 
 /** One replacement as requested by the model. */
@@ -58,10 +59,11 @@ export interface RiskFlag {
 /**
  * Risks of content that acts on its own once Obsidian shows the note: web
  * addresses (which the agent could later fetch or the user could click),
- * images and embeds (loaded automatically), raw HTML and code that plugins
- * execute (`dataviewjs`, Dataview's inline `$=`).
+ * images and embeds (loaded automatically), raw HTML, and adding, changing
+ * or removing code that plugins run or render (`dataviewjs`, `dataview`,
+ * `tasks`, Dataview's inline `=` and `$=`, …).
  */
-export type ActiveContentCode = 'adds-urls' | 'adds-embeds' | 'adds-html' | 'adds-code';
+export type ActiveContentCode = 'adds-urls' | 'adds-embeds' | 'adds-html' | 'plugin-code';
 
 /** Size statistics of a planned edit. */
 export interface EditStats {
@@ -292,8 +294,6 @@ function structureRisks(before: string, after: string, guard: GuardSettings): Ri
   return risks;
 }
 
-/** Code block languages and inline prefixes that plugins execute when the note is shown. */
-const EXECUTABLE_CODE = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*(?:dataviewjs|js-engine|run-js)\b|`[ \t]*\$=/gm;
 /** Markdown images (a remote one is loaded automatically); wiki embeds of notes (`![[…]]`) are excluded. */
 const EMBED = /!\[(?!\[)/g;
 const HTML_TAG = /<[A-Za-z!/?]/g;
@@ -305,8 +305,9 @@ function occurrences(text: string, pattern: RegExp): number {
 /**
  * Lists content a change adds that acts on its own once the note is shown:
  * new web addresses the agent made up (an address can carry note content to
- * a server once fetched or clicked), Markdown images, raw HTML and code that
- * plugins run. Addresses that came from search results or the user are fine.
+ * a server once fetched or clicked), Markdown images, raw HTML, and any
+ * change to code that plugins run or render (see `core/codeBlocks`).
+ * Addresses that came from search results or the user are fine.
  *
  * @param before - Note text before the change.
  * @param after - Note text after the change.
@@ -326,8 +327,9 @@ export function activeContentRisks(before: string, after: string, isKnownUrl: (u
   if (occurrences(after, HTML_TAG) > occurrences(before, HTML_TAG)) {
     risks.push({ code: 'adds-html', message: t('risk.addsHtml') });
   }
-  if (occurrences(after, EXECUTABLE_CODE) > occurrences(before, EXECUTABLE_CODE)) {
-    risks.push({ code: 'adds-code', message: t('risk.addsCode') });
+  if (pluginCodeChanged(before, after)) {
+    // Also editing or removing it: plugin code runs or queries the vault each time the note is shown.
+    risks.push({ code: 'plugin-code', message: t('risk.pluginCode') });
   }
   return risks;
 }

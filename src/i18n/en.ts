@@ -206,6 +206,7 @@ export const en = {
   'notice.noProfile': 'No model matches “{name}”.',
   'notice.rejected': '{count} suggestion(s) rejected.',
   'notice.accepted': '{count} suggestion(s) accepted.',
+  'notice.heldPluginCode': '{count} suggestion(s) change plugin code (e.g. dataview) and were not accepted. Check and accept each one in the note.',
   'notice.notRunning': 'The agent is not running.',
   'notice.noSession': 'This note has no chat yet.',
   'notice.reattachHint': 'Open “{title}” and select the passage {label} belongs to.',
@@ -412,7 +413,7 @@ export const en = {
   'risk.addsUrls': 'The edit adds {count} new web address(es): {urls}. The agent cannot open addresses it wrote itself.',
   'risk.addsEmbeds': 'The edit adds an image or embed. Obsidian loads it automatically as soon as the note is shown.',
   'risk.addsHtml': 'The edit adds HTML.',
-  'risk.addsCode': 'The edit adds code that plugins such as Dataview run when the note is shown.',
+  'risk.pluginCode': 'The edit adds, changes or removes code that plugins run or render when the note is shown (e.g. dataviewjs, dataview, tasks or an inline query such as `= …`). Check it before you allow it.',
   'risk.cumulative': 'Together with the earlier edits of this run: {reason}',
 
   // Settings
