@@ -1,5 +1,6 @@
 import { Notice, PluginSettingTab, SecretComponent, Setting, type App, type Plugin } from 'obsidian';
 import { detectContextWindow } from '../agent/AgentRunner';
+import { connectedNotes, filterConnectedNotes, type ConnectedNote } from '../core/connectedNotes';
 import { newId } from '../core/session';
 import { formatNumber, t, type MessageKey } from '../i18n';
 import { createProvider } from '../llm/factory';
@@ -7,6 +8,7 @@ import { isInsecureRemote } from '../llm/http';
 import type { PluginServices } from '../services/PluginServices';
 import { DEFAULT_PROFILES, effectiveEffort, effortLevels, MAX_PERSONAL_INSTRUCTIONS, STRATA_PROFILE, type EffortSetting, type ProviderKind, type ProviderProfile, type SearchProvider, type ToolMode } from '../settings';
 import type { SessionMode } from '../types';
+import { icon } from './dom';
 import { ConfirmModal } from './modals';
 
 const PRESETS: Array<{ id: string; label: () => string; make: () => Omit<ProviderProfile, 'id'> }> = [
@@ -20,6 +22,11 @@ const PRESETS: Array<{ id: string; label: () => string; make: () => Omit<Provide
     make: () => ({ ...DEFAULT_PROFILES[0], name: t('settings.preset.customName'), baseUrl: 'http://127.0.0.1:1234/v1' }),
   },
 ];
+
+/** From this many connected notes on, the list gets a filter field. */
+const CONNECTED_FILTER_FROM = 8;
+/** Rows shown at most; the filter finds the rest. */
+const CONNECTED_MAX_ROWS = 100;
 
 const EFFORT_KEYS: Record<EffortSetting, MessageKey> = {
   default: 'settings.profile.effort.default',
@@ -302,6 +309,8 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         }),
       );
 
+    this.renderConnectedNotes(containerEl);
+
     // Data
     new Setting(containerEl).setName(t('settings.data')).setHeading();
     new Setting(containerEl).setName(t('settings.cleanup')).addButton((buttonComponent) =>
@@ -333,6 +342,81 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
             }).open();
           }),
       );
+  }
+
+  /** Lists the notes that have a chat or are shared in one; a click opens the note. */
+  private renderConnectedNotes(containerEl: HTMLElement): void {
+    new Setting(containerEl).setName(t('settings.connected')).setHeading();
+    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.connected.description') });
+    const notes = connectedNotes(this.services.sessions.all());
+    if (notes.length === 0) {
+      containerEl.createDiv({ cls: 'sa-connected__empty', text: t('settings.connected.empty') });
+      return;
+    }
+    const box = containerEl.createDiv({ cls: 'sa-connected' });
+    let filter: HTMLInputElement | null = null;
+    if (notes.length >= CONNECTED_FILTER_FROM) {
+      filter = box.createEl('input', {
+        cls: 'sa-connected__filter',
+        attr: { type: 'search', placeholder: t('settings.connected.filter'), 'aria-label': t('settings.connected.filter') },
+      });
+    }
+    const count = box.createDiv({ cls: 'sa-connected__count', attr: { 'aria-live': 'polite' } });
+    const list = box.createEl('ul', { cls: 'sa-connected__list' });
+    const draw = (): void => {
+      const shown = filterConnectedNotes(notes, filter?.value ?? '');
+      list.empty();
+      count.setText(t('settings.connected.count', { shown: formatNumber(shown.length), total: formatNumber(notes.length) }));
+      for (const note of shown.slice(0, CONNECTED_MAX_ROWS)) {
+        this.renderConnectedNote(list, note);
+      }
+      if (shown.length > CONNECTED_MAX_ROWS) {
+        list.createEl('li', { cls: 'sa-connected__more', text: t('settings.connected.more', { count: formatNumber(shown.length - CONNECTED_MAX_ROWS) }) });
+      } else if (shown.length === 0) {
+        list.createEl('li', { cls: 'sa-connected__more', text: t('settings.connected.none') });
+      }
+    };
+    filter?.addEventListener('input', draw);
+    draw();
+  }
+
+  private renderConnectedNote(list: HTMLElement, note: ConnectedNote): void {
+    const file = this.services.notes.getFile(note.path);
+    const slash = note.path.lastIndexOf('/');
+    const name = (slash >= 0 ? note.path.slice(slash + 1) : note.path).replace(/\.md$/i, '');
+    const row = list.createEl('li').createEl('button', { cls: 'sa-connected__row', attr: { type: 'button' } });
+    icon(row, file ? 'file-text' : 'file-x', 'sa-connected__icon');
+    const text = row.createDiv({ cls: 'sa-connected__text' });
+    text.createDiv({ cls: 'sa-connected__name', text: name });
+    if (slash > 0) {
+      text.createDiv({ cls: 'sa-connected__folder', text: note.path.slice(0, slash) });
+    }
+    const meta: string[] = [];
+    if (note.chats > 0) {
+      meta.push(t('settings.connected.chats', { count: formatNumber(note.chats) }));
+    }
+    if (note.sharedIn > 0) {
+      meta.push(t('settings.connected.shared', { count: formatNumber(note.sharedIn) }));
+    }
+    const sets = this.services.flashcards.stats(note.path).sets;
+    if (sets > 0) {
+      meta.push(t('settings.connected.sets', { count: formatNumber(sets) }));
+    }
+    if (!file) {
+      // Said in words, not only by the icon.
+      meta.push(t('settings.connected.missing'));
+    }
+    text.createDiv({ cls: 'sa-connected__meta', text: meta.join(' · ') });
+    if (!file) {
+      row.disabled = true;
+      return;
+    }
+    row.setAttr('title', t('settings.connected.open', { note: name }));
+    row.addEventListener('click', () => {
+      // The settings window would cover the note; it has no public API to close it.
+      (this.app as unknown as { setting?: { close?: () => void } }).setting?.close?.();
+      void this.app.workspace.getLeaf(false).openFile(file);
+    });
   }
 
   private renderWeb(containerEl: HTMLElement, save: () => Promise<void>): void {

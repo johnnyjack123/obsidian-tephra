@@ -164,6 +164,8 @@ Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`,
 
 Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
 
+Welche Notizen mit dem Agenten verbunden sind, zeigt *Einstellungen → Verbundene Notizen*: jede Notiz mit eigenem Chat oder mit einer Freigabe in einem Chat, dazu die Zahl der Chats und Lernsets. Ein Klick öffnet die Notiz.
+
 Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/scoped-agent/agent-urls.json` (höchstens 5.000).
 
 Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.

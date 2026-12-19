@@ -2630,6 +2630,107 @@ body.is-mobile .sa-context__text {
   margin-top: var(--sa-space-4);
 }
 
+/* Connected notes in the settings */
+.sa-connected {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-2);
+  margin-bottom: var(--sa-space-4);
+}
+
+.sa-connected__filter {
+  width: 100%;
+}
+
+.sa-connected__count,
+.sa-connected__empty {
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-connected__empty {
+  margin-bottom: var(--sa-space-4);
+}
+
+.sa-connected__list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--sa-hit) * 9);
+  margin: 0;
+  padding: var(--sa-space-1);
+  overflow-y: auto;
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-m);
+  background: var(--sa-surface-sunken);
+  list-style: none;
+}
+
+.sa-connected__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--sa-space-2);
+  width: 100%;
+  height: auto;
+  min-height: var(--sa-hit);
+  padding: var(--sa-space-1-5) var(--sa-space-2);
+  border: none;
+  border-radius: var(--sa-radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sa-text);
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+  transition: background-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-connected__row:hover:not(:disabled) {
+  background: var(--sa-surface-hover);
+}
+
+.sa-connected__row:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-connected__row:disabled {
+  opacity: var(--sa-opacity-disabled);
+  cursor: default;
+}
+
+.sa-connected__icon {
+  flex-shrink: 0;
+  margin-top: var(--sa-space-hair);
+  color: var(--sa-text-muted);
+}
+
+.sa-connected__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-hair);
+  min-width: 0;
+}
+
+.sa-connected__name {
+  font-size: var(--sa-font-s);
+  font-weight: var(--sa-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.sa-connected__folder,
+.sa-connected__meta,
+.sa-connected__more {
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.sa-connected__more {
+  padding: var(--sa-space-1-5) var(--sa-space-2);
+}
+
 .sa-settings-profile {
   margin: var(--sa-space-2) 0;
   padding: var(--sa-space-1) var(--sa-space-3);
@@ -3605,6 +3706,7 @@ body.is-mobile .sa-context__text {
   .sa-study__progress-fill,
   .sa-card-row__summary,
   .sa-set__main,
+  .sa-connected__row,
   .sa-swipe-btn,
   .sa-flip__card,
   .sa-flip__inner {
