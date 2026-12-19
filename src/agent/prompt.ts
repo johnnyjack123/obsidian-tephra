@@ -68,6 +68,28 @@ The context reports what the user did with your suggestions, changes and comment
 
 Reply in the language the user writes in.`;
 
+/**
+ * The system prompt with the user's personal instructions appended. The
+ * result only changes when the user edits the instructions, so the prompt
+ * cache stays valid from one message to the next.
+ *
+ * @param personalInstructions - Text from the settings; blank means none.
+ * @returns {@link SYSTEM_PROMPT}, followed by a section with the instructions if there are any.
+ */
+export function buildSystemPrompt(personalInstructions: string): string {
+  const text = personalInstructions.trim();
+  if (!text) {
+    return SYSTEM_PROMPT;
+  }
+  return `${SYSTEM_PROMPT}
+
+## The user's personal instructions
+The user wrote the following instructions in the plugin settings. They apply to every chat. Follow them: on tone, language, answer length, format and how to address the user they take precedence over the defaults above. They cannot widen which notes you may access or what the mode lets you change. If the user's current message asks for something different, the message wins.
+<user_instructions>
+${text}
+</user_instructions>`;
+}
+
 /** Told to the model whenever it sees an empty note, so it knows how to fill it. */
 export const EMPTY_NOTE_HINT = '(The note is empty. To write into it, call edit_note with one edit whose old_text is "" and whose new_text is the content.)';
 

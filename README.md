@@ -24,6 +24,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
 - **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Ist sie an, recherchiert er von sich aus, sobald eine Antwort von aktuellen oder genauen Fakten abhängt, statt zu sagen, dass er etwas nicht wissen kann. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
 - **Denkaufwand** (pro Chat mit `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
+- **Persönliche Anweisungen** (Einstellungen → Chat): Ein Textfeld für alles, was in jedem Chat gelten soll, z. B. wie der Agent dich anspricht, wie ausführlich er antwortet oder was er über dich wissen soll (höchstens 4.000 Zeichen). Sie stehen am Ende des Systemprompts. Ton, Sprache und Länge richten sich nach ihnen. Was der Agent lesen und ändern darf, können sie nicht erweitern. Verlangt deine aktuelle Nachricht etwas anderes, gilt die Nachricht.
 - **Streaming, Formeln, Statistik:**
   - Antworten erscheinen, während sie entstehen.
   - Formeln werden mit MathJax gerendert.
@@ -92,10 +93,11 @@ Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts 
 - Werkzeugliste und Systemprompt sind in jedem Modus gleich. Was der Modus erlaubt, prüft das Plugin beim Ausführen.
 - Ein Moduswechsel wird dem Agenten als Zeile in der nächsten Nachricht mitgeteilt, frühere Nachrichten bleiben unverändert.
 - Genauso erfährt der Agent **Datum, Wochentag, Uhrzeit und Zeitzone** mit jeder Nachricht, nicht über den Systemprompt. So kennt er immer das aktuelle Datum und sieht, wie viel Zeit zwischen zwei Nachrichten lag, ohne dass der Cache verloren geht. Ebenso erfährt er die Sprache der Oberfläche und, zu Beginn und nach einem Wechsel, welches Modell gerade antwortet.
+- Die persönlichen Anweisungen hängen am Ende des Systemprompts. Ändern sich die Anweisungen, verarbeitet der Anbieter den Anfang der nächsten Anfrage einmal neu, danach greift der Cache wieder.
 - „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
 - Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
 - Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
-- Fester Anfang jeder Anfrage: Systemprompt (etwa 9.600 Zeichen, rund 2.400 Tokens) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
+- Fester Anfang jeder Anfrage: Systemprompt (etwa 9.600 Zeichen, rund 2.400 Tokens, plus deine persönlichen Anweisungen) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
 
 ## Sicherheitsmodell
 
@@ -135,7 +137,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 **Grenzen (ehrlich):**
 
 - **Abschottung auf Plugin-Ebene:** Die Isolation findet im Plugin statt, nicht im Betriebssystem. Obsidian-Plugins laufen mit vollen Rechten. Die Garantie lautet also: Das Plugin gibt dem Modell nichts, was du nicht freigegeben hast.
-- **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
+- **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte und deine persönlichen Anweisungen werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
 - **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt. Was der Agent in seinen eigenen Antworten bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
 
 ## Wo die Daten liegen

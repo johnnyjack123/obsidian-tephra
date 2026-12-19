@@ -121,7 +121,16 @@ export interface ScopedAgentSettings {
   web: WebSettings;
   /** Models the user chatted with recently, newest first, offered first in the model picker. */
   recentModels: RecentModel[];
+  /**
+   * Instructions the user wrote for every chat (tone, answer length, facts
+   * about themselves). Appended to the system prompt, so editing them costs
+   * the prompt cache once; at most {@link MAX_PERSONAL_INSTRUCTIONS} characters.
+   */
+  personalInstructions: string;
 }
+
+/** Maximum length of {@link ScopedAgentSettings.personalInstructions} in characters. */
+export const MAX_PERSONAL_INSTRUCTIONS = 4000;
 
 /**
  * Lists the effort levels a profile kind supports, lowest first (without `default`).
@@ -258,6 +267,7 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
   selectionButton: true,
   web: DEFAULT_WEB,
   recentModels: [],
+  personalInstructions: '',
 };
 
 /**
@@ -291,6 +301,7 @@ export function mergeSettings(stored: unknown): ScopedAgentSettings {
     showStats: typeof data.showStats === 'boolean' ? data.showStats : DEFAULT_SETTINGS.showStats,
     web: sanitizeWeb(data.web),
     recentModels: sanitizeRecents(data.recentModels, profiles),
+    personalInstructions: typeof data.personalInstructions === 'string' ? data.personalInstructions.slice(0, MAX_PERSONAL_INSTRUCTIONS) : '',
   };
 }
 

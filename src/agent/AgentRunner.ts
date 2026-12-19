@@ -12,7 +12,7 @@ import type { ModelLists } from '../services/ModelLists';
 import type { ProviderProfile } from '../settings';
 import type { CallStats, ChatMessage, ConsentMessage, ConsentStatus, PartialRead, PassageReference, ResearchItem, Session, SummaryMessage, UserMessage } from '../types';
 import { buildTurnContext } from './context';
-import { SYSTEM_PROMPT } from './prompt';
+import { buildSystemPrompt } from './prompt';
 import { ToolExecutor, toolSpecs, type ToolContext } from './tools';
 
 /** Result of resolving the provider for a session. */
@@ -277,7 +277,7 @@ export class AgentRunner extends Events {
         let result: LlmResult;
         try {
           result = await resolution.provider.complete({
-            system: SYSTEM_PROMPT,
+            system: buildSystemPrompt(settings.personalInstructions),
             history: session.messages,
             tools,
             epoch: session.historyEpoch,
@@ -541,7 +541,8 @@ export class AgentRunner extends Events {
     let stats: CallStats | undefined;
     try {
       const result = await resolution.provider.complete({
-        system: SYSTEM_PROMPT,
+        // Same system prompt as in chat turns, so the summary request reuses the cached history.
+        system: buildSystemPrompt(this.ctx.settings().personalInstructions),
         history: [...(slim ? slimHistory(segment) : segment), request],
         tools: toolSpecs({ clientWebTools: !resolution.nativeWeb }),
         epoch: session.historyEpoch,
@@ -728,7 +729,7 @@ export class AgentRunner extends Events {
 
   /** Rough token estimate (about four characters per token) for sessions without a measurement. */
   private estimate(session: Session): number {
-    let chars = SYSTEM_PROMPT.length + 6000;
+    let chars = buildSystemPrompt(this.ctx.settings().personalInstructions).length + 6000;
     for (const message of session.messages.slice(Math.max(0, lastSummaryIndex(session.messages)))) {
       chars += messageChars(message);
     }

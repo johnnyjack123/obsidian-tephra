@@ -125,6 +125,7 @@ body {
   --sa-swipe-tilt: 12deg;
   --sa-enter-scale: 0.96;
   --sa-flashcard-min-height: 14em;
+  --sa-instructions-min-height: 8em;
 }
 
 body.is-mobile {
@@ -2566,6 +2567,23 @@ body.is-mobile .sa-context__text {
 
 .sa-settings .mod-warning {
   color: var(--sa-warning-fg);
+}
+
+/* The instructions field spans the full width below its label. */
+.sa-settings .sa-setting-instructions {
+  flex-wrap: wrap;
+  gap: var(--sa-space-2);
+}
+
+.sa-settings .sa-setting-instructions .setting-item-control {
+  flex: 1 1 100%;
+}
+
+.sa-settings .sa-setting-instructions textarea {
+  width: 100%;
+  min-height: var(--sa-instructions-min-height);
+  resize: vertical;
+  font-family: inherit;
 }
 
 /* ==========================================================================

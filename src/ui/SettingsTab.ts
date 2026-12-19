@@ -5,7 +5,7 @@ import { formatNumber, t, type MessageKey } from '../i18n';
 import { createProvider } from '../llm/factory';
 import { isInsecureRemote } from '../llm/http';
 import type { PluginServices } from '../services/PluginServices';
-import { DEFAULT_PROFILES, effectiveEffort, effortLevels, STRATA_PROFILE, type EffortSetting, type ProviderKind, type ProviderProfile, type SearchProvider, type ToolMode } from '../settings';
+import { DEFAULT_PROFILES, effectiveEffort, effortLevels, MAX_PERSONAL_INSTRUCTIONS, STRATA_PROFILE, type EffortSetting, type ProviderKind, type ProviderProfile, type SearchProvider, type ToolMode } from '../settings';
 import type { SessionMode } from '../types';
 import { ConfirmModal } from './modals';
 
@@ -82,6 +82,21 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
 
     // Chat
     new Setting(containerEl).setName(t('settings.chat')).setHeading();
+    new Setting(containerEl)
+      .setName(t('settings.instructions'))
+      .setDesc(t('settings.instructions.description', { max: formatNumber(MAX_PERSONAL_INSTRUCTIONS) }))
+      .setClass('sa-setting-instructions')
+      .addTextArea((area) => {
+        area.inputEl.rows = 6;
+        area.inputEl.maxLength = MAX_PERSONAL_INSTRUCTIONS;
+        area
+          .setPlaceholder(t('settings.instructions.placeholder'))
+          .setValue(settings.personalInstructions)
+          .onChange(async (value) => {
+            settings.personalInstructions = value.slice(0, MAX_PERSONAL_INSTRUCTIONS);
+            await save();
+          });
+      });
     new Setting(containerEl)
       .setName(t('settings.defaultMode'))
       .setDesc(t('settings.defaultMode.description'))
