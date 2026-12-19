@@ -74,7 +74,7 @@ export function buildTurns(fullHistory: ChatMessage[], options: BuildTurnsOption
       case 'tool': {
         let content = message.content;
         if (options.pruneStaleNotes && message.embeddedPath && (latestCopy.get(message.embeddedPath) ?? index) > index) {
-          const handle = /<note handle="([^"]+)"/.exec(content)?.[1] ?? '?';
+          const handle = /<(?:note|outline|search) handle="([^"]+)"/.exec(content)?.[1] ?? '?';
           content = staleNotice(handle);
         }
         turns.push({ role: 'tool', toolCallId: message.toolCallId, name: message.name, content, isError: message.isError });

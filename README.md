@@ -40,6 +40,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Er liest dann gezielt die Abschnitte, die er braucht. Reicht einer, liest er nicht weiter. Sagst du „Konzentrier dich auf X“, liest er nur X.
   - Im Kontext sieht er, wie viel er von jeder Notiz kennt und welche gelesenen Abschnitte du seitdem geändert hast. So liest er nur diese neu.
   - Hat er eine lange Notiz nur zum Teil gelesen, steht unter der Antwort, welche Abschnitte und wie viel Prozent. Außerdem soll er es in der Antwort selbst sagen.
+- **Suche in Notizen (wie Strg+F):** Sucht der Agent etwas Bestimmtes, etwa einen Begriff, einen Namen oder eine Zahl, durchsucht er die freigegebene Notiz, statt sie zu lesen. Er bekommt jede Fundstelle (bis zu 25) als kurzen Auszug mit der Nummer des Abschnitts und liest danach nur die Abschnitte mit Treffern.
+  - Groß- und Kleinschreibung und Zeilenumbrüche zwischen Wörtern spielen keine Rolle. Mehrere Varianten trennt er mit `|`, z. B. `Lernrate|learning rate`.
+  - Gesucht wird nur in freigegebenen Notizen, nie im ganzen Vault. Die Auszüge zählen zu dem, was er von der Notiz gelesen hat, und werden beim Entziehen der Freigabe aus dem Verlauf entfernt.
 - **Automatisches Zusammenfassen:** Füllt sich das Kontextfenster (Standard 80 %), fasst das Modell die bisherige Unterhaltung zusammen und arbeitet mit der Zusammenfassung weiter. Das geht auch mitten in einer Aufgabe.
   - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
@@ -97,7 +100,7 @@ Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts 
 - „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
 - Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
 - Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
-- Fester Anfang jeder Anfrage: Systemprompt (etwa 9.600 Zeichen, rund 2.400 Tokens, plus deine persönlichen Anweisungen) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
+- Fester Anfang jeder Anfrage: Systemprompt (etwa 10.000 Zeichen, rund 2.500 Tokens, plus deine persönlichen Anweisungen) und Werkzeugbeschreibungen (etwa 9.300 Zeichen, rund 2.500 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
 
 ## Sicherheitsmodell
 

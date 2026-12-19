@@ -4,6 +4,7 @@ import { MAX_CARDS_PER_CALL, parseCardInputs } from '../core/flashcards';
 import { resultRanges, validateEdits, type EditRequest } from '../core/editValidator';
 import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
+import { MAX_SEARCH_PLACES, MAX_SEARCH_TERMS, searchNote } from '../core/search';
 import { grantAccess, resolveHandle, scopeEntryFor } from '../core/session';
 import { contentHash, shorten } from '../core/text';
 import { extractUrls, isKnownUrl, parseFetchableUrl } from '../core/web';
@@ -71,7 +72,7 @@ export interface ToolSpecOptions {
 }
 
 const NOTE_PARAM = { type: 'string', description: 'Handle of a shared note, e.g. "n1".' };
-const QUOTE_PARAM = { type: 'string', description: 'Short passage copied exactly from the latest read_note output that occurs only once in the note (3-12 words).' };
+const QUOTE_PARAM = { type: 'string', description: 'Short passage copied exactly from the latest read_note or search_note output that occurs only once in the note (3-12 words).' };
 
 /**
  * Returns the tools offered to the model. The list is the same in every mode
@@ -98,6 +99,19 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
           offset: { type: 'integer', description: 'Character offset to continue a read that was cut off, as the previous result says (counted within the section when section is given). Default 0.' },
         },
         required: ['note'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'search_note',
+      description: `Find words or a phrase in a shared note, like Ctrl+F, without reading the note. Returns the places where it occurs (up to ${MAX_SEARCH_PLACES}) with a short excerpt and the numbered section of each. Ignores case; line breaks between words do not matter. Use it to locate a term, name, number or passage, especially in long notes, and then read only the sections you need. Excerpts can be quoted directly in add_comment, add_ping and move_cursor.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          note: NOTE_PARAM,
+          query: { type: 'string', description: `Text to find as it would appear in the note, e.g. "learning rate". Separate up to ${MAX_SEARCH_TERMS} alternatives with |, e.g. "Lernrate|learning rate". A word stem also finds inflected forms, e.g. "optimi".` },
+        },
+        required: ['note', 'query'],
         additionalProperties: false,
       },
     },
@@ -272,6 +286,8 @@ export class ToolExecutor {
       switch (call.name) {
         case 'read_note':
           return await this.readNote(session, call.arguments);
+        case 'search_note':
+          return await this.searchInNote(session, call.arguments);
         case 'request_note_access':
           return await this.requestAccess(session, call.arguments);
         case 'add_comment':
@@ -428,6 +444,66 @@ export class ToolExecutor {
       isError: false,
       summary: sectionLabel ? t('tool.readSection', { section: shorten(section?.title || sectionLabel, 50), title }) : t('tool.read', { title }),
       icon: 'book-open',
+      target: { path: entry.path },
+      embeddedPath: entry.path,
+      readPath: entry.path,
+    };
+  }
+
+  private async searchInNote(session: Session, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const entry = this.entry(session, args);
+    if (isOutcome(entry)) {
+      return entry;
+    }
+    const title = this.title(entry.path);
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    const content = await this.ctx.notes.readContent(entry.path);
+    if (content === null) {
+      return this.missing(entry);
+    }
+    const outline = parseOutline(content);
+    const result = searchNote(content, outline, query);
+    if (!result) {
+      return fail('Pass query: the words or phrase to find.', t('tool.search.noQuery', { title }));
+    }
+    const label = shorten(query, 40);
+    if (result.total === 0) {
+      return ok(
+        `No match for "${query}" in ${entry.handle} ("${title}"). The search ignores case but needs the spelling used in the note: try a word stem, another spelling, a synonym or several alternatives separated by |.`,
+        t('tool.search.none', { query: label, title }),
+        'search',
+        { path: entry.path },
+      );
+    }
+
+    // The agent has now seen these excerpts, so they count towards what it has read of the note.
+    const coverage = (session.coverage ??= {});
+    let record = coverage[entry.path];
+    for (const place of result.places) {
+      record = recordRead(record, content, outline, place.from, place.to);
+    }
+    if (record) {
+      coverage[entry.path] = record;
+    }
+
+    const withSections = outline.sections.length > 0;
+    const lines = result.places.map((place, i) => {
+      const where = !withSections ? '' : place.section ? `[section ${place.section.index} "${escapeAttr(place.section.path.join(' > ') || '(untitled)')}"] ` : '[before the first heading] ';
+      const count = place.matches > 1 ? ` (${place.matches} matches)` : '';
+      return `${i + 1}. ${where}${place.text}${count}`;
+    });
+    const parts = [`<search handle="${entry.handle}" title="${escapeAttr(title)}" query="${escapeAttr(query)}" matches="${result.total}">`, ...lines, '</search>'];
+    if (result.shown < result.total) {
+      parts.push(`(Showing ${result.shown} of ${result.total} matches. Use a more specific query to find the others.)`);
+    }
+    parts.push(withSections ? 'Excerpts are cut at "…". To see more, read the section with read_note and its number.' : 'Excerpts are cut at "…". To see more, read the note with read_note.');
+    const first = result.places[0];
+    this.ctx.cursor.moveTo(entry.path, content, first.matchStart, first.matchEnd, t('cursor.searching'), 'reading');
+    return {
+      content: parts.join('\n'),
+      isError: false,
+      summary: result.total === 1 ? t('tool.search.one', { query: label, title }) : t('tool.search.many', { query: label, title, count: result.total }),
+      icon: 'search',
       target: { path: entry.path },
       embeddedPath: entry.path,
       readPath: entry.path,

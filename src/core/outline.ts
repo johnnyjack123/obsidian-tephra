@@ -163,6 +163,24 @@ export function readsBySection(outline: NoteOutline, threshold: number): boolean
   return threshold > 0 && outline.length > threshold && outline.sections.length >= 2;
 }
 
+/**
+ * Finds the section whose own text contains an offset, i.e. the closest heading before it.
+ *
+ * @param outline - Outline of the note.
+ * @param offset - Character offset in the note.
+ * @returns The section, or `null` for text before the first heading.
+ */
+export function sectionAt(outline: NoteOutline, offset: number): OutlineSection | null {
+  let found: OutlineSection | null = null;
+  for (const section of outline.sections) {
+    if (section.start > offset) {
+      break;
+    }
+    found = section;
+  }
+  return found;
+}
+
 /** Result of {@link findSection}. */
 export type SectionMatch = { ok: true; section: OutlineSection } | { ok: false; candidates: OutlineSection[] };
 
