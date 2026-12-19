@@ -817,7 +817,8 @@ export class ChatView extends ItemView {
   private updateBottomInset(): void {
     const bar = this.statusBar();
     let inset = 0;
-    if (bar && bar.isShown()) {
+    // Not isShown(): it checks offsetParent, which is always null for the bar because it is position: fixed.
+    if (bar && bar.win.getComputedStyle(bar).visibility !== 'hidden') {
       const barRect = bar.getBoundingClientRect();
       const viewRect = this.contentEl.getBoundingClientRect();
       const overlaps = barRect.width > 0 && barRect.height > 0 && barRect.left < viewRect.right && barRect.right > viewRect.left && barRect.top < viewRect.bottom && barRect.bottom > viewRect.top;
