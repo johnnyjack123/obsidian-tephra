@@ -425,6 +425,8 @@ export interface Session {
   effort?: EffortSetting | null;
   /** Mode the agent was last told about, used to announce mode switches. */
   announcedMode?: SessionMode;
+  /** Model the agent was last told it is, used to announce model switches. */
+  announcedModel?: string;
   /** Context usage reported by the last model call. */
   usage?: ContextUsage;
 }

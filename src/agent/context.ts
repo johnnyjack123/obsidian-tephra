@@ -16,6 +16,18 @@ export interface TurnContext {
   attachedPaths: string[];
 }
 
+/** Facts about the world outside the notes, sent with every user message. */
+export interface TurnEnvironment {
+  /** When the message is sent. */
+  now: Date;
+  /** IANA time zone of the computer, e.g. `Europe/Berlin`; the system's zone when omitted. */
+  timeZone?: string;
+  /** Language tag of the user interface, e.g. `de-DE`. */
+  language: string;
+  /** The model that answers, e.g. `deepseek/deepseek-v4.1-flash via OpenRouter`. */
+  model: string | null;
+}
+
 /** How the session's web research is set up for this turn. */
 export interface WebState {
   /** Research is allowed in this session. */
@@ -45,21 +57,31 @@ const MAX_LISTED_SECTIONS = 6;
  *
  * Everything that varies between turns lives here, inside the new user
  * message, so the system prompt and tool list stay byte-identical and the
- * provider's prompt cache survives mode switches.
+ * provider's prompt cache survives mode switches. That includes the current
+ * date and time: every message carries its own, so the agent always knows
+ * today's date and how much time passed between messages.
  *
- * @param session - The session (its `lastSeen`, `coverage` and `announcedMode` are updated).
+ * @param session - The session (its `lastSeen`, `coverage`, `announcedMode` and `announcedModel` are updated).
  * @param notes - Note reader.
  * @param settings - Current settings.
  * @param web - Web research state.
+ * @param env - Date, time, language and the answering model.
  * @param cards - Size of the flashcard deck of the session's note.
  * @returns The context block and the attached notes.
  */
-export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState, cards?: DeckStats): Promise<TurnContext> {
+export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState, env: TurnEnvironment, cards?: DeckStats): Promise<TurnContext> {
   const lastUserAt = [...session.messages].reverse().find((m) => m.role === 'user')?.createdAt ?? 0;
   const modeLine = `Mode: ${describeMode(session.mode)}`;
   const changed = session.announcedMode && session.announcedMode !== session.mode ? ` - changed from "${session.announcedMode}" since your last turn` : '';
   session.announcedMode = session.mode;
   const webLine = !web.enabled ? 'Web research: off' : web.problem ? `Web research: on, but unavailable (${web.problem})` : 'Web research: on';
+  const nowLine = `Now: ${describeNow(env.now, env.timeZone)}. User interface language: ${languageName(env.language)}.`;
+  // The model is named when the chat starts and whenever the user switches it.
+  let modelLine: string | null = null;
+  if (env.model && env.model !== session.announcedModel) {
+    modelLine = `Model answering this chat: ${env.model}${session.announcedModel ? ` - changed from ${session.announcedModel} since your last turn` : ''}`;
+    session.announcedModel = env.model;
+  }
   const coverage = (session.coverage ??= {});
 
   const infos: NoteInfo[] = [];
@@ -112,7 +134,10 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
     }
   }
 
-  const lines: string[] = ['<context>', modeLine + changed, webLine];
+  const lines: string[] = ['<context>', nowLine, modeLine + changed, webLine];
+  if (modelLine) {
+    lines.push(modelLine);
+  }
   if (cards && cards.total > 0) {
     lines.push(`Flashcards of this note: ${cards.total} (${cards.due} due)`);
   }
@@ -144,6 +169,52 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
 
   const attachedPaths = infos.filter((info) => info.attached !== null).map((info) => info.entry.path);
   return { context: lines.join('\n'), embeddedPaths, attachedPaths };
+}
+
+/**
+ * Describes a moment unambiguously for the model, e.g.
+ * `Wednesday, 2026-12-16, 20:41 (time zone Europe/Berlin, UTC+01:00)`.
+ *
+ * @param now - The moment.
+ * @param timeZone - IANA time zone; the system's zone when omitted.
+ * @returns Weekday, ISO date, 24-hour time, time zone and UTC offset in English.
+ */
+export function describeNow(now: Date, timeZone?: string): string {
+  const zone = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      weekday: 'long',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZoneName: 'longOffset',
+    }).formatToParts(now);
+  } catch {
+    // Unknown time zone: fall back to UTC, which is always correct if less convenient.
+    return `${now.toISOString().slice(0, 16).replace('T', ', ')} (UTC)`;
+  }
+  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((p) => p.type === type)?.value ?? '';
+  const offset = part('timeZoneName').replace(/^GMT$/, 'UTC+00:00').replace(/^GMT/, 'UTC');
+  return `${part('weekday')}, ${part('year')}-${part('month')}-${part('day')}, ${part('hour')}:${part('minute')} (time zone ${zone}, ${offset})`;
+}
+
+/**
+ * English name of a language for the model, e.g. `German` for `de-DE`.
+ *
+ * @param tag - BCP 47 language tag.
+ * @returns The language's English name, or the tag if it is unknown.
+ */
+export function languageName(tag: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag.split('-')[0]) ?? tag;
+  } catch {
+    return tag;
+  }
 }
 
 /** One line per shared note: handle, title, size and what the agent knows of it. */

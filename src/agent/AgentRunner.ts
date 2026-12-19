@@ -5,7 +5,7 @@ import { estimateCost } from '../core/models';
 import { parseOutline, readsBySection, summarizeCoverage } from '../core/outline';
 import { buildReferenceContext, type ReferenceSource } from '../core/references';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
-import { t } from '../i18n';
+import { locale, t } from '../i18n';
 import { isAbortError, LlmError, type LlmProvider, type LlmResult, type StreamSink } from '../llm/types';
 import type { ModelCatalog } from '../services/ModelCatalog';
 import type { ModelLists } from '../services/ModelLists';
@@ -240,6 +240,7 @@ export class AgentRunner extends Events {
         this.ctx.notes,
         settings,
         { enabled: session.web === true, problem: resolution.nativeWeb ? null : this.ctx.web.problem() },
+        { now: new Date(), language: locale(), model: resolution.profile.model.trim() ? `${resolution.profile.model.trim()} via ${resolution.profile.name}` : resolution.profile.name },
         this.ctx.flashcards.stats(session.originPath),
       );
       const sources: ReferenceSource[] = [];

@@ -22,7 +22,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
   - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.
   - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
-- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
+- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Ist sie an, recherchiert er von sich aus, sobald eine Antwort von aktuellen oder genauen Fakten abhÃ¤ngt, statt zu sagen, dass er etwas nicht wissen kann. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen.
 - **Denkaufwand** (pro Chat mit `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
 - **Streaming, Formeln, Statistik:**
   - Antworten erscheinen, während sie entstehen.
@@ -84,10 +84,11 @@ Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts 
 
 - Werkzeugliste und Systemprompt sind in jedem Modus gleich. Was der Modus erlaubt, prüft das Plugin beim Ausführen.
 - Ein Moduswechsel wird dem Agenten als Zeile in der nächsten Nachricht mitgeteilt, frühere Nachrichten bleiben unverändert.
+- Genauso erfährt der Agent **Datum, Wochentag, Uhrzeit und Zeitzone** mit jeder Nachricht, nicht über den Systemprompt. So kennt er immer das aktuelle Datum und sieht, wie viel Zeit zwischen zwei Nachrichten lag, ohne dass der Cache verloren geht. Ebenso erfährt er die Sprache der Oberfläche und, zu Beginn und nach einem Wechsel, welches Modell gerade antwortet.
 - „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
 - Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
 - Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
-- Fester Anfang jeder Anfrage: Systemprompt (etwa 8.200 Zeichen, rund 2.100 Tokens) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
+- Fester Anfang jeder Anfrage: Systemprompt (etwa 9.600 Zeichen, rund 2.400 Tokens) und Werkzeugbeschreibungen (etwa 8.200 Zeichen, rund 2.200 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
 
 ## Sicherheitsmodell
 
