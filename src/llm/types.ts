@@ -87,7 +87,7 @@ export interface LlmResult {
   research?: ResearchItem[];
   /** Container the provider created for server-side tools, to pass on within the run. */
   container?: string;
-  /** Id of the generation at the provider (OpenRouter `gen-â€¦`), for looking up its price later. */
+  /** Id of the generation at the provider (OpenRouter `gen-…`), for looking up its price later. */
   generationId?: string;
 }
 

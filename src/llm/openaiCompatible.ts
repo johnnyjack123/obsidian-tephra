@@ -252,7 +252,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
   /**
    * Asks OpenRouter for the price and upstream provider of a generation.
    *
-   * @param id - Generation id (`gen-â€¦`).
+   * @param id - Generation id (`gen-…`).
    * @returns Price and provider, or `null` for other servers or while unknown.
    */
   async generationInfo(id: string): Promise<GenerationInfo | null> {
