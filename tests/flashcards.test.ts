@@ -2,28 +2,36 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addCards,
+  addToRound,
+  answerCard,
   buildCheckRequest,
   cardKey,
+  cleanSetTitle,
   createDeck,
+  createSet,
   deckStats,
-  delayParts,
+  findCard,
   MAX_CARDS_PER_CALL,
+  MAX_SETS_PER_DECK,
   migrateDeck,
   ORPHAN_RETENTION_MS,
-  shouldPurge,
-  nextReview,
   parseCardInputs,
   parseCheck,
-  previewDelays,
-  studyQueue,
-  suggestedRating,
-  type CardReview,
+  pruneRound,
+  shouldPurge,
+  startRound,
+  studyCards,
+  suggestedAnswer,
 } from '../src/core/flashcards';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 13, 12);
 let counter = 0;
 const id = (): string => `card-${++counter}`;
+
+function basics(...fronts: string[]) {
+  return parseCardInputs(fronts.map((front) => ({ type: 'basic', front, back: `Answer to ${front}` }))).cards;
+}
 
 test('reads tool input, skipping invalid cards and capping each call', () => {
   const { cards, errors } = parseCardInputs([
@@ -45,59 +53,73 @@ test('reads tool input, skipping invalid cards and capping each call', () => {
   assert.deepEqual(parseCardInputs('x').cards, []);
 });
 
-test('adds cards once per question', () => {
+test('sets hold cards on one topic; a question is added once per set', () => {
   const deck = createDeck('deck-1', 'Notes/Bio.md', NOW);
-  const first = addCards(deck, parseCardInputs([{ type: 'basic', front: 'What is ATP?', back: 'Energy carrier.' }]).cards, NOW, id);
+  const energy = createSet(deck, 'set-1', 'Energie', NOW);
+  const cells = createSet(deck, 'set-2', 'Zellen', NOW);
+  assert.ok(energy && cells);
+  const first = addCards(energy, basics('What is ATP?'), NOW, id);
   assert.equal(first.added.length, 1);
-  assert.equal(first.added[0].review.due, NOW);
-  const again = addCards(deck, parseCardInputs([{ type: 'basic', front: 'what is ATP', back: 'Same question.' }, { type: 'basic', front: 'What is ADP?', back: 'x' }]).cards, NOW, id);
+  assert.equal(first.added[0].favorite, false);
+  const again = addCards(energy, basics('what is ATP', 'What is ADP?'), NOW, id);
   assert.equal(again.added.length, 1);
   assert.equal(again.duplicates, 1);
-  assert.equal(deck.cards.length, 2);
+  assert.equal(addCards(cells, basics('What is ATP?'), NOW, id).added.length, 1, 'another set may ask the same');
   assert.equal(cardKey('Was ist  ATP?!'), cardKey('was ist atp'));
+  assert.deepEqual(deckStats(deck), { sets: 2, cards: 3, favorites: 0 });
+  assert.equal(findCard(deck, cells.cards[0].id)?.set, cells);
 });
 
-test('schedules reviews: new cards 1/2/4 days, learned cards grow', () => {
-  const fresh: CardReview = { due: NOW, interval: 0, ease: 2.5, reps: 0, lapses: 0, last: null };
-  const delays = previewDelays(fresh, NOW);
-  assert.equal(delays.hard, DAY);
-  assert.equal(delays.good, 2 * DAY);
-  assert.equal(delays.easy, 4 * DAY);
-  assert.ok(delays.again < DAY);
-
-  const learned = nextReview(fresh, 'good', NOW);
-  assert.equal(learned.interval, 2);
-  assert.equal(learned.reps, 1);
-  const later = nextReview(learned, 'good', NOW + 2 * DAY);
-  assert.equal(later.interval, 5);
-  const preview = previewDelays(learned, NOW);
-  assert.ok(preview.hard < preview.good && preview.good < preview.easy);
-
-  const forgotten = nextReview(later, 'again', NOW);
-  assert.equal(forgotten.reps, 0);
-  assert.equal(forgotten.lapses, 1);
-  assert.ok(forgotten.ease < later.ease);
-  assert.equal(nextReview(fresh, 'again', NOW).lapses, 0);
+test('set titles are one short line, and a note has a limited number of sets', () => {
+  assert.equal(cleanSetTitle('  Photosynthese:\n  Lichtreaktion  '), 'Photosynthese: Lichtreaktion');
+  assert.equal(cleanSetTitle('x'.repeat(200)).length, 80);
+  assert.equal(cleanSetTitle(7), '');
+  const deck = createDeck('deck-1', 'a.md', NOW);
+  for (let i = 0; i < MAX_SETS_PER_DECK; i++) {
+    assert.ok(createSet(deck, `set-${i}`, `T${i}`, NOW));
+  }
+  assert.equal(createSet(deck, 'set-x', 'Too many', NOW), null);
 });
 
-test('counts due cards and orders the study queue', () => {
-  const deck = createDeck('deck-2', 'a.md', NOW);
-  addCards(deck, parseCardInputs([{ type: 'basic', front: 'A', back: '1' }, { type: 'basic', front: 'B', back: '2' }, { type: 'basic', front: 'C', back: '3' }]).cards, NOW, id);
-  const [a, b, c] = deck.cards;
-  a.review = { ...a.review, due: NOW - DAY, last: NOW - 3 * DAY, reps: 1, interval: 2 };
-  b.review = { ...b.review, due: NOW + DAY, last: NOW - DAY, reps: 1, interval: 2 };
-  assert.deepEqual(deckStats(deck, NOW), { total: 3, due: 2, fresh: 1 });
-  assert.deepEqual(studyQueue(deck, NOW, false), [a.id, c.id]);
-  assert.deepEqual(studyQueue(deck, NOW, true), [a.id, b.id, c.id]);
-  assert.deepEqual(deckStats(null, NOW), { total: 0, due: 0, fresh: 0 });
+test('a round: known cards are checked off, unknown ones come back at the end until all are known', () => {
+  const round = startRound(['a', 'b', 'c']);
+  answerCard(round, 'a', false);
+  assert.deepEqual(round.queue, ['b', 'c', 'a']);
+  answerCard(round, 'b', true);
+  answerCard(round, 'c', true);
+  assert.deepEqual(round.queue, ['a']);
+  answerCard(round, 'a', false);
+  assert.deepEqual(round.queue, ['a'], 'the last unknown card comes again right away');
+  answerCard(round, 'a', true);
+  assert.deepEqual(round.queue, []);
+  assert.deepEqual(round.known, ['b', 'c', 'a']);
+  assert.equal(round.misses, 2);
+  answerCard(round, 'zzz', true);
+  assert.deepEqual(round.known, ['b', 'c', 'a'], 'unknown ids are ignored');
 });
 
-test('formats delays in sensible units', () => {
-  assert.deepEqual(delayParts(10 * 60_000), { value: 10, unit: 'minute' });
-  assert.deepEqual(delayParts(5 * 3_600_000), { value: 5, unit: 'hour' });
-  assert.deepEqual(delayParts(3 * DAY), { value: 3, unit: 'day' });
-  assert.deepEqual(delayParts(90 * DAY), { value: 3, unit: 'month' });
-  assert.deepEqual(delayParts(730 * DAY), { value: 2, unit: 'year' });
+test('a round follows changes of its set: new cards join, deleted ones leave', () => {
+  const round = startRound(['a', 'b']);
+  answerCard(round, 'a', true);
+  addToRound(round, ['a', 'b', 'c']);
+  assert.deepEqual(round.queue, ['b', 'c'], 'a known card is not asked again');
+  pruneRound(round, (card) => card !== 'b');
+  assert.deepEqual(round.queue, ['c']);
+});
+
+test('favorites: only marked cards, from one set or from all', () => {
+  const deck = createDeck('deck-1', 'a.md', NOW);
+  const one = createSet(deck, 'set-1', 'Eins', NOW);
+  const two = createSet(deck, 'set-2', 'Zwei', NOW);
+  assert.ok(one && two);
+  addCards(one, basics('A?', 'B?'), NOW, id);
+  addCards(two, basics('C?'), NOW, id);
+  one.cards[1].favorite = true;
+  two.cards[0].favorite = true;
+  assert.deepEqual(studyCards(deck, { setId: 'set-1', favoritesOnly: false }), one.cards.map((card) => card.id));
+  assert.deepEqual(studyCards(deck, { setId: 'set-1', favoritesOnly: true }), [one.cards[1].id]);
+  assert.deepEqual(studyCards(deck, { setId: null, favoritesOnly: true }), [one.cards[1].id, two.cards[0].id]);
+  assert.equal(deckStats(deck).favorites, 2);
 });
 
 test('builds the check request and reads the verdict', () => {
@@ -109,21 +131,48 @@ test('builds the check request and reads the verdict', () => {
   assert.equal(parsed.verdict, 'partial');
   assert.deepEqual(parsed.missing, ['membrane']);
   assert.equal(parsed.tip, 'Name the membrane.');
-  assert.equal(suggestedRating(parsed.verdict), 'hard');
+  assert.equal(suggestedAnswer(parsed.verdict), 'unknown', 'only a correct explanation checks the card off');
+  assert.equal(suggestedAnswer('correct'), 'known');
 
   const plain = parseCheck('Looks right to me, but mention the membrane.');
   assert.equal(plain.verdict, null);
   assert.equal(plain.summary, 'Looks right to me, but mention the membrane.');
-  assert.equal(suggestedRating(null), null);
+  assert.equal(suggestedAnswer(null), null);
   assert.equal(parseCheck('{"verdict":"incorrect","summary":""}').verdict, 'incorrect');
 });
 
-test('migrates deck files and rejects foreign JSON', () => {
-  const deck = migrateDeck({ schema: 1, id: 'deck-9', path: 'x.md', cards: [{ id: 'c', front: 'F', back: 'B', kind: 'explain', review: { due: 5 } }, { front: 'no id' }] });
+test('a deck of the first format becomes one set named after the note, cards kept', () => {
+  const deck = migrateDeck({
+    schema: 1,
+    id: 'deck-9',
+    path: 'Kurse/Biologie.md',
+    updatedAt: 5,
+    cards: [{ id: 'c', front: 'F', back: 'B', kind: 'explain', review: { due: 5 }, lastVerdict: 'partial', createdAt: 3 }, { front: 'no id' }],
+  });
   assert.ok(deck);
-  assert.equal(deck.cards.length, 1);
-  assert.equal(deck.cards[0].review.ease, 2.5);
-  assert.equal(deck.cards[0].review.last, null);
+  assert.equal(deck.schema, 2);
+  assert.equal(deck.sets.length, 1);
+  assert.equal(deck.sets[0].title, 'Biologie');
+  assert.deepEqual(
+    deck.sets[0].cards.map((card) => [card.id, card.kind, card.lastVerdict, card.favorite]),
+    [['c', 'explain', 'partial', false]],
+  );
+  assert.equal('review' in deck.sets[0].cards[0], false, 'the old schedule is dropped');
+  assert.deepEqual(migrateDeck({ schema: 1, id: 'd', path: 'leer.md', cards: [] })?.sets, []);
+});
+
+test('current deck files are checked; foreign JSON is rejected', () => {
+  const deck = migrateDeck({
+    schema: 2,
+    id: 'deck-1',
+    path: 'a.md',
+    sets: [{ id: 'set-1', title: 'T', cards: [{ id: 'c', front: 'F', back: 'B', favorite: true }], studiedAt: 9 }, { title: 'no id' }, null],
+  });
+  assert.ok(deck);
+  assert.equal(deck.sets.length, 1);
+  assert.equal(deck.sets[0].cards[0].favorite, true);
+  assert.equal(deck.sets[0].studiedAt, 9);
+  assert.equal(migrateDeck({ schema: 3, id: 'x', path: 'y', sets: [] }), null);
   assert.equal(migrateDeck({ schema: 2 }), null);
   assert.equal(migrateDeck(null), null);
 });

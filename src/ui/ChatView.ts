@@ -524,7 +524,7 @@ export class ChatView extends ItemView {
       chat: 0,
       scope: session?.scope.length ?? 0,
       annotations: session ? session.annotations.filter((a) => this.needsAttention(a)).length : 0,
-      cards: this.notePath ? this.services.flashcards.stats(this.notePath).due : 0,
+      cards: this.notePath ? this.services.flashcards.stats(this.notePath).sets : 0,
     };
     const entries: Array<{ tab: Tab; label: MessageKey; icon: string }> = [
       { tab: 'chat', label: 'tab.chat', icon: 'message-circle' },

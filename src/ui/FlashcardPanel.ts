@@ -1,14 +1,28 @@
 import { Component, Menu, Platform } from 'obsidian';
-import { delayParts, previewDelays, studyQueue, suggestedRating, type ExplanationCheck, type Flashcard, type Rating, type Verdict } from '../core/flashcards';
+import {
+  addToRound,
+  answerCard,
+  pruneRound,
+  startRound,
+  studyCards,
+  suggestedAnswer,
+  type Deck,
+  type ExplanationCheck,
+  type Flashcard,
+  type FlashcardSet,
+  type StudyRound,
+  type StudyScope,
+  type Verdict,
+} from '../core/flashcards';
 import { splitModelName } from '../core/models';
 import { shorten } from '../core/text';
-import { formatNumber, t, type MessageKey } from '../i18n';
+import { formatNumber, locale, t, type MessageKey } from '../i18n';
 import { isAbortError, LlmError } from '../llm/types';
 import type { PluginServices } from '../services/PluginServices';
 import type { Session } from '../types';
 import { badge, button, icon } from './dom';
 import { renderSafeMarkdown } from './messageViews';
-import { ConfirmModal } from './modals';
+import { ConfirmModal, TextInputModal } from './modals';
 
 /** What the panel needs from the view that hosts it. */
 export interface FlashcardPanelHost {
@@ -16,7 +30,7 @@ export interface FlashcardPanelHost {
   services: PluginServices;
   /** Owner of rendered Markdown children. */
   component: Component;
-  /** The note whose deck is shown. */
+  /** The note whose study sets are shown. */
   notePath: () => string | null;
   /** The note's current chat, whose model checks explanations. */
   session: () => Session | null;
@@ -30,20 +44,14 @@ type CheckState = { status: 'idle' } | { status: 'checking' } | { status: 'done'
 type Swipe = 'known' | 'unknown';
 
 interface StudyState {
-  /** Deck the session studies. */
+  /** Note whose sets are studied. */
   path: string;
-  /** Remaining card ids; the first one is shown. */
-  queue: string[];
-  /** Cards in the session (grows when new cards become due). */
-  total: number;
-  /** Cards rated at least once (shown as progress). */
-  seen: Set<string>;
-  /** Swipes to the right so far. */
-  known: number;
-  /** Swipes to the left so far. */
-  unknown: number;
-  /** All cards are practiced, not only the due ones. */
-  practice: boolean;
+  /** Set and filter of the round. */
+  scope: StudyScope;
+  /** Cards still to study and cards already known. */
+  round: StudyRound;
+  /** The finished round was recorded on the set. */
+  recorded: boolean;
   /** The current card shows its answer side. */
   flipped: boolean;
   /** Draft explanation of the current explain card. */
@@ -52,8 +60,6 @@ interface StudyState {
   check: CheckState;
 }
 
-/** Ratings behind the two swipe directions. */
-const SWIPE_RATINGS: Record<Swipe, Rating> = { known: 'good', unknown: 'again' };
 /** Share of the card width a drag must pass to count as a swipe. */
 const SWIPE_THRESHOLD = 0.35;
 /** Movement in pixels before a press becomes a drag; less is a tap. */
@@ -69,26 +75,8 @@ const FLY_FALLBACK_MS = 700;
 
 const VERDICT_LABELS: Record<Verdict, MessageKey> = { correct: 'cards.verdict.correct', partial: 'cards.verdict.partial', incorrect: 'cards.verdict.incorrect' };
 const VERDICT_BADGES: Record<Verdict, string> = { correct: 'success', partial: 'warning', incorrect: 'danger' };
-const DELAY_UNITS: Record<ReturnType<typeof delayParts>['unit'], MessageKey> = {
-  minute: 'cards.delay.minute',
-  hour: 'cards.delay.hour',
-  day: 'cards.delay.day',
-  month: 'cards.delay.month',
-  year: 'cards.delay.year',
-};
 
 let faceIds = 0;
-
-/**
- * Formats a delay for display, e.g. "10 min" or "3 d".
- *
- * @param ms - Delay in milliseconds.
- * @returns Localized short text.
- */
-export function formatDelay(ms: number): string {
-  const parts = delayParts(ms);
-  return t(DELAY_UNITS[parts.unit], { n: formatNumber(parts.value, 1) });
-}
 
 /** Whether a pointer or key event started on something that handles it itself. */
 function isInteractive(target: EventTarget | null): boolean {
@@ -96,29 +84,34 @@ function isInteractive(target: EventTarget | null): boolean {
 }
 
 /**
- * The flashcards tab of the chat sidebar, in the style of Quizlet: the next
- * due card sits on top. A click or tap flips it over; swiping it to the
- * right (mouse, touch or pen) means "knew it", to the left "still learning",
- * and the spaced-repetition schedule follows. Explain cards take a written
- * explanation that the chat's model checks. The whole deck is listed below.
+ * The flashcards tab of the chat sidebar. It opens on an overview of the
+ * note's study sets (and the cards marked as favorite); picking one starts a
+ * round in the style of Quizlet: a click or tap flips the card, swiping it to
+ * the right (mouse, touch or pen) checks it off for the round, swiping it to
+ * the left sends it to the end of the queue, until every card is known. An
+ * end screen offers another round or the way back. Explain cards take a
+ * written explanation that the chat's model checks.
  */
 export class FlashcardPanel {
   private study: StudyState | null = null;
   private studyChild: Component | null = null;
   private listChild: Component | null = null;
   private abort: AbortController | null = null;
-  private summaryEl: HTMLElement | null = null;
   private progressEl: HTMLElement | null = null;
   private studyEl: HTMLElement | null = null;
-  private listEl: HTMLElement | null = null;
   private cardEl: HTMLElement | null = null;
   private flipButton: HTMLButtonElement | null = null;
   /** "Show model answer" of explain cards, hidden once the answer side is up. */
   private revealButton: HTMLButtonElement | null = null;
   /** Card currently on screen; a different one enters with an animation. */
   private shownCardId: string | null = null;
-  private listOpen = false;
-  /** A card is flying out; further ratings wait for it. */
+  /** Sets whose cards are listed in the overview. */
+  private readonly openSets = new Set<string>();
+  /** Cards opened in those lists, so a redraw (e.g. after a star) keeps them open. */
+  private readonly openCards = new Set<string>();
+  /** Note the open card lists belong to. */
+  private openSetsPath: string | null = null;
+  /** A card is flying out; further answers wait for it. */
   private leaving = false;
   /** The click that ends a drag must not flip the card. */
   private suppressClick = false;
@@ -134,42 +127,45 @@ export class FlashcardPanel {
     el.addEventListener('keydown', (event) => this.onKey(event));
   }
 
-  /** Renders the deck of the current note with its next card on top. */
+  /** Renders the overview of the current note's sets, or the running study round. */
   render(): void {
     const path = this.host.notePath();
     if (this.study && this.study.path !== path) {
       this.stopStudy();
     }
+    if (this.openSetsPath !== path) {
+      this.openSets.clear();
+      this.openCards.clear();
+      this.openSetsPath = path;
+    }
     this.el.empty();
-    this.summaryEl = this.progressEl = this.studyEl = this.listEl = this.cardEl = null;
+    this.progressEl = this.studyEl = this.cardEl = null;
     const root = this.el.createDiv({ cls: 'sa-cards' });
     if (!path) {
       root.createDiv({ cls: 'sa-list__empty', text: t('cards.noNote') });
       return;
     }
     const deck = this.host.services.flashcards.deck(path);
-    if (!deck || deck.cards.length === 0) {
+    if (!deck || deck.sets.length === 0) {
       this.stopStudy();
       this.renderEmptyDeck(root);
       return;
     }
-    if (this.study) {
-      this.addDueCards(this.study);
-    } else {
-      this.study = this.newStudy(path, false);
+    const studied = this.study?.scope.setId;
+    if (studied && !deck.sets.some((set) => set.id === studied)) {
+      // The studied set was deleted.
+      this.stopStudy();
     }
-    this.summaryEl = root.createDiv({ cls: 'sa-cards__summary' });
-    this.progressEl = root.createDiv({ cls: 'sa-study__progress-row' });
-    this.studyEl = root.createDiv({ cls: 'sa-study' });
-    this.listEl = root.createDiv({ cls: 'sa-cards__list' });
-    this.renderSummary(path);
-    this.renderStudyArea(false);
-    this.renderList(path);
+    if (this.study) {
+      this.renderStudy(root, this.study, deck);
+    } else {
+      this.renderOverview(root, path, deck);
+    }
   }
 
   /**
-   * Reacts to a changed deck. The card on screen stays unless it was
-   * deleted; new due cards join the end of the queue.
+   * Reacts to a changed deck. During a round the card on screen stays unless
+   * it was deleted; new cards of the round's set join the end of the queue.
    *
    * @param path - Note whose deck changed.
    */
@@ -179,21 +175,19 @@ export class FlashcardPanel {
     }
     const deck = this.host.services.flashcards.deck(path);
     const study = this.study;
-    if (!deck || deck.cards.length === 0 || !study || !this.studyEl) {
+    if (!deck || !study || !this.studyEl || (study.scope.setId !== null && !deck.sets.some((set) => set.id === study.scope.setId))) {
       this.render();
       return;
     }
-    this.addDueCards(study);
-    this.renderSummary(path);
-    this.renderList(path);
-    if (this.currentCard(study)?.id !== this.shownCardId) {
+    this.syncRound(study, deck);
+    if ((this.currentCard(study)?.id ?? null) !== this.shownCardId) {
       this.renderStudyArea(false);
     } else {
       this.renderProgress();
     }
   }
 
-  /** Ends a study session and cancels a running check, e.g. when the view closes. */
+  /** Ends a study round and cancels a running check, e.g. when the view closes. */
   destroy(): void {
     this.stopStudy();
     for (const child of [this.studyChild, this.listChild]) {
@@ -203,6 +197,8 @@ export class FlashcardPanel {
     }
     this.studyChild = this.listChild = null;
   }
+
+  // ------------------------------------------------------------- helpers
 
   /** Replaces a section's component, so Markdown rendered for an old card is released. */
   private freshChild(previous: Component | null): Component {
@@ -220,7 +216,7 @@ export class FlashcardPanel {
     return body;
   }
 
-  // ---------------------------------------------------------------- deck
+  // ------------------------------------------------------------ overview
 
   private renderEmptyDeck(root: HTMLElement): void {
     const empty = root.createDiv({ cls: 'sa-empty' });
@@ -228,88 +224,114 @@ export class FlashcardPanel {
     empty.createDiv({ cls: 'sa-empty__title', text: t('cards.empty.title') });
     empty.createDiv({ cls: 'sa-empty__text', text: t('cards.empty.text') });
     const prompts = empty.createDiv({ cls: 'sa-empty__prompts' });
-    for (const key of ['cards.prompt.create', 'cards.prompt.explain'] as const) {
-      const chip = prompts.createEl('button', { cls: 'sa-prompt-chip', attr: { type: 'button' } });
-      chip.setText(t(key));
-      chip.addEventListener('click', () => this.host.askAgent(t(key)));
+    // Short labels on the buttons; the full request goes into the message box.
+    const chips: Array<{ label: MessageKey; prompt: MessageKey; icon: string }> = [
+      { label: 'cards.chip.create', prompt: 'cards.prompt.create', icon: 'sparkles' },
+      { label: 'cards.chip.explain', prompt: 'cards.prompt.explain', icon: 'message-square-quote' },
+    ];
+    for (const chip of chips) {
+      const el = prompts.createEl('button', { cls: 'sa-prompt-chip', attr: { type: 'button', title: t(chip.prompt) } });
+      icon(el, chip.icon, 'sa-prompt-chip__icon');
+      el.createSpan({ text: t(chip.label) });
+      el.addEventListener('click', () => this.host.askAgent(t(chip.prompt)));
     }
   }
 
-  private renderSummary(path: string): void {
-    const el = this.summaryEl;
-    if (!el) {
-      return;
-    }
-    el.empty();
-    const stats = this.host.services.flashcards.stats(path, Date.now());
-    el.createDiv({
-      cls: 'sa-cards__counts',
-      text: t('cards.summary', { due: formatNumber(stats.due), fresh: formatNumber(stats.fresh), total: formatNumber(stats.total) }),
-    });
-    const actions = el.createDiv({ cls: 'sa-cards__head-actions' });
-    button(actions, { icon: 'sparkles', label: t('cards.more'), ariaLabel: t('cards.moreAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.host.askAgent(t('cards.prompt.more')));
-    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: t('cards.menu'), title: t('cards.menu'), variant: 'ghost', cls: 'sa-btn--small' }, (event) => this.openDeckMenu(path, event, menuButton));
-  }
+  private renderOverview(root: HTMLElement, path: string, deck: Deck): void {
+    const stats = this.host.services.flashcards.stats(path);
+    const summary = root.createDiv({ cls: 'sa-cards__summary' });
+    summary.createDiv({ cls: 'sa-cards__counts', text: t('cards.summary', { sets: formatNumber(stats.sets), cards: formatNumber(stats.cards) }) });
+    const actions = summary.createDiv({ cls: 'sa-cards__head-actions' });
+    button(actions, { icon: 'sparkles', label: t('cards.more'), ariaLabel: t('cards.moreAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.host.askAgent(t('cards.prompt.newSet')));
+    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: t('cards.menu'), title: t('cards.menu'), variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
+      this.openDeckMenu(path, event, menuButton),
+    );
 
-  private renderList(path: string): void {
-    const el = this.listEl;
-    const deck = this.host.services.flashcards.deck(path);
-    if (!el || !deck) {
-      return;
-    }
-    el.empty();
     this.listChild = this.freshChild(this.listChild);
-    const details = el.createEl('details', { cls: 'sa-cards__all' });
-    const summary = details.createEl('summary', { cls: 'sa-cards__all-summary' });
-    icon(summary, 'list', 'sa-cards__all-icon');
-    summary.createSpan({ text: t('cards.all', { count: formatNumber(deck.cards.length) }) });
-    const list = details.createDiv({ cls: 'sa-list', attr: { role: 'list' } });
-    // Rows are built when the list is first opened, so a long deck costs nothing while it is closed.
-    let built = false;
-    const build = (): void => {
-      if (built) {
-        return;
-      }
-      built = true;
-      const now = Date.now();
-      for (const card of deck.cards) {
-        this.renderCardRow(list, path, card, now);
-      }
-    };
-    details.open = this.listOpen;
-    if (details.open) {
-      build();
+    const list = root.createDiv({ cls: 'sa-sets', attr: { role: 'list' } });
+    if (stats.favorites > 0) {
+      const row = list.createDiv({ cls: 'sa-set sa-set--favorites', attr: { role: 'listitem' } });
+      const head = row.createDiv({ cls: 'sa-set__head' });
+      const main = head.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': t('cards.set.study', { set: t('cards.favorites.title') }) } });
+      icon(main, 'star', 'sa-set__icon');
+      const text = main.createDiv({ cls: 'sa-set__text' });
+      text.createDiv({ cls: 'sa-set__title', text: t('cards.favorites.title') });
+      text.createDiv({ cls: 'sa-set__meta', text: t('cards.favorites.meta', { count: formatNumber(stats.favorites) }) });
+      main.addEventListener('click', () => this.startStudy(path, { setId: null, favoritesOnly: true }));
     }
-    details.addEventListener('toggle', () => {
-      this.listOpen = details.open;
-      if (details.open) {
-        build();
-      }
-    });
+    for (const set of deck.sets) {
+      this.renderSetRow(list, path, set);
+    }
   }
 
-  private renderCardRow(list: HTMLElement, path: string, card: Flashcard, now: number): void {
-    const item = list.createEl('details', { cls: 'sa-card-row', attr: { role: 'listitem' } });
+  private renderSetRow(list: HTMLElement, path: string, set: FlashcardSet): void {
+    const row = list.createDiv({ cls: 'sa-set', attr: { role: 'listitem' } });
+    const head = row.createDiv({ cls: 'sa-set__head' });
+    const main = head.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': t('cards.set.study', { set: set.title }) } });
+    icon(main, 'layers', 'sa-set__icon');
+    const text = main.createDiv({ cls: 'sa-set__text' });
+    text.createDiv({ cls: 'sa-set__title', text: set.title });
+    const favorites = set.cards.filter((card) => card.favorite).length;
+    const meta = [t('cards.set.cards', { count: formatNumber(set.cards.length) })];
+    if (favorites > 0) {
+      meta.push(t('cards.set.favorites', { count: formatNumber(favorites) }));
+    }
+    meta.push(set.studiedAt ? t('cards.set.studied', { date: new Date(set.studiedAt).toLocaleDateString(locale(), { dateStyle: 'medium' }) }) : t('cards.set.never'));
+    text.createDiv({ cls: 'sa-set__meta', text: meta.join(' · ') });
+    main.addEventListener('click', () => this.startStudy(path, { setId: set.id, favoritesOnly: false }));
+
+    const controls = head.createDiv({ cls: 'sa-set__controls' });
+    if (favorites > 0) {
+      const label = t('cards.set.favoritesOnly', { set: set.title });
+      button(controls, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: 'sa-btn--small' }, () => this.startStudy(path, { setId: set.id, favoritesOnly: true }));
+    }
+    const open = this.openSets.has(set.id);
+    const showLabel = t('cards.set.showCards', { set: set.title });
+    const toggle = button(controls, { icon: open ? 'chevron-up' : 'list', ariaLabel: showLabel, title: showLabel, variant: 'ghost', cls: 'sa-btn--small' }, () => {
+      if (this.openSets.has(set.id)) {
+        this.openSets.delete(set.id);
+      } else {
+        this.openSets.add(set.id);
+      }
+      this.render();
+    });
+    toggle.setAttr('aria-expanded', String(open));
+    const menuLabel = t('cards.set.menu', { set: set.title });
+    const menuButton = button(controls, { icon: 'ellipsis', ariaLabel: menuLabel, title: menuLabel, variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
+      this.openSetMenu(path, set, event, menuButton),
+    );
+
+    if (open) {
+      const cards = row.createDiv({ cls: 'sa-set__cards', attr: { role: 'list' } });
+      for (const card of set.cards) {
+        this.renderCardRow(cards, path, card);
+      }
+    }
+  }
+
+  private renderCardRow(list: HTMLElement, path: string, card: Flashcard): void {
+    const row = list.createDiv({ cls: 'sa-card-row', attr: { role: 'listitem' } });
+    const item = row.createEl('details', { cls: 'sa-card-row__details' });
     const summary = item.createEl('summary', { cls: 'sa-card-row__summary' });
     icon(summary, card.kind === 'explain' ? 'message-square-quote' : 'circle-help', 'sa-card-row__icon');
     const main = summary.createDiv({ cls: 'sa-card-row__main' });
     main.createDiv({ cls: 'sa-card-row__front', text: shorten(card.front, 160) });
     const meta = main.createDiv({ cls: 'sa-card-row__meta' });
     meta.createSpan({ text: t(card.kind === 'explain' ? 'cards.kind.explain' : 'cards.kind.basic') });
-    if (card.review.last === null) {
-      badge(meta, t('cards.status.new'), 'agent');
-    } else if (card.review.due <= now) {
-      badge(meta, t('cards.status.due'), 'warning');
-    } else {
-      badge(meta, t('cards.status.later', { delay: formatDelay(card.review.due - now) }), 'neutral');
-    }
     if (card.lastVerdict) {
       badge(meta, t(VERDICT_LABELS[card.lastVerdict]), VERDICT_BADGES[card.lastVerdict]);
     }
+    // Outside the summary, so pressing it does not open the row.
+    this.favoriteButton(row, path, card, 'sa-card-row__star');
 
-    // The answer is rendered only when the row is opened, so a long deck stays cheap.
+    // The answer is rendered only when the row is opened, so a long set stays cheap.
     let rendered = false;
     item.addEventListener('toggle', () => {
+      if (item.open) {
+        this.openCards.add(card.id);
+      } else {
+        this.openCards.delete(card.id);
+      }
       if (!item.open || rendered) {
         return;
       }
@@ -326,6 +348,28 @@ export class FlashcardPanel {
         this.host.services.flashcards.remove(path, card.id);
       });
     });
+    if (this.openCards.has(card.id)) {
+      item.open = true;
+    }
+  }
+
+  /** Star that marks a card as favorite; its state is announced, not only shown by the filled icon. */
+  private favoriteButton(parent: HTMLElement, path: string, card: Flashcard, cls: string): HTMLButtonElement {
+    const label = t(card.favorite ? 'cards.favorite.remove' : 'cards.favorite.add');
+    const star = button(parent, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: `sa-btn--small sa-star ${cls}${card.favorite ? ' is-active' : ''}` }, (event) => {
+      event.stopPropagation();
+      const now = this.host.services.flashcards.toggleFavorite(path, card.id);
+      if (now !== null) {
+        // During a round the card stays on screen, so the star updates in place.
+        const next = t(now ? 'cards.favorite.remove' : 'cards.favorite.add');
+        star.toggleClass('is-active', now);
+        star.setAttr('aria-pressed', String(now));
+        star.setAttr('aria-label', next);
+        star.setAttr('title', next);
+      }
+    });
+    star.setAttr('aria-pressed', String(card.favorite));
+    return star;
   }
 
   private renderPoints(parent: HTMLElement, points: string[]): void {
@@ -342,38 +386,56 @@ export class FlashcardPanel {
 
   private openDeckMenu(path: string, event: MouseEvent, anchor: HTMLElement): void {
     const flashcards = this.host.services.flashcards;
-    const app = this.host.services.app;
     const menu = new Menu();
-    menu.addItem((item) =>
-      item
-        .setTitle(t('cards.practiceAll'))
-        .setIcon('repeat')
-        .onClick(() => this.startStudy(path, true)),
-    );
-    menu.addSeparator();
-    menu.addItem((item) =>
-      item
-        .setTitle(t('cards.reset'))
-        .setIcon('rotate-ccw')
-        .onClick(() => {
-          new ConfirmModal(app, t('cards.reset.title'), t('cards.reset.text'), t('cards.reset.confirm'), () => {
-            flashcards.resetProgress(path);
-            this.startStudy(path, false);
-          }).open();
-        }),
-    );
     menu.addItem((item) =>
       item
         .setTitle(t('cards.deleteAll'))
         .setIcon('trash-2')
         .setWarning(true)
         .onClick(() => {
-          const count = flashcards.stats(path).total;
-          new ConfirmModal(app, t('cards.deleteAll.title'), t('cards.deleteAll.text', { count }), t('cards.deleteAll.confirm'), () => {
+          const count = flashcards.stats(path).cards;
+          new ConfirmModal(this.host.services.app, t('cards.deleteAll.title'), t('cards.deleteAll.text', { count }), t('cards.deleteAll.confirm'), () => {
             void flashcards.deleteDeck(path);
           }).open();
         }),
     );
+    this.showMenu(menu, event, anchor);
+  }
+
+  private openSetMenu(path: string, set: FlashcardSet, event: MouseEvent, anchor: HTMLElement): void {
+    const flashcards = this.host.services.flashcards;
+    const app = this.host.services.app;
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle(t('cards.set.extend'))
+        .setIcon('sparkles')
+        .onClick(() => this.host.askAgent(t('cards.prompt.extend', { set: set.title }))),
+    );
+    menu.addItem((item) =>
+      item
+        .setTitle(t('cards.set.rename'))
+        .setIcon('pencil')
+        .onClick(() => {
+          new TextInputModal(app, t('cards.set.rename.title'), set.title, t('cards.set.rename'), (title) => flashcards.renameSet(path, set.id, title)).open();
+        }),
+    );
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle(t('cards.set.delete'))
+        .setIcon('trash-2')
+        .setWarning(true)
+        .onClick(() => {
+          new ConfirmModal(app, t('cards.set.delete.title'), t('cards.set.delete.text', { set: set.title, count: set.cards.length }), t('cards.deleteAll.confirm'), () => {
+            flashcards.deleteSet(path, set.id);
+          }).open();
+        }),
+    );
+    this.showMenu(menu, event, anchor);
+  }
+
+  private showMenu(menu: Menu, event: MouseEvent, anchor: HTMLElement): void {
     if (event.detail > 0) {
       menu.showAtMouseEvent(event);
     } else {
@@ -384,20 +446,22 @@ export class FlashcardPanel {
 
   // --------------------------------------------------------------- study
 
-  private newStudy(path: string, practice: boolean): StudyState {
-    const deck = this.host.services.flashcards.deck(path);
-    const queue = deck ? studyQueue(deck, Date.now(), practice) : [];
-    return { path, queue, total: queue.length, seen: new Set(), known: 0, unknown: 0, practice, flipped: false, answer: '', check: { status: 'idle' } };
-  }
-
-  /** Starts over with the due cards, or with all cards for practice. */
-  private startStudy(path: string, practice: boolean): void {
+  /** Starts a round over the cards of a set (or of all favorites). */
+  private startStudy(path: string, scope: StudyScope): void {
     this.stopStudy();
-    this.study = this.newStudy(path, practice);
-    if (this.studyEl) {
-      this.renderStudyArea(true);
-    } else {
-      this.render();
+    const deck = this.host.services.flashcards.deck(path);
+    this.study = {
+      path,
+      scope,
+      round: startRound(deck ? studyCards(deck, scope) : []),
+      recorded: false,
+      flipped: false,
+      answer: '',
+      check: { status: 'idle' },
+    };
+    this.render();
+    if (!Platform.isMobile) {
+      window.setTimeout(() => this.cardEl?.focus({ preventScroll: true }), 0);
     }
   }
 
@@ -409,29 +473,48 @@ export class FlashcardPanel {
     this.leaving = false;
   }
 
-  /** Adds cards that became due (or were just created) to the end of the queue. */
-  private addDueCards(study: StudyState): void {
-    const deck = this.host.services.flashcards.deck(study.path);
-    if (!deck) {
-      return;
+  private backToOverview(): void {
+    this.stopStudy();
+    this.render();
+  }
+
+  /** Drops deleted cards from the round and adds cards that joined its set while it is running. */
+  private syncRound(study: StudyState, deck: Deck): void {
+    pruneRound(study.round, (id) => this.host.services.flashcards.card(study.path, id) !== undefined);
+    if (study.round.queue.length > 0) {
+      addToRound(study.round, studyCards(deck, study.scope));
     }
-    const queued = new Set(study.queue);
-    for (const id of studyQueue(deck, Date.now(), false)) {
-      if (!queued.has(id) && !study.seen.has(id)) {
-        study.queue.push(id);
-        study.total++;
-      }
+  }
+
+  private scopeTitle(study: StudyState): string {
+    if (study.scope.setId === null) {
+      return t('cards.favorites.title');
     }
+    return this.host.services.flashcards.set(study.path, study.scope.setId)?.title ?? '';
+  }
+
+  private renderStudy(root: HTMLElement, study: StudyState, deck: Deck): void {
+    const bar = root.createDiv({ cls: 'sa-study__bar' });
+    button(bar, { icon: 'arrow-left', label: t('cards.study.back'), ariaLabel: t('cards.study.backAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.backToOverview());
+    const title = bar.createDiv({ cls: 'sa-study__title' });
+    title.createSpan({ cls: 'sa-study__set', text: this.scopeTitle(study) });
+    if (study.scope.favoritesOnly && study.scope.setId !== null) {
+      badge(title, t('cards.study.favoritesOnly'), 'neutral');
+    }
+    this.syncRound(study, deck);
+    this.progressEl = root.createDiv({ cls: 'sa-study__progress-row' });
+    this.studyEl = root.createDiv({ cls: 'sa-study' });
+    this.renderStudyArea(false);
   }
 
   private currentCard(study: StudyState): Flashcard | undefined {
     // Cards deleted while studying are skipped.
-    while (study.queue.length > 0) {
-      const card = this.host.services.flashcards.card(study.path, study.queue[0]);
+    while (study.round.queue.length > 0) {
+      const card = this.host.services.flashcards.card(study.path, study.round.queue[0]);
       if (card) {
         return card;
       }
-      study.queue.shift();
+      study.round.queue.shift();
     }
     return undefined;
   }
@@ -443,27 +526,27 @@ export class FlashcardPanel {
       return;
     }
     el.empty();
-    const card = study ? this.currentCard(study) : undefined;
-    if (!study || !card) {
+    if (!study) {
       return;
     }
-    const done = Math.min(study.seen.size, study.total);
-    const top = el.createDiv({ cls: 'sa-study__top' });
-    top.createSpan({ cls: 'sa-study__count', text: t('cards.study.progress', { done: formatNumber(done), total: formatNumber(study.total) }) });
-    if (study.practice) {
-      badge(top, t('cards.practicing'), 'neutral');
+    const known = study.round.known.length;
+    const total = known + study.round.queue.length;
+    if (total === 0) {
+      return;
     }
+    const top = el.createDiv({ cls: 'sa-study__top' });
+    top.createSpan({ cls: 'sa-study__count', text: t('cards.study.progress', { known: formatNumber(known), total: formatNumber(total) }) });
     const bar = el.createDiv({
       cls: 'sa-study__progress',
-      attr: { role: 'progressbar', 'aria-label': t('cards.study.progressAria'), 'aria-valuemin': '0', 'aria-valuemax': String(study.total), 'aria-valuenow': String(done) },
+      attr: { role: 'progressbar', 'aria-label': t('cards.study.progressAria'), 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(known) },
     });
-    bar.createDiv({ cls: 'sa-study__progress-fill' }).setCssProps({ '--sa-progress': String(study.total > 0 ? done / study.total : 0) });
+    bar.createDiv({ cls: 'sa-study__progress-fill' }).setCssProps({ '--sa-progress': String(known / total) });
   }
 
   /**
-   * Draws the current card, or the "all caught up" card when nothing is left.
+   * Draws the current card, or the end screen once every card is known.
    *
-   * @param focus - Move the keyboard focus to the new card (after a rating).
+   * @param focus - Move the keyboard focus to the new card (after an answer).
    */
   private renderStudyArea(focus: boolean): void {
     const el = this.studyEl;
@@ -476,11 +559,11 @@ export class FlashcardPanel {
     this.flipButton = null;
     this.revealButton = null;
     this.studyChild = this.freshChild(this.studyChild);
-    this.renderProgress();
     const card = this.currentCard(study);
+    this.renderProgress();
     if (!card) {
       this.shownCardId = null;
-      this.renderCaughtUp(el, study);
+      this.renderFinished(el, study);
       return;
     }
     const entering = card.id !== this.shownCardId;
@@ -502,6 +585,7 @@ export class FlashcardPanel {
     const front = inner.createDiv({ cls: 'sa-flip__face sa-flip__face--front', attr: { id: frontId } });
     const frontMeta = front.createDiv({ cls: 'sa-flip__meta' });
     badge(frontMeta, t(card.kind === 'explain' ? 'cards.kind.explain' : 'cards.kind.basic'), card.kind === 'explain' ? 'agent' : 'neutral');
+    this.favoriteButton(frontMeta, study.path, card, 'sa-flip__star');
     this.markdown(front, card.front, study.path, 'sa-flip__body sa-flip__question', this.studyChild);
     const hint = front.createDiv({ cls: 'sa-flip__hint' });
     icon(hint, card.kind === 'explain' ? 'pencil-line' : 'pointer');
@@ -531,7 +615,7 @@ export class FlashcardPanel {
     if (card.kind === 'explain') {
       this.renderExplain(el, study, card, focus);
     }
-    this.renderSwipeActions(el, study, card);
+    this.renderSwipeActions(el, study);
     el.createDiv({ cls: 'sa-study__hint', text: Platform.isMobile ? t('cards.swipe.hint') : `${t('cards.swipe.hint')} ${t('cards.swipe.keys')}` });
     this.syncFlip();
     if (focus && card.kind === 'basic' && !Platform.isMobile) {
@@ -539,23 +623,31 @@ export class FlashcardPanel {
     }
   }
 
-  private renderCaughtUp(el: HTMLElement, study: StudyState): void {
+  /** End of a round: every card is known. */
+  private renderFinished(el: HTMLElement, study: StudyState): void {
     const box = el.createDiv({ cls: 'sa-study__caught-up' });
-    const finished = study.seen.size > 0;
-    icon(box.createDiv({ cls: 'sa-empty__art' }), finished ? 'party-popper' : 'circle-check', 'sa-empty__icon');
-    box.createDiv({ cls: 'sa-empty__title', text: t(finished ? 'cards.done.title' : 'cards.caughtUp.title') });
-    if (finished) {
-      box.createDiv({ cls: 'sa-empty__text', text: t('cards.done.text', { count: formatNumber(study.seen.size), known: formatNumber(study.known), again: formatNumber(study.unknown) }) });
+    const total = study.round.known.length;
+    if (total === 0) {
+      box.createDiv({ cls: 'sa-empty__text', text: t('cards.study.empty') });
+      button(box, { icon: 'arrow-left', label: t('cards.done.overview'), variant: 'secondary' }, () => this.backToOverview());
+      return;
     }
-    const deck = this.host.services.flashcards.deck(study.path);
-    const now = Date.now();
-    const upcoming = (deck?.cards ?? []).map((card) => card.review.due).filter((due) => due > now);
-    if (upcoming.length > 0) {
-      box.createDiv({ cls: 'sa-empty__text', text: t('cards.nothingDue', { delay: formatDelay(Math.min(...upcoming) - now) }) });
+    icon(box.createDiv({ cls: 'sa-empty__art' }), 'party-popper', 'sa-empty__icon');
+    box.createDiv({ cls: 'sa-empty__title', text: t('cards.done.title') });
+    box.createDiv({
+      cls: 'sa-empty__text',
+      text: study.round.misses === 0 ? t('cards.done.perfect', { total: formatNumber(total) }) : t('cards.done.text', { total: formatNumber(total), misses: formatNumber(study.round.misses) }),
+    });
+    const actions = box.createDiv({ cls: 'sa-study__done-actions' });
+    const again = button(actions, { icon: 'repeat', label: t('cards.done.again'), variant: 'primary' }, () => this.startStudy(study.path, study.scope));
+    button(actions, { icon: 'layout-list', label: t('cards.done.overview'), variant: 'secondary' }, () => this.backToOverview());
+    if (!Platform.isMobile) {
+      window.setTimeout(() => again.focus({ preventScroll: true }), 0);
     }
-    const practice = button(box, { icon: 'repeat', label: t('cards.practiceAll'), variant: 'primary' }, () => this.startStudy(study.path, true));
-    if (finished && !Platform.isMobile) {
-      window.setTimeout(() => practice.focus({ preventScroll: true }), 0);
+    if (!study.recorded) {
+      study.recorded = true;
+      // Saved after drawing: the change event redraws this screen, which then finds the round recorded.
+      this.host.services.flashcards.markStudied(study.path, study.scope.setId);
     }
   }
 
@@ -646,15 +738,12 @@ export class FlashcardPanel {
   }
 
   /** "Still learning", flip and "Know it" under the card, for clicks, keyboards and screen readers. */
-  private renderSwipeActions(el: HTMLElement, study: StudyState, card: Flashcard): void {
-    const delays = previewDelays(card.review, Date.now());
-    const suggested = study.check.status === 'done' ? suggestedRating(study.check.result.verdict) : null;
+  private renderSwipeActions(el: HTMLElement, study: StudyState): void {
+    const suggested = study.check.status === 'done' ? suggestedAnswer(study.check.result.verdict) : null;
     const row = el.createDiv({ cls: 'sa-swipe-actions', attr: { role: 'group', 'aria-label': t('cards.swipe.group') } });
     const make = (swipe: Swipe): void => {
-      const rating = SWIPE_RATINGS[swipe];
-      const delay = formatDelay(delays[rating]);
-      const isSuggested = suggested === rating;
-      const aria = t(swipe === 'known' ? 'cards.swipe.knownAria' : 'cards.swipe.unknownAria', { delay });
+      const isSuggested = suggested === swipe;
+      const aria = t(swipe === 'known' ? 'cards.swipe.knownAria' : 'cards.swipe.unknownAria');
       const attr: Record<string, string> = { type: 'button', 'aria-label': isSuggested ? `${aria} (${t('cards.rate.suggested')})` : aria, 'aria-keyshortcuts': swipe === 'known' ? 'ArrowRight' : 'ArrowLeft' };
       if (isSuggested) {
         attr.title = t('cards.rate.suggested');
@@ -663,7 +752,7 @@ export class FlashcardPanel {
       const label = el.createSpan({ cls: 'sa-swipe-btn__label' });
       icon(label, swipe === 'known' ? 'check' : 'x');
       label.createSpan({ text: t(swipe === 'known' ? 'cards.swipe.known' : 'cards.swipe.unknown') });
-      el.createSpan({ cls: 'sa-swipe-btn__delay', text: t('cards.status.later', { delay }) });
+      el.createSpan({ cls: 'sa-swipe-btn__hint', text: t(swipe === 'known' ? 'cards.swipe.knownHint' : 'cards.swipe.unknownHint') });
       el.addEventListener('click', () => this.fling(swipe));
     };
     make('unknown');
@@ -804,7 +893,7 @@ export class FlashcardPanel {
     }
     const cardEl = this.cardEl;
     if (!cardEl || !cardEl.isConnected || cardEl.win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.rate(study, card.id, swipe);
+      this.answer(study, card.id, swipe);
       return;
     }
     this.leaving = true;
@@ -820,7 +909,7 @@ export class FlashcardPanel {
       }
       finished = true;
       this.leaving = false;
-      this.rate(study, card.id, swipe);
+      this.answer(study, card.id, swipe);
     };
     cardEl.addEventListener('transitionend', (event) => {
       if (event.target === cardEl && event.propertyName === 'transform') {
@@ -830,24 +919,17 @@ export class FlashcardPanel {
     window.setTimeout(finish, FLY_FALLBACK_MS);
   }
 
-  private rate(study: StudyState, cardId: string, swipe: Swipe): void {
-    // The learner may have switched notes or the card may be gone by the time the animation ends.
-    if (this.study !== study || study.queue[0] !== cardId) {
+  private answer(study: StudyState, cardId: string, swipe: Swipe): void {
+    // The learner may have left the round or the card may be gone by the time the animation ends.
+    if (this.study !== study || study.round.queue[0] !== cardId) {
       return;
     }
     this.abort?.abort();
     this.abort = null;
-    const rating = SWIPE_RATINGS[swipe];
     const active = this.el.doc.activeElement;
     const hadFocus = active === this.el.doc.body || (active instanceof HTMLElement && this.el.contains(active));
-    this.host.services.flashcards.rate(study.path, cardId, rating);
-    study.seen.add(cardId);
-    study[swipe]++;
-    study.queue.shift();
-    if (rating === 'again') {
-      // Cards the learner did not know come back at the end of this session.
-      study.queue.push(cardId);
-    }
+    // Known cards are done for this round; the others come back at the end of the queue.
+    answerCard(study.round, cardId, swipe === 'known');
     // Even when the same card comes next, it enters as a new one.
     this.shownCardId = null;
     this.renderStudyArea(hadFocus);
@@ -876,7 +958,7 @@ export class FlashcardPanel {
       next = { status: 'error', message: error instanceof LlmError ? error.message : String(error) };
     }
     // Only show the result if the learner is still on this card.
-    if (this.study !== study || study.queue[0] !== card.id || this.abort !== controller) {
+    if (this.study !== study || study.round.queue[0] !== card.id || this.abort !== controller) {
       return;
     }
     this.abort = null;
@@ -906,8 +988,16 @@ export class FlashcardPanel {
       return;
     }
     const target = event.target;
-    // Only keys pressed on the card or its buttons; the deck list below keeps its own keys.
-    if (!(target instanceof HTMLElement) || !this.studyEl?.contains(target) || target.closest('textarea, input, select, a, summary')) {
+    if (!(target instanceof HTMLElement) || !this.el.contains(target) || target.closest('textarea, input, select, a, summary')) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.backToOverview();
+      return;
+    }
+    // Only keys pressed on the card or its buttons.
+    if (!this.studyEl?.contains(target)) {
       return;
     }
     if (event.key === ' ' || event.key === 'Enter') {

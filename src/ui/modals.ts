@@ -80,3 +80,53 @@ export class ConfirmModal extends Modal {
     this.contentEl.empty();
   }
 }
+
+/** Dialog with one text field, e.g. to rename something. */
+export class TextInputModal extends Modal {
+  /**
+   * @param app - The Obsidian app.
+   * @param heading - Dialog title.
+   * @param value - Initial text.
+   * @param confirmLabel - Label of the confirming button.
+   * @param onConfirm - Receives the entered text (trimmed, not empty).
+   */
+  constructor(
+    app: App,
+    private readonly heading: string,
+    private readonly value: string,
+    private readonly confirmLabel: string,
+    private readonly onConfirm: (value: string) => void,
+  ) {
+    super(app);
+  }
+
+  /** Builds the dialog content. */
+  onOpen(): void {
+    this.titleEl.setText(this.heading);
+    this.contentEl.addClass('sa-modal');
+    const input = this.contentEl.createEl('input', { cls: 'sa-modal__input', attr: { type: 'text', 'aria-label': this.heading } });
+    input.value = this.value;
+    const submit = (): void => {
+      const value = input.value.trim();
+      if (value) {
+        this.close();
+        this.onConfirm(value);
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submit();
+      }
+    });
+    const actions = this.contentEl.createDiv({ cls: 'sa-modal__actions' });
+    button(actions, { label: t('common.cancel'), variant: 'secondary' }, () => this.close());
+    button(actions, { label: this.confirmLabel, variant: 'primary' }, submit);
+    window.setTimeout(() => input.select(), 0);
+  }
+
+  /** Clears the dialog content. */
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}

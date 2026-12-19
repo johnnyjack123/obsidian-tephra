@@ -1,6 +1,6 @@
 import { getLinkpath, type App } from 'obsidian';
 import { createAnchor } from '../core/anchor';
-import { MAX_CARDS_PER_CALL, parseCardInputs } from '../core/flashcards';
+import { MAX_CARDS_PER_CALL, MAX_SET_TITLE, MAX_SETS_PER_DECK, parseCardInputs } from '../core/flashcards';
 import { assessCumulative, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
 import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
@@ -207,10 +207,12 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     },
     {
       name: 'create_flashcards',
-      description: `Add flashcards to the deck of this chat's note, for the user to study in the flashcards tab of the sidebar. Stored outside the note; allowed in every mode. Base cards only on notes you have read (and web pages you read, if research is on), in the language of the notes. One idea per card. Use "basic" for facts, terms and definitions (short question, concise answer) and "explain" for concepts, processes and reasons the user should explain in their own words (back: a model explanation of a few sentences; points: the 2-6 key points a good explanation covers; the model checks the user's explanation against them). Questions the deck already has are skipped. At most ${MAX_CARDS_PER_CALL} cards per call.`,
+      description: `Add flashcards to a study set of this chat's note, for the user to study in the flashcards tab of the sidebar. Stored outside the note; allowed in every mode. Each set covers one topic: give a title to start a new set, or the id of an existing set (from list_flashcards) to extend it when the new cards belong to its topic. Base cards only on notes you have read (and web pages you read, if research is on), in the language of the notes. One idea per card. Use "basic" for facts, terms and definitions (short question, concise answer) and "explain" for concepts, processes and reasons the user should explain in their own words (back: a model explanation of a few sentences; points: the 2-6 key points a good explanation covers; the model checks the user's explanation against them). Questions the set already has are skipped. At most ${MAX_CARDS_PER_CALL} cards per call.`,
       parameters: {
         type: 'object',
         properties: {
+          set: { type: 'string', description: 'Id of an existing set to extend, e.g. "set-…" from list_flashcards. Leave it out to create a new set.' },
+          title: { type: 'string', description: `Title of the new set when set is left out: its topic in a few words, in the language of the notes (at most ${MAX_SET_TITLE} characters).` },
           cards: {
             type: 'array',
             items: {
@@ -233,8 +235,13 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     },
     {
       name: 'list_flashcards',
-      description: "List the flashcards in the deck of this chat's note with their study status. Use it before adding more cards to a deck that is not empty, or when the user asks about their cards.",
-      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      description: "List the study sets of this chat's note (id, title, number of cards), or with set the cards of one set. Use it before adding cards when the note has sets, to choose between extending a set and starting a new one, or when the user asks about their cards.",
+      parameters: {
+        type: 'object',
+        properties: { set: { type: 'string', description: 'Id of a set whose cards to list. Leave it out to list the sets.' } },
+        required: [],
+        additionalProperties: false,
+      },
     },
   ];
   if (options.clientWebSearch) {
@@ -327,7 +334,7 @@ export class ToolExecutor {
         case 'create_flashcards':
           return this.createFlashcards(session, call.arguments);
         case 'list_flashcards':
-          return this.listFlashcards(session);
+          return this.listFlashcards(session, call.arguments);
         case 'web_search':
           return await this.webSearch(session, call.arguments);
         case 'web_fetch':
@@ -844,39 +851,71 @@ export class ToolExecutor {
     if (cards.length === 0) {
       return fail(`No valid cards. ${errors.join('; ')}`.trim(), t('tool.cards.invalid'));
     }
-    const result = this.ctx.flashcards.add(entry.path, cards);
-    const total = this.ctx.flashcards.stats(entry.path).total;
-    const parts = [`Added ${result.added} card(s) to the deck of ${entry.handle}; it now has ${total}.`];
+    const setId = typeof args.set === 'string' && args.set.trim() ? args.set.trim() : undefined;
+    const result = this.ctx.flashcards.add(entry.path, { setId, title: typeof args.title === 'string' ? args.title : undefined }, cards);
+    if (!result.ok) {
+      const reasons = {
+        'unknown-set': 'There is no set with that id. Call list_flashcards to see the sets, or leave set out and give a title to start a new one.',
+        'missing-title': 'Give a title for the new set, or the id of an existing set to extend.',
+        'too-many-sets': `The note already has ${MAX_SETS_PER_DECK} sets. Extend an existing set instead.`,
+      } as const;
+      return fail(reasons[result.reason], t('tool.cards.invalid'));
+    }
+    const { set } = result;
+    const parts = [
+      result.created
+        ? `Created the set "${set.title}" (${set.id}) with ${result.added} card(s).`
+        : `Added ${result.added} card(s) to the set "${set.title}" (${set.id}); it now has ${set.cards.length}.`,
+    ];
     if (result.duplicates > 0) {
-      parts.push(`Skipped ${result.duplicates} card(s) whose question is already in the deck.`);
+      parts.push(`Skipped ${result.duplicates} card(s) whose question is already in the set.`);
     }
     if (result.overflow > 0) {
-      parts.push(`${result.overflow} card(s) not added: the deck is full.`);
+      parts.push(`${result.overflow} card(s) not added: the set is full.`);
     }
     if (errors.length > 0) {
       parts.push(`Ignored: ${errors.join('; ')}.`);
     }
     parts.push('The user studies them in the flashcards tab of the sidebar; do not repeat the cards in your answer.');
-    const summary = result.duplicates > 0 ? t('tool.cards.createdSkipped', { count: result.added, skipped: result.duplicates }) : t('tool.cards.created', { count: result.added });
+    const summary =
+      result.added === 0
+        ? t('tool.cards.createdSkipped', { count: 0, skipped: result.duplicates, set: set.title })
+        : result.duplicates > 0
+          ? t('tool.cards.createdSkipped', { count: result.added, skipped: result.duplicates, set: set.title })
+          : t(result.created ? 'tool.cards.createdSet' : 'tool.cards.created', { count: result.added, set: set.title });
     return { content: parts.join(' '), isError: result.added === 0, summary, icon: result.added === 0 ? 'circle-alert' : 'layers' };
   }
 
-  private listFlashcards(session: Session): ToolOutcome {
+  private listFlashcards(session: Session, args: Record<string, unknown>): ToolOutcome {
     const deck = this.ctx.flashcards.deck(session.originPath);
-    if (!deck || deck.cards.length === 0) {
-      return ok("The deck of this chat's note is empty.", t('tool.cards.listEmpty'), 'layers');
+    if (!deck || deck.sets.length === 0) {
+      return ok("This chat's note has no flashcard sets yet.", t('tool.cards.listEmpty'), 'layers');
     }
-    const now = Date.now();
-    const lines = deck.cards.slice(0, 200).map((card, index) => {
-      const status = card.review.last === null ? 'new' : card.review.due <= now ? 'due' : `next in ${Math.max(1, Math.round((card.review.due - now) / 86_400_000))} d`;
-      const history = card.review.last === null ? '' : `, reviewed ${card.review.reps}x in a row, forgotten ${card.review.lapses}x`;
-      const verdict = card.lastVerdict ? `, last check: ${card.lastVerdict}` : '';
-      return `${index + 1}. [${card.kind}] ${shorten(card.front, 160)} (${status}${history}${verdict})`;
+    const setId = typeof args.set === 'string' ? args.set.trim() : '';
+    if (!setId) {
+      const lines = deck.sets.map((set) => {
+        const favorites = set.cards.filter((card) => card.favorite).length;
+        const studied = set.studiedAt ? `, last studied ${new Date(set.studiedAt).toISOString().slice(0, 10)}` : ', not studied yet';
+        return `- ${set.id} "${set.title}": ${set.cards.length} card(s)${favorites > 0 ? `, ${favorites} marked as favorite` : ''}${studied}`;
+      });
+      return ok(
+        `Flashcard sets of this chat's note:\n${lines.join('\n')}\nCall list_flashcards with set to see the questions of a set.`,
+        t('tool.cards.list', { count: deck.sets.length }),
+        'layers',
+      );
+    }
+    const set = deck.sets.find((candidate) => candidate.id === setId);
+    if (!set) {
+      return fail('There is no set with that id. Call list_flashcards without set to see the sets.', t('tool.cards.invalid'));
+    }
+    const lines = set.cards.slice(0, 200).map((card, index) => {
+      const notes = [card.favorite ? 'favorite' : '', card.lastVerdict ? `last check: ${card.lastVerdict}` : ''].filter(Boolean).join(', ');
+      return `${index + 1}. [${card.kind}] ${shorten(card.front, 160)}${notes ? ` (${notes})` : ''}`;
     });
-    if (deck.cards.length > 200) {
-      lines.push(`… and ${deck.cards.length - 200} more.`);
+    if (set.cards.length > 200) {
+      lines.push(`… and ${set.cards.length - 200} more.`);
     }
-    return ok(`Deck of this chat's note (${deck.cards.length} cards):\n${lines.join('\n')}`, t('tool.cards.list', { count: deck.cards.length }), 'layers');
+    return ok(`Set "${set.title}" (${set.id}, ${set.cards.length} cards):\n${lines.join('\n')}`, t('tool.cards.listSet', { set: set.title, count: set.cards.length }), 'layers');
   }
 
   private webOff(session: Session): ToolOutcome | null {

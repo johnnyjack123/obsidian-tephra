@@ -2044,6 +2044,11 @@ body.is-mobile .sa-context__text {
 }
 
 .sa-prompt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1-5);
+  /* Obsidian gives buttons a fixed height; a label on two lines must make the chip taller. */
+  height: auto;
   min-height: var(--sa-hit-small);
   padding: var(--sa-space-1) var(--sa-space-3);
   border: var(--sa-border);
@@ -2059,6 +2064,12 @@ body.is-mobile .sa-context__text {
   transition:
     background-color var(--sa-duration-in) var(--sa-ease),
     border-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-prompt-chip__icon {
+  flex-shrink: 0;
+  color: var(--sa-agent);
+  --icon-size: var(--sa-icon-xs);
 }
 
 .sa-prompt-chip:hover {
@@ -2877,9 +2888,16 @@ body.is-mobile .sa-context__text {
 }
 
 .sa-card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   border: var(--sa-border);
   border-radius: var(--sa-radius-m);
   background: var(--sa-surface-raised);
+}
+
+.sa-card-row__star {
+  margin: var(--sa-space-1);
 }
 
 .sa-card-row__summary {
@@ -3251,7 +3269,7 @@ body.is-mobile .sa-context__text {
   --icon-size: var(--sa-icon-xs);
 }
 
-.sa-swipe-btn__delay {
+.sa-swipe-btn__hint {
   color: var(--sa-text-muted);
   font-size: var(--sa-font-xs);
   font-variant-numeric: tabular-nums;
@@ -3304,7 +3322,7 @@ body.is-mobile .sa-context__text {
   text-align: center;
 }
 
-/* Shown when no card is due. */
+/* End of a round, when every card is known. */
 .sa-study__caught-up {
   display: flex;
   flex-direction: column;
@@ -3322,40 +3340,6 @@ body.is-mobile .sa-context__text {
   display: flex;
   flex-direction: column;
   gap: var(--sa-space-2);
-}
-
-/* The whole deck, below the card. */
-.sa-cards__all > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--sa-space-1-5);
-  min-height: var(--sa-hit-small);
-  padding: 0 var(--sa-space-1);
-  border-radius: var(--sa-radius-s);
-  color: var(--sa-text-muted);
-  font-size: var(--sa-font-xs);
-  font-weight: var(--sa-weight-strong);
-  cursor: pointer;
-  list-style: none;
-  --icon-size: var(--sa-icon-xs);
-}
-
-.sa-cards__all > summary::-webkit-details-marker {
-  display: none;
-}
-
-.sa-cards__all > summary:hover {
-  background: var(--sa-surface-hover);
-  color: var(--sa-text);
-}
-
-.sa-cards__all > summary:focus-visible {
-  outline: none;
-  box-shadow: var(--sa-focus-ring);
-}
-
-.sa-cards__all[open] > summary {
-  margin-bottom: var(--sa-space-2);
 }
 
 .sa-study__hint {
@@ -3457,6 +3441,160 @@ body.is-mobile .sa-context__text {
 }
 
 /* Narrow sidebars: four tabs only fit as icons, except the selected one. */
+/* Study sets in the overview */
+.sa-sets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-2);
+}
+
+.sa-set {
+  border: var(--sa-border);
+  border-radius: var(--sa-radius-m);
+  background: var(--sa-surface-raised);
+  box-shadow: var(--sa-elevation);
+}
+
+.sa-set--favorites {
+  background: var(--sa-surface-sunken);
+  box-shadow: none;
+}
+
+.sa-set__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sa-space-hair);
+  min-width: 0;
+  padding-inline-end: var(--sa-space-1);
+}
+
+/* The whole row starts a round; the buttons on its right do the rest. */
+.sa-set__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--sa-space-2);
+  height: auto;
+  min-height: var(--sa-hit);
+  padding: var(--sa-space-2) var(--sa-space-3);
+  border: none;
+  border-radius: var(--sa-radius-m);
+  background: transparent;
+  box-shadow: none;
+  color: var(--sa-text);
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+  transition: background-color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-set__main:hover {
+  background: var(--sa-surface-hover);
+}
+
+.sa-set__main:focus-visible {
+  outline: none;
+  box-shadow: var(--sa-focus-ring);
+}
+
+.sa-set__icon {
+  flex-shrink: 0;
+  margin-top: var(--sa-space-hair);
+  color: var(--sa-agent);
+}
+
+.sa-set--favorites .sa-set__icon {
+  color: var(--sa-warning-fg);
+}
+
+.sa-set__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-hair);
+  min-width: 0;
+}
+
+.sa-set__title {
+  font-size: var(--sa-font-s);
+  font-weight: var(--sa-weight-strong);
+  line-height: var(--sa-line-tight);
+  overflow-wrap: anywhere;
+}
+
+.sa-set__meta {
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sa-set__controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--sa-space-hair);
+}
+
+.sa-set__cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sa-space-1-5);
+  padding: var(--sa-space-2);
+  border-top: var(--sa-border);
+}
+
+/* Favorite star: filled when set, so the state does not rest on color alone. */
+.sa-star.is-active {
+  color: var(--sa-warning-fg);
+}
+
+.sa-star.is-active svg {
+  fill: currentColor;
+}
+
+/* Bar above a running round */
+.sa-study__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sa-space-2);
+  min-width: 0;
+}
+
+.sa-study__title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sa-space-1-5);
+}
+
+.sa-study__set {
+  min-width: 0;
+  font-size: var(--sa-font-s);
+  font-weight: var(--sa-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.sa-flip__star {
+  margin-inline-start: auto;
+}
+
+.sa-study__done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sa-space-2);
+  margin-top: var(--sa-space-2);
+}
+
+/* Text field of the rename dialog */
+.sa-modal__input {
+  width: 100%;
+}
+
 @container (max-width: 360px) {
   .sa-tab:not(.is-selected) .sa-tab__label {
     display: none;
@@ -3466,6 +3604,7 @@ body.is-mobile .sa-context__text {
 @media (prefers-reduced-motion: reduce) {
   .sa-study__progress-fill,
   .sa-card-row__summary,
+  .sa-set__main,
   .sa-swipe-btn,
   .sa-flip__card,
   .sa-flip__inner {

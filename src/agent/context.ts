@@ -67,7 +67,7 @@ const MAX_LISTED_SECTIONS = 6;
  * @param settings - Current settings.
  * @param web - Web research state.
  * @param env - Date, time, language and the answering model.
- * @param cards - Size of the flashcard deck of the session's note.
+ * @param cards - Number of flashcard sets and cards of the session's note.
  * @returns The context block and the attached notes.
  */
 export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState, env: TurnEnvironment, cards?: DeckStats): Promise<TurnContext> {
@@ -144,8 +144,8 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   if (modelLine) {
     lines.push(modelLine);
   }
-  if (cards && cards.total > 0) {
-    lines.push(`Flashcards of this note: ${cards.total} (${cards.due} due)`);
+  if (cards && cards.sets > 0) {
+    lines.push(`Flashcard sets of this note: ${cards.sets} (${cards.cards} cards)`);
   }
   lines.push('Shared notes:');
   const infoFor = new Map(infos.map((info) => [info.entry.path, info]));

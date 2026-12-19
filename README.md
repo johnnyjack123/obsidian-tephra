@@ -50,18 +50,21 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
   - Von Hand geht es mit `/compact`.
-- **Lernkarten** (Tab „Lernkarten“ oder `/cards`): Bitte den Agenten, aus der Notiz Lernkarten zu machen. Er legt sie mit einem eigenen Werkzeug an, in jedem Modus, denn die Notiz bleibt unverändert.
-  - **Lernen wie mit Karteikarten:** Im Tab liegt oben die nächste fällige Karte. Ein Klick oder Tipp dreht sie animiert um.
+- **Lernkarten in Lernsets** (Tab „Lernkarten“ oder `/cards`): Bitte den Agenten, aus der Notiz Lernkarten zu machen. Er legt sie mit einem eigenen Werkzeug an, in jedem Modus, denn die Notiz bleibt unverändert.
+  - **Lernsets:** Der Agent fasst Karten zu einem Thema in einem Set zusammen. Für ein anderes Thema legt er ein neues Set an, sonst erweitert er ein bestehendes. Doppelte Fragen innerhalb eines Sets legt er nicht an.
+  - **Übersicht:** Der Tab zeigt die Sets einer Notiz mit Kartenzahl und dem Datum der letzten Runde. Über das Menü eines Sets lässt du es vom Agenten erweitern, benennst es um oder löschst es. Die Karten eines Sets kannst du dort aufklappen und einzeln ansehen oder löschen.
+  - **Lernrunde:** Ein Klick auf ein Set startet eine Runde. Ein Klick oder Tipp dreht die Karte animiert um.
     - Dann wischst du sie mit Maus, Finger oder Stift nach rechts, wenn du es wusstest, oder nach links, wenn nicht.
-    - Dasselbe geht mit den Knöpfen unter der Karte oder mit der Tastatur: Leertaste dreht um, ← und → bewerten.
-    - Darunter steht die Liste aller Karten.
+    - Dasselbe geht mit den Knöpfen unter der Karte oder mit der Tastatur: Leertaste dreht um, ← und → bewerten, Esc führt zurück zur Übersicht.
+    - „Gewusst“ hakt die Karte für diese Runde ab. „Nicht gewusst“ legt sie ans Ende der Reihe, bis du jede Karte gewusst hast.
+    - Danach kannst du die Runde wiederholen oder zur Übersicht zurückgehen.
+  - **Favoriten:** Mit dem Stern auf der Karte oder in der Kartenliste markierst du Karten. Lernen kannst du dann nur die Favoriten eines Sets oder alle Favoriten der Notiz.
   - **Abfragekarten** für Fakten und Begriffe: Frage lesen, umdrehen, wischen.
   - **Erklärkarten** für Konzepte und Zusammenhänge: Du erklärst den Sachverhalt unter der Karte in eigenen Worten.
     - Das Modell des Chats prüft die Erklärung gegen Musterlösung und Kernpunkte. Es sagt, was stimmt, was fehlt, was nicht stimmt, und gibt einen Tipp.
     - Danach dreht sich die Karte zur Musterlösung um, und der Knopf, der zur Prüfung passt, ist markiert.
     - Gesendet werden nur die Karte und deine Erklärung, nicht die Notiz.
-  - **Wiederholung nach Abständen:** „Gewusst“ schiebt die Karte je nach Lernstand um Tage oder Wochen hinaus. „Nicht gewusst“ holt sie nach 10 Minuten zurück und legt sie ans Ende der aktuellen Runde. Ist nichts fällig, kannst du alle Karten in einer Übungsrunde durchgehen.
-  - **Gespeichert zur Notiz:** Jede Notiz hat ihren eigenen Stapel. Er liegt im Plugin-Ordner, nicht in der Datei, zieht beim Umbenennen mit und bleibt auch ohne Chat erhalten. Doppelte Fragen legt der Agent nicht an.
+  - **Gespeichert zur Notiz:** Die Sets einer Notiz liegen im Plugin-Ordner, nicht in der Datei, ziehen beim Umbenennen mit und bleiben auch ohne Chat erhalten. Karten aus früheren Versionen landen in einem Set mit dem Namen der Notiz.
 - **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
 - **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile (Endpunkte) sind möglich.
 - **Modellauswahl im Chat:** Die Modell-Pill im Eingabefeld (oder `/model`) öffnet eine Suche über alle Modelle des Endpunkts. Bei OpenRouter sind das mehrere Hundert, jeweils mit Kontextgröße und Preis pro 1 Mio. Tokens.
@@ -159,7 +162,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 
 Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
 
-Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit Karten und Lernstand. Wird die Notiz gelöscht, legt das Plugin ihren Stapel 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind Karten und Lernstand wieder da. Danach wird der Stapel gelöscht.
+Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
 
 Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/scoped-agent/agent-urls.json` (höchstens 5.000).
 

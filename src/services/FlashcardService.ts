@@ -4,10 +4,12 @@ import {
   addCards,
   buildCheckRequest,
   CHECK_SYSTEM_PROMPT,
+  cleanSetTitle,
   createDeck,
+  createSet,
   deckStats,
+  findCard,
   migrateDeck,
-  nextReview,
   shouldPurge,
   parseCheck,
   type CardInput,
@@ -15,7 +17,7 @@ import {
   type DeckStats,
   type ExplanationCheck,
   type Flashcard,
-  type Rating,
+  type FlashcardSet,
   type Verdict,
 } from '../core/flashcards';
 import { newId } from '../core/session';
@@ -24,6 +26,11 @@ import { LlmError, type StreamSink } from '../llm/types';
 import type { Session } from '../types';
 
 const SAVE_DELAY_MS = 800;
+
+/** Outcome of {@link FlashcardService.add}. */
+export type AddCardsResult =
+  | { ok: true; set: FlashcardSet; created: boolean; added: number; duplicates: number; overflow: number }
+  | { ok: false; reason: 'unknown-set' | 'missing-title' | 'too-many-sets' };
 
 /** Keeps streaming on for the check (no timeouts on slow local models) without showing the JSON. */
 const SILENT_SINK: StreamSink = { text: () => undefined, thinking: () => undefined, tool: () => undefined, research: () => undefined };
@@ -78,7 +85,12 @@ export class FlashcardService extends Events {
         continue;
       }
       try {
-        const deck = migrateDeck(JSON.parse(await this.adapter.read(file)));
+        const raw = JSON.parse(await this.adapter.read(file)) as unknown;
+        const deck = migrateDeck(raw);
+        if (deck && (raw as { schema?: unknown }).schema !== deck.schema) {
+          // Written again in the current format, so older files are converted once.
+          this.scheduleSave(deck);
+        }
         if (deck && deck.orphanedAt !== undefined) {
           this.orphans.set(deck.id, deck);
         } else if (deck) {
@@ -103,6 +115,17 @@ export class FlashcardService extends Events {
   }
 
   /**
+   * Returns one set of a note.
+   *
+   * @param path - Note path.
+   * @param setId - Set id.
+   * @returns The set, or `undefined`.
+   */
+  set(path: string, setId: string): FlashcardSet | undefined {
+    return this.decks.get(path)?.sets.find((set) => set.id === setId);
+  }
+
+  /**
    * Finds a card.
    *
    * @param path - Note path.
@@ -110,53 +133,78 @@ export class FlashcardService extends Events {
    * @returns The card, or `undefined`.
    */
   card(path: string, id: string): Flashcard | undefined {
-    return this.decks.get(path)?.cards.find((card) => card.id === id);
+    const deck = this.decks.get(path);
+    return deck ? findCard(deck, id)?.card : undefined;
   }
 
   /**
-   * Counts the cards of a note.
+   * Counts the sets and cards of a note.
    *
    * @param path - Note path.
-   * @param now - Current time.
    * @returns Totals.
    */
-  stats(path: string, now = Date.now()): DeckStats {
-    return deckStats(this.deck(path), now);
+  stats(path: string): DeckStats {
+    return deckStats(this.deck(path));
   }
 
   /**
-   * Adds cards to a note's deck, creating the deck if needed.
+   * Adds cards to an existing set of a note, or to a new set.
    *
    * @param path - Note path.
+   * @param target - `setId` of the set to extend, or `title` of a new set.
    * @param inputs - Cards from the agent.
-   * @returns How many were added and skipped.
+   * @returns The set and how many cards were added and skipped, or why nothing was added.
    */
-  add(path: string, inputs: CardInput[]): { added: number; duplicates: number; overflow: number } {
+  add(path: string, target: { setId?: string; title?: string }, inputs: CardInput[]): AddCardsResult {
     const now = Date.now();
     const deck = this.decks.get(path) ?? createDeck(newId('deck'), path, now);
-    const result = addCards(deck, inputs, now, () => newId('card'));
+    let set: FlashcardSet | null | undefined;
+    let created = false;
+    if (target.setId) {
+      set = deck.sets.find((candidate) => candidate.id === target.setId);
+      if (!set) {
+        return { ok: false, reason: 'unknown-set' };
+      }
+    } else {
+      const title = cleanSetTitle(target.title);
+      if (!title) {
+        return { ok: false, reason: 'missing-title' };
+      }
+      set = createSet(deck, newId('set'), title, now);
+      if (!set) {
+        return { ok: false, reason: 'too-many-sets' };
+      }
+      created = true;
+    }
+    const result = addCards(set, inputs, now, () => newId('card'));
+    if (result.added.length === 0 && created) {
+      // Nothing to show for: do not keep an empty set.
+      deck.sets = deck.sets.filter((candidate) => candidate !== set);
+    }
     if (result.added.length > 0) {
+      deck.updatedAt = now;
       this.decks.set(path, deck);
       this.changed(deck);
     }
-    return { added: result.added.length, duplicates: result.duplicates, overflow: result.overflow };
+    return { ok: true, set, created: created && result.added.length > 0, added: result.added.length, duplicates: result.duplicates, overflow: result.overflow };
   }
 
   /**
-   * Records a review.
+   * Marks a card as favorite or removes the mark.
    *
    * @param path - Note path.
    * @param id - Card id.
-   * @param rating - How well the learner knew the card.
+   * @returns The new state, or `null` if the card does not exist.
    */
-  rate(path: string, id: string, rating: Rating): void {
+  toggleFavorite(path: string, id: string): boolean | null {
     const deck = this.decks.get(path);
-    const card = deck?.cards.find((c) => c.id === id);
-    if (!deck || !card) {
-      return;
+    const found = deck ? findCard(deck, id) : null;
+    if (!deck || !found) {
+      return null;
     }
-    card.review = nextReview(card.review, rating, Date.now());
+    found.card.favorite = !found.card.favorite;
     this.changed(deck);
+    return found.card.favorite;
   }
 
   /**
@@ -168,48 +216,88 @@ export class FlashcardService extends Events {
    */
   setVerdict(path: string, id: string, verdict: Verdict | null): void {
     const deck = this.decks.get(path);
-    const card = deck?.cards.find((c) => c.id === id);
-    if (deck && card && verdict) {
-      card.lastVerdict = verdict;
+    const found = deck ? findCard(deck, id) : null;
+    if (deck && found && verdict) {
+      found.card.lastVerdict = verdict;
       this.changed(deck);
     }
   }
 
   /**
-   * Deletes one card.
+   * Records that a study round was finished.
+   *
+   * @param path - Note path.
+   * @param setId - The studied set, or `null` for a round over all sets (favorites).
+   */
+  markStudied(path: string, setId: string | null): void {
+    const deck = this.decks.get(path);
+    if (!deck) {
+      return;
+    }
+    const now = Date.now();
+    for (const set of deck.sets) {
+      if (setId === null || set.id === setId) {
+        set.studiedAt = now;
+      }
+    }
+    this.changed(deck);
+  }
+
+  /**
+   * Renames a set.
+   *
+   * @param path - Note path.
+   * @param setId - Set id.
+   * @param title - New title; ignored if empty after cleaning.
+   */
+  renameSet(path: string, setId: string, title: string): void {
+    const deck = this.decks.get(path);
+    const set = deck?.sets.find((candidate) => candidate.id === setId);
+    const clean = cleanSetTitle(title);
+    if (deck && set && clean) {
+      set.title = clean;
+      set.updatedAt = Date.now();
+      this.changed(deck);
+    }
+  }
+
+  /**
+   * Deletes one card. A set without cards is removed, and a note without sets loses its deck file.
    *
    * @param path - Note path.
    * @param id - Card id.
    */
   remove(path: string, id: string): void {
     const deck = this.decks.get(path);
-    if (!deck) {
+    const found = deck ? findCard(deck, id) : null;
+    if (!deck || !found) {
       return;
     }
-    deck.cards = deck.cards.filter((card) => card.id !== id);
-    if (deck.cards.length === 0) {
-      void this.deleteDeck(path);
+    found.set.cards = found.set.cards.filter((card) => card.id !== id);
+    if (found.set.cards.length === 0) {
+      this.deleteSet(path, found.set.id);
     } else {
       this.changed(deck);
     }
   }
 
   /**
-   * Makes every card of a note new again.
+   * Deletes a set and its cards.
    *
    * @param path - Note path.
+   * @param setId - Set id.
    */
-  resetProgress(path: string): void {
+  deleteSet(path: string, setId: string): void {
     const deck = this.decks.get(path);
     if (!deck) {
       return;
     }
-    const now = Date.now();
-    for (const card of deck.cards) {
-      card.review = { due: now, interval: 0, ease: 2.5, reps: 0, lapses: 0, last: null };
-      card.lastVerdict = null;
+    deck.sets = deck.sets.filter((set) => set.id !== setId);
+    if (deck.sets.length === 0) {
+      void this.deleteDeck(path);
+    } else {
+      this.changed(deck);
     }
-    this.changed(deck);
   }
 
   /**

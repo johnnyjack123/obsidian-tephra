@@ -1,7 +1,7 @@
 /**
  * Integration test harness: the real tool executor, note access, annotation
  * service, session manager and URL registry on an in-memory vault. Only the
- * web, the cursor and flashcards are stubbed.
+ * web and the cursor are stubbed; flashcards are kept in memory.
  */
 // The mock itself, so the constructors type-check; at runtime "obsidian" resolves to the same module.
 import { TFile, TFolder, type TAbstractFile } from './obsidian-mock';
@@ -9,6 +9,7 @@ import { ToolExecutor } from '../../src/agent/tools';
 import { grantAccess } from '../../src/core/session';
 import { AgentUrlRegistry } from '../../src/services/AgentUrlRegistry';
 import { AnnotationService } from '../../src/services/AnnotationService';
+import { FlashcardService } from '../../src/services/FlashcardService';
 import { NoteAccess } from '../../src/services/NoteAccess';
 import { SessionManager } from '../../src/services/SessionManager';
 import { DEFAULT_SETTINGS, type ScopedAgentSettings } from '../../src/settings';
@@ -178,6 +179,7 @@ export interface Harness {
   sessions: SessionManager;
   annotations: AnnotationService;
   agentUrls: AgentUrlRegistry;
+  flashcards: FlashcardService;
   executor: ToolExecutor;
   session: Session;
   settings: ScopedAgentSettings;
@@ -216,6 +218,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
   const agentUrls = new AgentUrlRegistry(vault.adapter as never, 'plugin');
   notes.onWrite((write) => agentUrls.recordWrite(write));
   const annotations = new AnnotationService(sessions, notes, () => settings);
+  const flashcards = new FlashcardService(vault.adapter as never, 'plugin', () => ({ ok: false, message: 'none' }) as never);
   const origin = Object.keys(options.notes)[0];
   const session = sessions.create(origin, options.mode, null, options.web ?? false);
   grantAccess(session, origin, 'origin');
@@ -230,6 +233,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
     sessions,
     annotations,
     agentUrls,
+    flashcards,
     session,
     settings,
     consents,
@@ -253,7 +257,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
         return { url, title: 'page', text: 'ok', totalChars: 2 };
       },
     } as never,
-    flashcards: { add: () => ({ added: 0, duplicates: 0, overflow: 0 }), stats: () => ({ total: 0, due: 0, fresh: 0 }), deck: () => null } as never,
+    flashcards,
     settings: () => settings,
     agentUrls,
     askConsent: async (_session, card) => {
