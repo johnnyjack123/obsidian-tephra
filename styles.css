@@ -2857,6 +2857,14 @@ body.is-mobile .tephra-context__text {
   color: var(--tephra-warning-fg);
 }
 
+/* Obsidian before 1.13 shows no slider value; the settings add one (showSliderValues). */
+.tephra-settings .tephra-slider-value {
+  margin-inline-start: var(--tephra-space-2);
+  color: var(--tephra-text-muted);
+  font-size: var(--tephra-font-s);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The instructions field spans the full width below its label. */
 .tephra-settings .tephra-setting-instructions {
   flex-wrap: wrap;

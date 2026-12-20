@@ -1,4 +1,4 @@
-import { Notice, PluginSettingTab, SecretComponent, Setting, type App, type Plugin } from 'obsidian';
+import { Notice, PluginSettingTab, requireApiVersion, SecretComponent, Setting, type App, type ButtonComponent, type Plugin } from 'obsidian';
 import { detectContextWindow } from '../agent/AgentRunner';
 import { connectedNotes, filterConnectedNotes, type ConnectedNote } from '../core/connectedNotes';
 import { newId } from '../core/session';
@@ -37,6 +37,34 @@ const EFFORT_KEYS: Record<EffortSetting, MessageKey> = {
   xhigh: 'effort.xhigh',
   max: 'effort.max',
 };
+
+/**
+ * Styles a button the way the deprecated `setWarning()` did: as a destructive
+ * call to action from Obsidian 1.13 on, with the `mod-warning` class before.
+ */
+function warningButton(button: ButtonComponent): ButtonComponent {
+  if (requireApiVersion('1.13.0')) {
+    return button.setDestructive().setCta();
+  }
+  button.buttonEl.addClass('mod-warning');
+  return button;
+}
+
+/**
+ * Shows each slider's value beside it on Obsidian before 1.13, as the
+ * deprecated `setDynamicTooltip()` did on hover; from 1.13 on Obsidian shows
+ * the value itself.
+ */
+function showSliderValues(containerEl: HTMLElement): void {
+  if (requireApiVersion('1.13.0')) {
+    return;
+  }
+  containerEl.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((input) => {
+    const label = createSpan({ cls: 'tephra-slider-value', text: input.value });
+    input.after(label);
+    input.addEventListener('input', () => label.setText(input.value));
+  });
+}
 
 /** The plugin's settings tab. */
 export class TephraSettingTab extends PluginSettingTab {
@@ -143,7 +171,6 @@ export class TephraSettingTab extends PluginSettingTab {
         slider
           .setLimits(1, 40, 1)
           .setValue(settings.maxSteps)
-          .setDynamicTooltip()
           .onChange(async (value) => {
             settings.maxSteps = value;
             await save();
@@ -208,7 +235,6 @@ export class TephraSettingTab extends PluginSettingTab {
         slider
           .setLimits(50, 95, 5)
           .setValue(settings.compactAt)
-          .setDynamicTooltip()
           .onChange(async (value) => {
             settings.compactAt = value;
             await save();
@@ -226,7 +252,6 @@ export class TephraSettingTab extends PluginSettingTab {
         slider
           .setLimits(5, 100, 5)
           .setValue(Math.round(settings.guard.maxDeletionRatio * 100))
-          .setDynamicTooltip()
           .onChange(async (value) => {
             settings.guard.maxDeletionRatio = value / 100;
             await save();
@@ -275,7 +300,6 @@ export class TephraSettingTab extends PluginSettingTab {
       slider
         .setLimits(10, 600, 10)
         .setValue(settings.pingSeconds)
-        .setDynamicTooltip()
         .onChange(async (value) => {
           settings.pingSeconds = value;
           await save();
@@ -326,9 +350,8 @@ export class TephraSettingTab extends PluginSettingTab {
       .setName(t('settings.deleteAll'))
       .setDesc(t('settings.deleteAll.description'))
       .addButton((buttonComponent) =>
-        buttonComponent
+        warningButton(buttonComponent)
           .setButtonText(t('settings.deleteAll.button'))
-          .setWarning()
           .onClick(() => {
             new ConfirmModal(this.app, t('settings.deleteAll.confirmTitle'), t('settings.deleteAll.confirmText'), t('settings.deleteAll.button'), () => {
               void (async () => {
@@ -342,6 +365,7 @@ export class TephraSettingTab extends PluginSettingTab {
             }).open();
           }),
       );
+    showSliderValues(containerEl);
   }
 
   /** Lists the notes that have a chat or are shared in one; a click opens the note. */
@@ -471,7 +495,6 @@ export class TephraSettingTab extends PluginSettingTab {
       slider
         .setLimits(1, 10, 1)
         .setValue(web.maxResults)
-        .setDynamicTooltip()
         .onChange(async (value) => {
           web.maxResults = value;
           await save();
@@ -518,9 +541,8 @@ export class TephraSettingTab extends PluginSettingTab {
         .setDesc(t('settings.profile.unapproved', { url: profile.baseUrl || '—' }))
         .setClass('mod-warning')
         .addButton((buttonComponent) =>
-          buttonComponent
+          warningButton(buttonComponent)
             .setButtonText(t('settings.profile.approve'))
-            .setWarning()
             .onClick(() => {
               this.services.endpoints.approve(profile);
               this.display();
@@ -727,9 +749,8 @@ export class TephraSettingTab extends PluginSettingTab {
     );
     if (settings.profiles.length > 1) {
       actions.addButton((buttonComponent) =>
-        buttonComponent
+        warningButton(buttonComponent)
           .setButtonText(t('settings.profile.delete'))
-          .setWarning()
           .onClick(async () => {
             settings.profiles = settings.profiles.filter((p) => p.id !== profile.id);
             if (settings.defaultProfileId === profile.id) {
