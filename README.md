@@ -1,5 +1,7 @@
 # Tephra
 
+> **tephra** */ˈtɛf.rə/*: the fragments a volcano throws out. Obsidian is volcanic glass, and Tephra only ever gets the fragments of your vault that you hand it.
+
 An AI agent for the Obsidian sidebar that **only sees the notes you share with it**. It reads, comments, suggests edits or edits directly, and everything it does stays visible in the note and can be undone.
 
 Use a local model (llama.cpp, LM Studio, Ollama, …) or a cloud provider (Anthropic, OpenRouter or any OpenAI-compatible API). The interface is available in English and German.
@@ -74,6 +76,10 @@ npm test        # unit and integration tests
 ```
 
 A detailed guide in German, with the full security model and where the plugin stores its data, is in [docs/guide.de.md](docs/guide.de.md).
+
+## Built with AI
+
+Tephra was coded entirely with AI: the code, the tests and the documentation were written by Claude (Anthropic). A human set the direction, decided what to build and tested the plugin in Obsidian.
 
 ## License
 
