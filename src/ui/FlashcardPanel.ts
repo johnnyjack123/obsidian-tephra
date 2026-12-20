@@ -2,12 +2,15 @@ import { Component, Menu, Platform } from 'obsidian';
 import {
   addToRound,
   answerCard,
+  calendarDaysAgo,
+  favoriteCards,
   pruneRound,
   startRound,
   studyCards,
   suggestedAnswer,
   type Deck,
   type ExplanationCheck,
+  type FavoriteCard,
   type Flashcard,
   type FlashcardSet,
   type StudyRound,
@@ -16,7 +19,7 @@ import {
 } from '../core/flashcards';
 import { splitModelName } from '../core/models';
 import { shorten } from '../core/text';
-import { formatNumber, locale, t, type MessageKey } from '../i18n';
+import { formatNumber, locale, t, tCount, type MessageKey } from '../i18n';
 import { isAbortError, LlmError } from '../llm/types';
 import type { PluginServices } from '../services/PluginServices';
 import type { Session } from '../types';
@@ -76,6 +79,8 @@ const FLY_FALLBACK_MS = 700;
 const VERDICT_LABELS: Record<Verdict, MessageKey> = { correct: 'cards.verdict.correct', partial: 'cards.verdict.partial', incorrect: 'cards.verdict.incorrect' };
 const VERDICT_BADGES: Record<Verdict, string> = { correct: 'success', partial: 'warning', incorrect: 'danger' };
 
+/** Key of the favorites' card list among the open lists (set ids start with `set-`). */
+const FAVORITES_LIST = 'favorites';
 let faceIds = 0;
 
 /** Whether a pointer or key event started on something that handles it itself. */
@@ -240,7 +245,7 @@ export class FlashcardPanel {
   private renderOverview(root: HTMLElement, path: string, deck: Deck): void {
     const stats = this.host.services.flashcards.stats(path);
     const summary = root.createDiv({ cls: 'sa-cards__summary' });
-    summary.createDiv({ cls: 'sa-cards__counts', text: t('cards.summary', { sets: formatNumber(stats.sets), cards: formatNumber(stats.cards) }) });
+    summary.createDiv({ cls: 'sa-cards__counts', text: `${tCount('cards.count.sets', stats.sets)} · ${tCount('cards.count.cards', stats.cards)}` });
     const actions = summary.createDiv({ cls: 'sa-cards__head-actions' });
     button(actions, { icon: 'sparkles', label: t('cards.more'), ariaLabel: t('cards.moreAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.host.askAgent(t('cards.prompt.newSet')));
     const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: t('cards.menu'), title: t('cards.menu'), variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
@@ -249,59 +254,62 @@ export class FlashcardPanel {
 
     this.listChild = this.freshChild(this.listChild);
     const list = root.createDiv({ cls: 'sa-sets', attr: { role: 'list' } });
-    if (stats.favorites > 0) {
-      const row = list.createDiv({ cls: 'sa-set sa-set--favorites', attr: { role: 'listitem' } });
-      const head = row.createDiv({ cls: 'sa-set__head' });
-      const main = head.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': t('cards.set.study', { set: t('cards.favorites.title') }) } });
-      icon(main, 'star', 'sa-set__icon');
-      const text = main.createDiv({ cls: 'sa-set__text' });
-      text.createDiv({ cls: 'sa-set__title', text: t('cards.favorites.title') });
-      text.createDiv({ cls: 'sa-set__meta', text: t('cards.favorites.meta', { count: formatNumber(stats.favorites) }) });
-      main.addEventListener('click', () => this.startStudy(path, { setId: null, favoritesOnly: true }));
+    const favorites = favoriteCards(deck);
+    if (favorites.length > 0) {
+      this.renderFavoritesCard(list, path, favorites);
     }
     for (const set of deck.sets) {
-      this.renderSetRow(list, path, set);
+      this.renderSetCard(list, path, set);
     }
   }
 
-  private renderSetRow(list: HTMLElement, path: string, set: FlashcardSet): void {
-    const row = list.createDiv({ cls: 'sa-set', attr: { role: 'listitem' } });
-    const head = row.createDiv({ cls: 'sa-set__head' });
-    const main = head.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': t('cards.set.study', { set: set.title }) } });
-    icon(main, 'layers', 'sa-set__icon');
-    const text = main.createDiv({ cls: 'sa-set__text' });
-    text.createDiv({ cls: 'sa-set__title', text: set.title });
-    const favorites = set.cards.filter((card) => card.favorite).length;
-    const meta = [t('cards.set.cards', { count: formatNumber(set.cards.length) })];
-    if (favorites > 0) {
-      meta.push(t('cards.set.favorites', { count: formatNumber(favorites) }));
-    }
-    meta.push(set.studiedAt ? t('cards.set.studied', { date: new Date(set.studiedAt).toLocaleDateString(locale(), { dateStyle: 'medium' }) }) : t('cards.set.never'));
-    text.createDiv({ cls: 'sa-set__meta', text: meta.join(' · ') });
-    main.addEventListener('click', () => this.startStudy(path, { setId: set.id, favoritesOnly: false }));
+  /**
+   * Frame shared by the cards of the overview: the upper part starts a round,
+   * the footer below holds the same controls in the same place on every card.
+   */
+  private setFrame(list: HTMLElement, frame: { title: string; stats: string; icon: string; studyLabel: string; favorites?: boolean; onStudy: () => void }): HTMLElement {
+    const row = list.createDiv({ cls: `sa-set${frame.favorites ? ' sa-set--favorites' : ''}`, attr: { role: 'listitem' } });
+    const main = row.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': frame.studyLabel, title: frame.studyLabel } });
+    icon(main.createSpan({ cls: 'sa-set__tile' }), frame.icon);
+    const text = main.createSpan({ cls: 'sa-set__text' });
+    text.createSpan({ cls: 'sa-set__title', text: frame.title });
+    text.createSpan({ cls: 'sa-set__stats', text: frame.stats });
+    icon(main.createSpan({ cls: 'sa-set__go' }), 'play');
+    main.addEventListener('click', frame.onStudy);
+    return row;
+  }
 
-    const controls = head.createDiv({ cls: 'sa-set__controls' });
+  private renderSetCard(list: HTMLElement, path: string, set: FlashcardSet): void {
+    const favorites = set.cards.filter((card) => card.favorite).length;
+    const stats = [tCount('cards.count.cards', set.cards.length)];
+    if (favorites > 0) {
+      stats.push(tCount('cards.count.favorites', favorites));
+    }
+    const row = this.setFrame(list, {
+      title: set.title,
+      stats: stats.join(' · '),
+      icon: 'layers',
+      studyLabel: t('cards.set.study', { set: set.title }),
+      onStudy: () => this.startStudy(path, { setId: set.id, favoritesOnly: false }),
+    });
+    const footer = row.createDiv({ cls: 'sa-set__footer' });
+    const when = footer.createDiv({ cls: 'sa-set__when' });
+    icon(when, 'history');
+    when.createSpan({ text: this.studiedText(set.studiedAt) });
+    const actions = footer.createDiv({ cls: 'sa-set__actions' });
     if (favorites > 0) {
       const label = t('cards.set.favoritesOnly', { set: set.title });
-      button(controls, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: 'sa-btn--small' }, () => this.startStudy(path, { setId: set.id, favoritesOnly: true }));
+      // Only the star, so the footer stays one line in a narrow sidebar; the tooltip and the label say what it does.
+      button(actions, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: 'sa-btn--small sa-set__favorites' }, () =>
+        this.startStudy(path, { setId: set.id, favoritesOnly: true }),
+      );
     }
-    const open = this.openSets.has(set.id);
-    const showLabel = t('cards.set.showCards', { set: set.title });
-    const toggle = button(controls, { icon: open ? 'chevron-up' : 'list', ariaLabel: showLabel, title: showLabel, variant: 'ghost', cls: 'sa-btn--small' }, () => {
-      if (this.openSets.has(set.id)) {
-        this.openSets.delete(set.id);
-      } else {
-        this.openSets.add(set.id);
-      }
-      this.render();
-    });
-    toggle.setAttr('aria-expanded', String(open));
+    this.cardsToggle(actions, set.id, t('cards.set.showCards', { set: set.title }));
     const menuLabel = t('cards.set.menu', { set: set.title });
-    const menuButton = button(controls, { icon: 'ellipsis', ariaLabel: menuLabel, title: menuLabel, variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
+    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: menuLabel, title: menuLabel, variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
       this.openSetMenu(path, set, event, menuButton),
     );
-
-    if (open) {
+    if (this.openSets.has(set.id)) {
       const cards = row.createDiv({ cls: 'sa-set__cards', attr: { role: 'list' } });
       for (const card of set.cards) {
         this.renderCardRow(cards, path, card);
@@ -309,7 +317,65 @@ export class FlashcardPanel {
     }
   }
 
-  private renderCardRow(list: HTMLElement, path: string, card: Flashcard): void {
+  private renderFavoritesCard(list: HTMLElement, path: string, favorites: FavoriteCard[]): void {
+    const sets = new Set(favorites.map((favorite) => favorite.set.id)).size;
+    const title = t('cards.favorites.title');
+    const row = this.setFrame(list, {
+      title,
+      stats: `${tCount('cards.count.cards', favorites.length)} ${tCount('cards.favorites.from', sets)}`,
+      icon: 'star',
+      studyLabel: t('cards.set.study', { set: title }),
+      favorites: true,
+      onStudy: () => this.startStudy(path, { setId: null, favoritesOnly: true }),
+    });
+    const footer = row.createDiv({ cls: 'sa-set__footer' });
+    const actions = footer.createDiv({ cls: 'sa-set__actions' });
+    this.cardsToggle(actions, FAVORITES_LIST, t('cards.favorites.showCards'));
+    if (this.openSets.has(FAVORITES_LIST)) {
+      const cards = row.createDiv({ cls: 'sa-set__cards', attr: { role: 'list' } });
+      for (const favorite of favorites) {
+        // The same card can be open here and in its set: both rows share the open state.
+        this.renderCardRow(cards, path, favorite.card, favorite.set.title);
+      }
+    }
+  }
+
+  /** "Cards" button that shows or hides the card list below a card of the overview. */
+  private cardsToggle(parent: HTMLElement, id: string, label: string): void {
+    const open = this.openSets.has(id);
+    const toggle = button(parent, { label: t('cards.set.cardsToggle'), ariaLabel: label, title: label, variant: 'ghost', cls: `sa-btn--small sa-set__toggle${open ? ' is-open' : ''}` }, () => {
+      if (this.openSets.has(id)) {
+        this.openSets.delete(id);
+      } else {
+        this.openSets.add(id);
+      }
+      this.render();
+    });
+    icon(toggle, 'chevron-down', 'sa-set__chevron');
+    toggle.setAttr('aria-expanded', String(open));
+  }
+
+  /** When a set was last studied: relative for the past week ("yesterday"), as a date before that. */
+  private studiedText(studiedAt: number | null): string {
+    if (!studiedAt) {
+      return t('cards.set.never');
+    }
+    const days = calendarDaysAgo(studiedAt, Date.now());
+    if (days >= 0 && days < 7) {
+      return t('cards.set.studiedRelative', { when: new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' }).format(-days, 'day') });
+    }
+    const date = new Date(studiedAt);
+    // Within the current year the day and month are enough ("6 Dec"), which keeps the footer on one line.
+    const format: Intl.DateTimeFormatOptions = date.getFullYear() === new Date().getFullYear() ? { day: 'numeric', month: 'short' } : { dateStyle: 'medium' };
+    return t('cards.set.studiedOn', { date: date.toLocaleDateString(locale(), format) });
+  }
+
+  /**
+   * One card in a card list of the overview.
+   *
+   * @param setTitle - Title of the card's set, shown in lists that mix sets.
+   */
+  private renderCardRow(list: HTMLElement, path: string, card: Flashcard, setTitle?: string): void {
     const row = list.createDiv({ cls: 'sa-card-row', attr: { role: 'listitem' } });
     const item = row.createEl('details', { cls: 'sa-card-row__details' });
     const summary = item.createEl('summary', { cls: 'sa-card-row__summary' });
@@ -320,6 +386,11 @@ export class FlashcardPanel {
     meta.createSpan({ text: t(card.kind === 'explain' ? 'cards.kind.explain' : 'cards.kind.basic') });
     if (card.lastVerdict) {
       badge(meta, t(VERDICT_LABELS[card.lastVerdict]), VERDICT_BADGES[card.lastVerdict]);
+    }
+    if (setTitle) {
+      const set = meta.createSpan({ cls: 'sa-card-row__set', attr: { title: setTitle } });
+      icon(set, 'layers');
+      set.createSpan({ cls: 'sa-card-row__set-name', text: setTitle });
     }
     // Outside the summary, so pressing it does not open the row.
     this.favoriteButton(row, path, card, 'sa-card-row__star');
@@ -394,7 +465,7 @@ export class FlashcardPanel {
         .setWarning(true)
         .onClick(() => {
           const count = flashcards.stats(path).cards;
-          new ConfirmModal(this.host.services.app, t('cards.deleteAll.title'), t('cards.deleteAll.text', { count }), t('cards.deleteAll.confirm'), () => {
+          new ConfirmModal(this.host.services.app, t('cards.deleteAll.title'), tCount('cards.deleteAll.text', count), t('cards.deleteAll.confirm'), () => {
             void flashcards.deleteDeck(path);
           }).open();
         }),
@@ -427,7 +498,7 @@ export class FlashcardPanel {
         .setIcon('trash-2')
         .setWarning(true)
         .onClick(() => {
-          new ConfirmModal(app, t('cards.set.delete.title'), t('cards.set.delete.text', { set: set.title, count: set.cards.length }), t('cards.deleteAll.confirm'), () => {
+          new ConfirmModal(app, t('cards.set.delete.title'), tCount('cards.set.delete.text', set.cards.length, { set: set.title }), t('cards.deleteAll.confirm'), () => {
             flashcards.deleteSet(path, set.id);
           }).open();
         }),
@@ -636,7 +707,7 @@ export class FlashcardPanel {
     box.createDiv({ cls: 'sa-empty__title', text: t('cards.done.title') });
     box.createDiv({
       cls: 'sa-empty__text',
-      text: study.round.misses === 0 ? t('cards.done.perfect', { total: formatNumber(total) }) : t('cards.done.text', { total: formatNumber(total), misses: formatNumber(study.round.misses) }),
+      text: study.round.misses === 0 ? tCount('cards.done.perfect', total) : `${tCount('cards.done.text', total)} ${tCount('cards.done.repeats', study.round.misses)}`,
     });
     const actions = box.createDiv({ cls: 'sa-study__done-actions' });
     const again = button(actions, { icon: 'repeat', label: t('cards.done.again'), variant: 'primary' }, () => this.startStudy(study.path, study.scope));

@@ -3546,42 +3546,28 @@ body.is-mobile .sa-context__text {
 .sa-sets {
   display: flex;
   flex-direction: column;
-  gap: var(--sa-space-2);
+  gap: var(--sa-space-3);
 }
 
 .sa-set {
+  overflow: hidden;
   border: var(--sa-border);
-  border-radius: var(--sa-radius-m);
+  border-radius: var(--sa-radius-l);
   background: var(--sa-surface-raised);
   box-shadow: var(--sa-elevation);
 }
 
-.sa-set--favorites {
-  background: var(--sa-surface-sunken);
-  box-shadow: none;
-}
-
-.sa-set__head {
+/* The upper part of a card starts a round. */
+.sa-set__main {
   display: flex;
   align-items: center;
-  gap: var(--sa-space-hair);
-  min-width: 0;
-  padding-inline-end: var(--sa-space-1);
-}
-
-/* The whole row starts a round; the buttons on its right do the rest. */
-.sa-set__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: var(--sa-space-2);
+  gap: var(--sa-space-3);
+  width: 100%;
   height: auto;
   min-height: var(--sa-hit);
-  padding: var(--sa-space-2) var(--sa-space-3);
+  padding: var(--sa-space-3);
   border: none;
-  border-radius: var(--sa-radius-m);
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--sa-text);
@@ -3597,21 +3583,35 @@ body.is-mobile .sa-context__text {
 
 .sa-set__main:focus-visible {
   outline: none;
-  box-shadow: var(--sa-focus-ring);
+  box-shadow: inset var(--sa-focus-ring);
 }
 
-.sa-set__icon {
-  flex-shrink: 0;
-  margin-top: var(--sa-space-hair);
+/* Icon tile: purple for sets, orange for the favorites. */
+.sa-set__tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--sa-space-8);
+  height: var(--sa-space-8);
+  border-radius: var(--sa-radius-m);
+  background: var(--sa-agent-soft);
   color: var(--sa-agent);
+  --icon-size: var(--sa-icon-s);
 }
 
-.sa-set--favorites .sa-set__icon {
+.sa-set--favorites .sa-set__tile {
+  background: var(--sa-warning-bg);
   color: var(--sa-warning-fg);
+}
+
+.sa-set--favorites .sa-set__tile svg {
+  fill: currentColor;
 }
 
 .sa-set__text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--sa-space-hair);
   min-width: 0;
@@ -3624,31 +3624,134 @@ body.is-mobile .sa-context__text {
   overflow-wrap: anywhere;
 }
 
-.sa-set__meta {
+.sa-set__stats {
   color: var(--sa-text-muted);
   font-size: var(--sa-font-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
-.sa-set__controls {
+/* Round play button: says "click to study" and fills on hover. */
+.sa-set__go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  /* Only a sign, not a target of its own (the whole row is), so it keeps its size on touch screens. */
+  width: calc(var(--sa-space-6) + var(--sa-space-1));
+  height: calc(var(--sa-space-6) + var(--sa-space-1));
+  border-radius: var(--sa-radius-pill);
+  background: var(--sa-agent-tint);
+  color: var(--sa-agent);
+  --icon-size: var(--sa-icon-xs);
+  transition:
+    background-color var(--sa-duration-in) var(--sa-ease),
+    color var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-set__go svg {
+  fill: currentColor;
+}
+
+.sa-set__main:hover .sa-set__go,
+.sa-set__main:focus-visible .sa-set__go {
+  background: var(--sa-accent);
+  color: var(--sa-text-on-accent);
+}
+
+/* Footer: last round on the left, the same controls on the right of every card. */
+.sa-set__footer {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sa-space-1) var(--sa-space-2);
+  padding: var(--sa-space-1) var(--sa-space-1) var(--sa-space-1) var(--sa-space-3);
+  border-top: var(--sa-border);
+  background: var(--sa-surface-sunken);
+}
+
+.sa-set__when {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sa-space-1-5);
+  min-width: 0;
+  color: var(--sa-text-muted);
+  font-size: var(--sa-font-xs);
+  --icon-size: var(--sa-icon-xs);
+}
+
+.sa-set__actions {
+  display: flex;
   align-items: center;
   gap: var(--sa-space-hair);
+  margin-inline-start: auto;
 }
 
+.sa-set__favorites .sa-btn__icon {
+  color: var(--sa-warning-fg);
+}
+
+.sa-set__chevron {
+  --icon-size: var(--sa-icon-xs);
+  transition: transform var(--sa-duration-in) var(--sa-ease);
+}
+
+.sa-set__toggle.is-open .sa-set__chevron {
+  transform: rotate(180deg);
+}
+
+.sa-set__toggle.is-open {
+  color: var(--sa-text);
+}
+
+/* The card list under a card: rows separated by hairlines instead of boxes. */
 .sa-set__cards {
   display: flex;
   flex-direction: column;
-  gap: var(--sa-space-1-5);
-  padding: var(--sa-space-2);
   border-top: var(--sa-border);
+}
+
+.sa-set__cards .sa-card-row {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sa-set__cards .sa-card-row + .sa-card-row {
+  border-top: var(--sa-border);
+}
+
+.sa-set__cards .sa-card-row__summary {
+  border-radius: 0;
+  padding-inline-start: var(--sa-space-3);
+}
+
+.sa-card-row__set {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--sa-space-1);
+  min-width: 0;
+  --icon-size: var(--sa-icon-xs);
+}
+
+/* The set of a favorite, on one line; the tooltip has the full title. */
+.sa-card-row__set-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Favorite star: filled when set, so the state does not rest on color alone. */
 .sa-star.is-active {
+  /* Not the tinted box of other active ghost buttons: the filled star is the sign. */
+  background: transparent;
   color: var(--sa-warning-fg);
+}
+
+.sa-star.is-active:hover {
+  background: var(--sa-surface-hover);
 }
 
 .sa-star.is-active svg {
@@ -3706,6 +3809,8 @@ body.is-mobile .sa-context__text {
   .sa-study__progress-fill,
   .sa-card-row__summary,
   .sa-set__main,
+  .sa-set__go,
+  .sa-set__chevron,
   .sa-connected__row,
   .sa-swipe-btn,
   .sa-flip__card,

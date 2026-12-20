@@ -2,7 +2,7 @@ import { Notice, PluginSettingTab, SecretComponent, Setting, type App, type Plug
 import { detectContextWindow } from '../agent/AgentRunner';
 import { connectedNotes, filterConnectedNotes, type ConnectedNote } from '../core/connectedNotes';
 import { newId } from '../core/session';
-import { formatNumber, t, type MessageKey } from '../i18n';
+import { formatNumber, t, tCount, type MessageKey } from '../i18n';
 import { createProvider } from '../llm/factory';
 import { isInsecureRemote } from '../llm/http';
 import type { PluginServices } from '../services/PluginServices';
@@ -393,14 +393,14 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     }
     const meta: string[] = [];
     if (note.chats > 0) {
-      meta.push(t('settings.connected.chats', { count: formatNumber(note.chats) }));
+      meta.push(tCount('settings.connected.chats', note.chats));
     }
     if (note.sharedIn > 0) {
-      meta.push(t('settings.connected.shared', { count: formatNumber(note.sharedIn) }));
+      meta.push(tCount('settings.connected.shared', note.sharedIn));
     }
     const sets = this.services.flashcards.stats(note.path).sets;
     if (sets > 0) {
-      meta.push(t('settings.connected.sets', { count: formatNumber(sets) }));
+      meta.push(tCount('cards.count.sets', sets));
     }
     if (!file) {
       // Said in words, not only by the icon.

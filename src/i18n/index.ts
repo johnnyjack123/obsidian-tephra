@@ -40,6 +40,22 @@ export function t(key: MessageKey, vars?: MessageVars): string {
 }
 
 /**
+ * Returns a UI string for a number of things: the `.one` variant of the key
+ * for exactly one (e.g. "1 card"), otherwise the key itself ("3 cards").
+ * `{count}` is filled in, formatted for the current language.
+ *
+ * @param key - String key of the plural form.
+ * @param count - The number.
+ * @param vars - Further placeholder values.
+ * @returns The translated text.
+ */
+export function tCount(key: MessageKey, count: number, vars?: MessageVars): string {
+  const one = `${key}.one`;
+  const chosen = count === 1 && one in messages ? (one as MessageKey) : key;
+  return t(chosen, { ...vars, count: formatNumber(count) });
+}
+
+/**
  * Returns the BCP 47 tag used for number and date formatting.
  *
  * @returns E.g. `de-DE` or `en-US`.

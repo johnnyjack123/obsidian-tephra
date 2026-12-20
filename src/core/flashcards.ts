@@ -314,6 +314,40 @@ export function studyCards(deck: Deck, scope: StudyScope): string[] {
     .map((card) => card.id);
 }
 
+/** A favorite card together with the set it belongs to. */
+export interface FavoriteCard {
+  /** The card. */
+  card: Flashcard;
+  /** Its set. */
+  set: FlashcardSet;
+}
+
+/**
+ * Lists the cards marked as favorite, across all sets of a deck.
+ *
+ * @param deck - The deck.
+ * @returns The favorites in set order, then card order.
+ */
+export function favoriteCards(deck: Deck): FavoriteCard[] {
+  return deck.sets.flatMap((set) => set.cards.filter((card) => card.favorite).map((card) => ({ card, set })));
+}
+
+/**
+ * Counts the calendar days between two moments in local time, e.g. to say
+ * "studied yesterday" for a round finished late the evening before.
+ *
+ * @param then - The earlier moment, in epoch milliseconds.
+ * @param now - The current moment, in epoch milliseconds.
+ * @returns 0 for the same day, 1 for the day before and so on; negative if `then` lies ahead.
+ */
+export function calendarDaysAgo(then: number, now: number): number {
+  const day = (time: number): number => {
+    const date = new Date(time);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  };
+  return day(now) - day(then);
+}
+
 /**
  * One pass through a set: a card the learner knew is done for this round; a
  * card they did not know goes to the end of the queue and comes back until

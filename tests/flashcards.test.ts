@@ -5,11 +5,13 @@ import {
   addToRound,
   answerCard,
   buildCheckRequest,
+  calendarDaysAgo,
   cardKey,
   cleanSetTitle,
   createDeck,
   createSet,
   deckStats,
+  favoriteCards,
   findCard,
   MAX_CARDS_PER_CALL,
   MAX_SETS_PER_DECK,
@@ -120,6 +122,20 @@ test('favorites: only marked cards, from one set or from all', () => {
   assert.deepEqual(studyCards(deck, { setId: 'set-1', favoritesOnly: true }), [one.cards[1].id]);
   assert.deepEqual(studyCards(deck, { setId: null, favoritesOnly: true }), [one.cards[1].id, two.cards[0].id]);
   assert.equal(deckStats(deck).favorites, 2);
+  assert.deepEqual(
+    favoriteCards(deck).map((favorite) => [favorite.card.front, favorite.set.title]),
+    [
+      ['B?', 'Eins'],
+      ['C?', 'Zwei'],
+    ],
+  );
+});
+
+test('the last round counts in calendar days, not in 24-hour steps', () => {
+  const evening = new Date(2026, 11, 18, 23, 30).getTime();
+  assert.equal(calendarDaysAgo(evening, new Date(2026, 11, 19, 0, 10).getTime()), 1, 'just after midnight it was yesterday');
+  assert.equal(calendarDaysAgo(evening, new Date(2026, 11, 18, 23, 59).getTime()), 0);
+  assert.equal(calendarDaysAgo(evening, new Date(2027, 0, 2, 8).getTime()), 15);
 });
 
 test('builds the check request and reads the verdict', () => {
