@@ -77,4 +77,4 @@ A detailed guide in German, with the full security model and where the plugin st
 
 ## License
 
-MIT
+[MIT](LICENSE.md) © johnnyjack123
