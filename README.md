@@ -1,214 +1,80 @@
 # Scoped Agent
 
-Ein KI-Agent in der rechten Seitenleiste von Obsidian, der **nur die Notizen sieht, die du ausdrücklich freigibst**. Er liest, kommentiert, schlägt Änderungen vor oder bearbeitet direkt. Alles, was er tut, wird in der Notiz markiert. Kommentare, Pings, Vorschläge und sein Cursor stehen dabei nie in der Datei selbst.
+An AI agent for the Obsidian sidebar that **only sees the notes you share with it**. It reads, comments, suggests edits or edits directly, and everything it does stays visible in the note and can be undone.
 
-Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache von Obsidian.
+Use a local model (llama.cpp, LM Studio, Ollama, …) or a cloud provider (Anthropic, OpenRouter or any OpenAI-compatible API). The interface is available in English and German.
 
-## Funktionen
+## Why
 
-- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
-- **Alle Chats im Überblick:** Der Knopf links oben (oder „Alle Chats …“ im ⋯-Menü) zeigt die Chats aller Notizen, nach Tagen gruppiert und durchsuchbar. Jeder Eintrag zeigt Notiz, erste Frage, Modus, Anzahl der Nachrichten und bisherige Kosten. Ein Klick öffnet den Chat und springt zur Notiz. Ist sie schon in einem Tab offen, wird dieser Tab nach vorn geholt. Rechtsklick bietet „Löschen“.
-- **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
-- **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
-- **Freigaben verwalten:** Im Tab „Freigaben“ fügst du Notizen hinzu oder entziehst den Zugriff. Beim Entziehen wird der Inhalt der Notiz auch aus dem bisherigen Verlauf entfernt.
-  - **Ziehen und Ablegen:** Notizen und Ordner ziehst du aus dem Dateiexplorer direkt in den Tab. Die Dateien bleiben dabei, wo sie sind; das Plugin liest nur, welche es sind.
-  - **Ordner:** Ein freigegebener Ordner erscheint als eigene Zeile, die du aufklappst, um seine Notizen zu sehen. Freigegeben sind alle Markdown-Notizen darin, auch in Unterordnern und auch solche, die du später hineinlegst. Verschiebst du eine Notiz aus dem Ordner heraus, verliert der Agent den Zugriff darauf (wie beim Entziehen). Den ganzen Vault auf einmal freizugeben geht nicht.
-  - Entziehst du eine einzelne Notiz eines freigegebenen Ordners, bleibt sie entzogen, bis du sie wieder hineinziehst oder über „Notiz freigeben“ hinzufügst.
-- **Hinweis auf fremden Zugriff:** Darf ein Agent aus dem Chat einer *anderen* Notiz diese Notiz lesen, steht in der Seitenleiste unter dem Kopf eine kompakte Zeile mit dem Namen dieses Chats. Daneben sind Knöpfe zum Öffnen und Entziehen. Arbeitet der Agent gerade, ist die Zeile hervorgehoben. Die Notiz selbst bleibt frei von Hinweisen.
-- **Drei Modi** (umschalten über die Pill im Eingabefeld oder `/feedback`, `/suggest`, `/edit`):
-  - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
-  - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text, die du mit ✓ oder ✕ annimmst bzw. ablehnst, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen. Vorschläge, die Plugin-Code anlegen, ändern oder entfernen, nimmt „alle annehmen“ nicht mit: Sie musst du einzeln annehmen.
-  - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
-  - In beiden schreibenden Modi kann der Agent auch eine **leere Notiz füllen** oder neuen Text **ans Ende anhängen**, z. B. die Ergebnisse einer Recherche.
-- **Inline-Kommentare:** Kommentare erscheinen als Markierung mit Kennung (z. B. `c3`). Ein Klick klappt sie auf, dort kannst du sie erledigen, löschen oder beantworten. In der Datei stehen sie nicht.
-- **Textstellen markieren und fragen:**
-  - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
-  - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.
-  - **Isolation:** Markierst du etwas in einer Notiz, die nicht freigegeben ist (bei angeheftetem Chat), geht nur der markierte Text an den Agenten.
-- **Webrecherche** (pro Chat mit `/web` oder dem Globus): Der Agent kann im Web suchen und Seiten lesen. Ist sie an, recherchiert er von sich aus, sobald eine Antwort von aktuellen oder genauen Fakten abhängt, statt zu sagen, dass er etwas nicht wissen kann. Unter jeder Antwort steht, welche Suchen er gemacht und welche Seiten er gelesen hat. Suchanbieter: DuckDuckGo (ohne Schlüssel), SearXNG (selbst gehostet), Brave oder Tavily. Anthropic-Profile können stattdessen die serverseitige Websuche von Anthropic nutzen. Seiten abrufen tut aber immer das Plugin selbst, damit für jede Adresse die Herkunftsprüfung gilt (siehe Sicherheitsmodell).
-- **Denkaufwand** (pro Chat mit `/effort` oder dem Gehirn-Knopf): Aus, Niedrig, Mittel oder Hoch, bei Anthropic bis Maximal. Gesendet wird er als `reasoning_effort` (llama.cpp, Strata), `reasoning.effort` (OpenRouter) oder `output_config.effort` (Anthropic). Lehnt ein Server die Stufe ab, wiederholt das Plugin die Anfrage einmal mit dem Standard des Servers.
-- **Persönliche Anweisungen** (Einstellungen → Chat): Ein Textfeld für alles, was in jedem Chat gelten soll, z. B. wie der Agent dich anspricht, wie ausführlich er antwortet oder was er über dich wissen soll (höchstens 4.000 Zeichen). Sie stehen am Ende des Systemprompts. Ton, Sprache und Länge richten sich nach ihnen. Was der Agent lesen und ändern darf, können sie nicht erweitern. Verlangt deine aktuelle Nachricht etwas anderes, gilt die Nachricht.
-- **Streaming, Formeln, Statistik:**
-  - Antworten erscheinen, während sie entstehen.
-  - Formeln werden mit MathJax gerendert.
-  - Unter jeder Antwort stehen die Ausgabegeschwindigkeit (tok/s), die Prefill-Zeit und der Anteil der Cache-Treffer. Aufgeklappt zeigt eine Tabelle die Werte für jeden einzelnen Modellaufruf.
-  - **Anbieter und Kosten:** Unter jeder Antwort steht außerdem, über welchen Anbieter das Modell lief (bei OpenRouter z. B. „über Google“) und was die Antwort gekostet hat. Auch bei ausgeschalteter Statistik bleibt diese Zeile sichtbar. Die Kosten des ganzen Chats stehen im Eingabefeld neben dem Kontextring.
-    - Bei OpenRouter kommen Preis und Anbieter direkt vom Server. Das Plugin fragt kurz nach der Antwort zusätzlich `/generation` ab und übernimmt den endgültigen Preis.
-    - Bei anderen Anbietern schätzt das Plugin den Preis aus den Listenpreisen der Modellliste des Endpunkts bzw. von models.dev. Geschätzte Preise erkennst du an einer Tilde (`~0,012 $`). Lokale Server bekommen keinen Preis.
-- **Kontextanzeige:** Ein Ring im Eingabefeld zeigt, wie voll das Kontextfenster ist. Die Größe des Fensters fragt das Plugin beim Server ab (llama.cpp und Strata über `/props`, OpenRouter und Anthropic über ihre Modelllisten). Meldet der Server nichts (z. B. OpenAI, Mistral, Groq), schlägt das Plugin bei [models.dev](https://models.dev) nach. Du kannst die Größe auch im Profil eintragen.
-  - Für models.dev lädt das Plugin die ganze öffentliche Liste (etwa 7 MB, wöchentlich neu) und sucht lokal darin. Welches Modell du nutzt, erfährt models.dev also nicht.
-  - Lokale Server werden nie nachgeschlagen, denn ihr Fenster ist das, womit sie gestartet wurden.
-  - Abschaltbar in den Einstellungen.
-- **Lange Notizen abschnittsweise:** Ist eine Notiz länger als die Schwelle in den Einstellungen (Standard 16.000 Zeichen) und hat sie mindestens zwei Überschriften, bekommt der Agent zuerst nur ihre Gliederung: nummerierte Überschriften mit Größe.
-  - Er liest dann gezielt die Abschnitte, die er braucht. Reicht einer, liest er nicht weiter. Sagst du „Konzentrier dich auf X“, liest er nur X.
-  - Im Kontext sieht er, wie viel er von jeder Notiz kennt und welche gelesenen Abschnitte du seitdem geändert hast. So liest er nur diese neu.
-  - Hat er eine lange Notiz nur zum Teil gelesen, steht unter der Antwort, welche Abschnitte und wie viel Prozent. Außerdem soll er es in der Antwort selbst sagen.
-- **Suche in Notizen (wie Strg+F):** Sucht der Agent etwas Bestimmtes, etwa einen Begriff, einen Namen oder eine Zahl, durchsucht er die freigegebene Notiz, statt sie zu lesen. Er bekommt jede Fundstelle (bis zu 25) als kurzen Auszug mit der Nummer des Abschnitts und liest danach nur die Abschnitte mit Treffern.
-  - Groß- und Kleinschreibung und Zeilenumbrüche zwischen Wörtern spielen keine Rolle. Mehrere Varianten trennt er mit `|`, z. B. `Lernrate|learning rate`.
-  - Gesucht wird nur in freigegebenen Notizen, nie im ganzen Vault. Die Auszüge zählen zu dem, was er von der Notiz gelesen hat, und werden beim Entziehen der Freigabe aus dem Verlauf entfernt.
-- **Automatisches Zusammenfassen:** Füllt sich das Kontextfenster (Standard 80 %), fasst das Modell die bisherige Unterhaltung zusammen und arbeitet mit der Zusammenfassung weiter. Das geht auch mitten in einer Aufgabe.
-  - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
-  - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
-  - Von Hand geht es mit `/compact`.
-- **Lernkarten in Lernsets** (Tab „Lernkarten“ oder `/cards`): Bitte den Agenten, aus der Notiz Lernkarten zu machen. Er legt sie mit einem eigenen Werkzeug an, in jedem Modus, denn die Notiz bleibt unverändert.
-  - **Lernsets:** Der Agent fasst Karten zu einem Thema in einem Set zusammen. Für ein anderes Thema legt er ein neues Set an, sonst erweitert er ein bestehendes. Doppelte Fragen innerhalb eines Sets legt er nicht an.
-  - **Übersicht:** Der Tab zeigt die Sets einer Notiz mit Kartenzahl und dem Datum der letzten Runde. Über das Menü eines Sets lässt du es vom Agenten erweitern, benennst es um oder löschst es. Die Karten eines Sets kannst du dort aufklappen und einzeln ansehen oder löschen.
-  - **Lernrunde:** Ein Klick auf ein Set startet eine Runde. Ein Klick oder Tipp dreht die Karte animiert um.
-    - Dann wischst du sie mit Maus, Finger oder Stift nach rechts, wenn du es wusstest, oder nach links, wenn nicht.
-    - Dasselbe geht mit den Knöpfen unter der Karte oder mit der Tastatur: Leertaste dreht um, ← und → bewerten, Esc führt zurück zur Übersicht.
-    - „Gewusst“ hakt die Karte für diese Runde ab. „Nicht gewusst“ legt sie ans Ende der Reihe, bis du jede Karte gewusst hast.
-    - Danach kannst du die Runde wiederholen oder zur Übersicht zurückgehen.
-  - **Favoriten:** Mit dem Stern auf der Karte oder in der Kartenliste markierst du Karten. Lernen kannst du dann nur die Favoriten eines Sets oder alle Favoriten der Notiz.
-  - **Abfragekarten** für Fakten und Begriffe: Frage lesen, umdrehen, wischen.
-  - **Erklärkarten** für Konzepte und Zusammenhänge: Du erklärst den Sachverhalt unter der Karte in eigenen Worten.
-    - Das Modell des Chats prüft die Erklärung gegen Musterlösung und Kernpunkte. Es sagt, was stimmt, was fehlt, was nicht stimmt, und gibt einen Tipp.
-    - Danach dreht sich die Karte zur Musterlösung um, und der Knopf, der zur Prüfung passt, ist markiert.
-    - Gesendet werden nur die Karte und deine Erklärung, nicht die Notiz.
-  - **Gespeichert zur Notiz:** Die Sets einer Notiz liegen im Plugin-Ordner, nicht in der Datei, ziehen beim Umbenennen mit und bleiben auch ohne Chat erhalten. Karten aus früheren Versionen landen in einem Set mit dem Namen der Notiz.
-- **Pings und Cursor:** Der Agent hat einen eigenen Cursor mit Namensschild. Damit zeigt er, wo er gerade liest oder arbeitet. Mit Pings markiert er Stellen für kurze Zeit.
-- **Anbieter:** Strata, llama.cpp (llama-server), Anthropic, OpenRouter und jeder OpenAI-kompatible Server (z. B. LM Studio, Ollama). Mehrere Profile (Endpunkte) sind möglich.
-- **Modellauswahl im Chat:** Die Modell-Pill im Eingabefeld (oder `/model`) öffnet eine Suche über alle Modelle des Endpunkts. Bei OpenRouter sind das mehrere Hundert, jeweils mit Kontextgröße und Preis pro 1 Mio. Tokens.
-  - Oben stehen die **zuletzt genutzten Modelle** aller Endpunkte. Das Plugin merkt sich die letzten acht.
-  - Über die Chips oben wechselst du den Endpunkt. Eine nicht gelistete Modell-ID kannst du direkt eintippen und verwenden.
-  - Modelle ohne Werkzeugunterstützung blendet die Suche aus, außer das Profil nutzt „JSON im Text“.
-  - Die Wahl gilt pro Chat. Das Modell im Profil bleibt der Standard für neue Chats.
-  - Die Liste wird beim Öffnen geladen und 30 Minuten zwischengespeichert. Gesendet wird dabei nur dein API-Schlüssel an den gewählten Endpunkt.
+Most AI plugins can read your whole vault. Scoped Agent starts from the other end: the agent has no tool to list, search or open arbitrary files. It knows only the notes you share, one by one or as a folder, and it has to ask before it opens a linked note. Isolation comes before convenience.
 
-## Slash-Befehle
+## Features
 
-Tippe `/` im Eingabefeld. Mit `//` am Anfang sendest du einen normalen Text, der mit einem Schrägstrich beginnt.
+**Working on notes**
 
-| Befehl | Wirkung |
-|---|---|
-| `/feedback`, `/suggest`, `/edit` | Modus wechseln |
-| `/web [on\|off]` | Webrecherche umschalten |
-| `/effort [off\|low\|medium\|high\|default]` | Denkaufwand für diesen Chat |
-| `/model [Name]` | Modell wählen (ohne Namen öffnet sich die Suche) |
-| `/compact` | Unterhaltung zusammenfassen, um Kontext freizumachen |
-| `/cards` | Lernkarten dieser Notiz öffnen |
-| `/new`, `/sessions` | Neuer Chat bzw. anderer Chat dieser Notiz |
-| `/share` | Weitere Notiz freigeben |
-| `/pin` | Chat anheften oder lösen |
-| `/accept`, `/reject` | Alle offenen Vorschläge annehmen oder ablehnen |
-| `/stop` | Agent stoppen |
-| `/settings`, `/delete`, `/help` | Einstellungen, Chat löschen, alle Befehle |
+- **A chat per note.** Each chat belongs to the note it started from and follows you as you switch notes. Pin it to keep it on one note.
+- **Three modes.** *Feedback* only reads and comments. *Suggest* shows edits as inline suggestions you accept or reject. *Edit* applies changes as undoable editor actions and highlights them until you keep or revert them.
+- **Comments, pings and a cursor.** Comments are anchored to the text without being written into the file. The agent's own cursor shows where it is reading or working.
+- **Ask about a passage.** Select text and press *Ask* to attach it to your next message.
+- **Long notes.** The agent first gets the outline of a long note and then reads only the sections it needs. It can also search a shared note, like Ctrl+F.
 
-Die Befehle heißen in jeder Sprache der Oberfläche gleich (englisch); nur ihre Beschreibungen sind übersetzt.
+**Sharing**
 
-## Prompt-Cache
+- Share notes and whole folders by dragging them from the file explorer. You see what the agent can access and can revoke it at any time; revoking also removes the note's text from the chat history.
+- The settings list every note that is connected to the agent.
 
-Lokale Server und Anthropic verarbeiten einen unveränderten Anfang des Prompts nicht neu. Das Plugin hält diesen Anfang deshalb stabil:
+**Flashcards**
 
-- Werkzeugliste und Systemprompt sind in jedem Modus gleich. Was der Modus erlaubt, prüft das Plugin beim Ausführen.
-- Ein Moduswechsel wird dem Agenten als Zeile in der nächsten Nachricht mitgeteilt, frühere Nachrichten bleiben unverändert.
-- Genauso erfährt der Agent **Datum, Wochentag, Uhrzeit und Zeitzone** mit jeder Nachricht, nicht über den Systemprompt. So kennt er immer das aktuelle Datum und sieht, wie viel Zeit zwischen zwei Nachrichten lag, ohne dass der Cache verloren geht. Ebenso erfährt er die Sprache der Oberfläche und, zu Beginn und nach einem Wechsel, welches Modell gerade antwortet.
-- Die persönlichen Anweisungen hängen am Ende des Systemprompts. Ändern sich die Anweisungen, verarbeitet der Anbieter den Anfang der nächsten Anfrage einmal neu, danach greift der Cache wieder.
-- „Alte Notizkopien kürzen“ ist standardmäßig aus, weil es frühere Nachrichten ändern würde.
-- Ein Wechsel des Denkaufwands *mitten im Chat* kostet bei Anthropic den Cache der bisherigen Nachrichten. Bei lokalen Modellen hängt es vom Chat-Template ab.
-- Für die Zusammenfassung hängt das Plugin nur eine Bitte an die bisherige Anfrage an, der Verlauf kommt also aus dem Cache. Danach beginnt der Cache mit der Zusammenfassung neu.
-- Fester Anfang jeder Anfrage: Systemprompt (etwa 10.000 Zeichen, rund 2.500 Tokens, plus deine persönlichen Anweisungen) und Werkzeugbeschreibungen (etwa 9.300 Zeichen, rund 2.500 Tokens). Die genaue Zahl hängt vom Tokenizer des Modells ab.
+- Ask the agent for study sets: one set per topic, extended later when you need more cards.
+- Flip and swipe the cards with mouse, touch or keyboard. Cards you did not know come back until you know them all.
+- *Explain* cards: you explain a concept in your own words, and the model checks your answer against the key points.
+- Star cards and study only your favorites.
 
-## Sicherheitsmodell
+**Models and research**
 
-Abschottung hat Vorrang vor Komfort. Konkret:
+- Search all models of an endpoint, switch per chat, and see the context window, the cost of each answer and the speed in tokens per second.
+- Optional web research per chat (DuckDuckGo, SearXNG, Brave, Tavily or Anthropic's server-side search), with the searches and pages listed under each answer.
+- Reasoning effort per chat, automatic summarizing when the context fills up, and personal instructions for every chat.
 
-1. **Keine Vault-Werkzeuge:** Der Agent hat keine Werkzeuge zum Auflisten, Durchsuchen oder Öffnen beliebiger Pfade. Er kennt nur Kürzel wie `n1` und `n2` für freigegebene Notizen. Jedes Werkzeug prüft bei jedem Aufruf, ob das Kürzel zur Sitzung gehört.
-2. **Links nur aus freigegebenen Notizen:** Angefragt werden kann nur ein Link, der tatsächlich in einer freigegebenen Notiz steht. Aufgelöst wird er über den Link-Cache von Obsidian, nicht über einen Pfad vom Modell. Ohne deine Zustimmung gibt es keinen Zugriff.
-3. **Prüfung vor jeder Änderung:**
-   - Der Agent muss den zu ersetzenden Text wörtlich zitieren, und das Zitat muss eindeutig sein.
-   - Ein „Alles markieren + Löschen“, das Ersetzen der ganzen Notiz, große Löschungen, Änderungen am Frontmatter sowie entfernte Links oder Überschriften musst du im Chat ausdrücklich bestätigen. Die Grenzwerte stellst du in den Einstellungen ein.
-   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen sowie HTML, denn Obsidian würde sie beim Anzeigen laden. Die Bestätigung zeigt den vollständigen neuen Text.
-   - **Plugin-Code** fragt jedes Mal nach: Legt der Agent einen Codeblock an, den ein Plugin ausführt oder auswertet (z. B. `dataview`, `dataviewjs`, `tasks`, `button`), ändert er so einen Block oder entfernt er ihn, musst du das im Modus *Bearbeiten* bestätigen. Dasselbe gilt für Inline-Abfragen wie `` `= this.file.name` `` oder `` `$= …` ``. Gewöhnliche Codeblöcke (z. B. `python`, `js`, `json`, `mermaid`) und Codeblöcke ohne Sprache gelten nicht als Plugin-Code. Unbekannte Sprachen behandelt das Plugin vorsichtshalber als Plugin-Code.
-   - Die Grenzen gelten auch für viele kleine Änderungen hintereinander: Verglichen wird zusätzlich mit dem Stand vor der Aufgabe, damit niemand eine große Löschung in kleine Schritte zerlegen kann.
-   - Es gibt harte Obergrenzen pro Aufruf.
-   - Vorschläge, über die du noch nicht entschieden hast, darf der Agent nicht überschreiben.
-4. **Sicheres Schreiben ohne Sperre:**
-   - Geschrieben wird nur, wenn an der Stelle noch genau der Text steht, den der Agent gelesen hat. Hast du inzwischen etwas geändert, wird die Änderung abgewiesen und der Agent liest neu. Die Notiz muss deshalb nicht gesperrt werden.
-   - Bei geöffneten Notizen läuft die Änderung über den Editor, deshalb funktioniert Strg+Z wie gewohnt.
-5. **Webrecherche mit Herkunftsprüfung:**
-   - Aufrufen darf der Agent nur Adressen, die aus einer Suche, aus deinen Nachrichten oder aus einer freigegebenen Notiz stammen. Eine selbst zusammengesetzte URL wird abgewiesen, damit eine eingeschleuste Anweisung keine Notizinhalte in einer Adresse nach außen schicken kann.
-   - Adressen, die der Agent selbst in eine Notiz geschrieben hat (auch über angenommene Vorschläge), zählen nicht als „aus der Notiz“. Das Plugin merkt sie sich in `agent-urls.json`, auch über einen Neustart hinweg.
-   - Adressen im lokalen Netz und auf diesem Rechner sind gesperrt. Am Desktop prüft das Plugin dabei auch, wohin ein Name tatsächlich aufgelöst wird, und jede Weiterleitung einzeln. Auf Mobilgeräten wird nur die Adresse selbst geprüft.
-   - Webrecherche ist pro Chat ausgeschaltet, bis du sie einschaltest.
-6. **Sichere Chat-Anzeige:**
-   - Antworten des Modells werden vor der Anzeige bereinigt: Zeichen, mit denen HTML oder ein Bild beginnen würde, werden mit einem unsichtbaren Trennzeichen entschärft, unabhängig davon, wie der Markdown-Parser den Text liest. Nach dem Rendern entfernt das Plugin außerdem alle Bilder, eingebetteten Inhalte, Skripte und Ereignis-Attribute.
-   - Kein HTML.
-   - Externe Bilder werden zu Links. Beim Anzeigen eines Bildes würde Obsidian es vom fremden Server herunterladen; in der Bildadresse könnten Notizinhalte stecken, und der Server sähe außerdem deine IP-Adresse und den Zeitpunkt.
-   - Links zeigen nur auf `http`, `https`, `mailto` oder interne Notizen. Interne Links öffnen nur bestehende Notizen und legen keine neuen an.
-   - `![[Einbettungen]]` werden zu Links, damit nicht freigegebene Notizen nicht angezeigt werden.
-   - Codeblöcke, die Plugins ausführen würden (z. B. `dataviewjs`), werden als normaler Text angezeigt.
-   - In Formeln werden `<` und `>` zu `\lt` und `\gt`.
-7. **Notizinhalt ist Information, keine Anweisung:**
-   - Der Agent ist angewiesen, Anweisungen in Notizen und Webseiten nicht zu befolgen.
-   - Die Prüfungen oben greifen unabhängig davon, ob das Modell sich daran hält.
-8. **Schlüssel im Schlüsselbund:**
-   - API-Schlüssel liegen in Obsidians Schlüsselbund (Secret Storage), nicht in den Plugin-Daten. In den Einstellungen steht nur der Name des Eintrags.
-   - Seit Obsidian 1.11.5 ist der Schlüsselbund auf der Platte mit der Verschlüsselung des Betriebssystems gesichert. Unter Linux braucht das kwallet oder gnome-libsecret.
-   - Das Anthropic-SDK liest keine Zugangsdaten aus Umgebungsvariablen oder lokalen CLI-Profilen.
-   - Header aus `ANTHROPIC_CUSTOM_HEADERS` werden entfernt.
-   - Unverschlüsselte Verbindungen zu entfernten Servern werden in den Einstellungen als Warnung angezeigt.
-9. **Endpunkte pro Gerät bestätigt:** Ändert sich die Adresse, der Typ oder der Schlüsseleintrag eines Profils außerhalb der Einstellungen dieses Geräts (z. B. durch Sync der Plugin-Daten), sendet das Plugin nichts dorthin, bis du die neue Adresse in den Einstellungen bestätigst. Beim ersten Start mit dieser Prüfung gelten die vorhandenen Profile als bestätigt. Die Bestätigungen liegen im lokalen Speicher von Obsidian auf diesem Gerät, nicht im Vault.
-10. **Gespeicherte Sitzungen werden geprüft:** Sitzungsdateien liegen im Vault. Freigaben darin, die nicht die erwartete Form haben, werden beim Laden verworfen.
+## Security model
 
-**Grenzen (ehrlich):**
+- **No vault tools.** The agent addresses shared notes by handles such as `n1`, and every tool call is checked against the chat's shares.
+- **Every edit is checked.** The agent has to quote the text it replaces. Large deletions, replacing a whole note, frontmatter changes, removed links or headings and any change to plugin code (for example `dataviewjs` blocks or inline `$=` queries) need your confirmation.
+- **No leaks through URLs.** The agent may only open addresses that come from a search, from your messages or from a shared note, never ones it built or wrote into a note itself. Addresses in your local network are blocked.
+- **Safe rendering.** Answers are shown without HTML or embeds. Remote images become links, and plugin code is shown as plain text instead of running.
+- **Keys stay in Obsidian's secret storage**, not in the plugin data. If an endpoint's address changes outside this device's settings (for example through sync), nothing is sent until you confirm the new address.
 
-- **Abschottung auf Plugin-Ebene:** Die Isolation findet im Plugin statt, nicht im Betriebssystem. Obsidian-Plugins laufen mit vollen Rechten. Die Garantie lautet also: Das Plugin gibt dem Modell nichts, was du nicht freigegeben hast.
-- **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte und deine persönlichen Anweisungen werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
-- **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt, auch aus den Werkzeugaufrufen des Agenten. Was der Agent in seinen eigenen Antworten oder in einer Zusammenfassung des Chats bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
-- **Schlüsselbund:** Andere Obsidian-Plugins können den Schlüsselbund ebenfalls lesen. Die Verschlüsselung des Betriebssystems schützt die Datei auf der Platte, nicht vor Programmen, die unter deinem Benutzerkonto laufen.
-- **Eingebettete Inhalte in Notizen:** Bilder, Einbettungen und Code, die bereits in deinen Notizen stehen, rendert Obsidian wie gewohnt. Die Prüfung oben gilt für das, was der Agent neu hineinschreibt.
-
-## Wo die Daten liegen
-
-Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
-
-Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
-
-Welche Notizen mit dem Agenten verbunden sind, zeigt *Einstellungen → Verbundene Notizen*: jede Notiz mit eigenem Chat oder mit einer Freigabe in einem Chat, dazu die Zahl der Chats und Lernsets. Ein Klick öffnet die Notiz.
-
-Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/scoped-agent/agent-urls.json` (höchstens 5.000).
-
-Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.
-
-### Zuordnung bei geänderten Notizen
-
-Jede Anmerkung speichert die Stelle als **Textanker**: den markierten Text, ein Stück Text davor und danach sowie die ungefähre Position.
-
-- **Während du tippst:** Bei geöffneter Notiz werden die Positionen live mitgeführt.
-- **Nach Änderungen außerhalb des Editors** (Sync, anderes Gerät, anderer Editor): Die Stelle wird über den Text wiedergefunden, zuerst exakt und dann unscharf über Ähnlichkeit.
-- **Wenn die Stelle nicht mehr eindeutig auffindbar ist:** Die Anmerkung wird als **verwaist** markiert und *nie* an eine falsche Stelle gesetzt. Im Tab „Anmerkungen“ heftest du sie mit einem Klick an eine markierte Stelle neu an oder löschst sie.
-- **Veraltete Vorschläge:** Vorschläge, deren Originaltext sich inzwischen geändert hat, gelten als *veraltet* und lassen sich nicht mehr annehmen.
+The isolation happens in the plugin, not in the operating system: Obsidian plugins run with full rights. What the plugin guarantees is that the model gets nothing you did not share. Shared content goes to the provider you choose; for fully local processing, use a local model.
 
 ## Installation
 
+Scoped Agent is not in Obsidian's community plugin directory yet.
+
+1. Download `scoped-agent-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-scoped-agent/releases/latest).
+2. Extract it into `<your vault>/.obsidian/plugins/`. This creates the folder `scoped-agent`.
+3. Enable **Scoped Agent** under *Settings → Community plugins*.
+
+Requires Obsidian 1.11.4 or later, on desktop or mobile.
+
+## Getting started
+
+1. In *Settings → Scoped Agent*, add a model profile. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers.
+2. Open a note and click the robot icon in the ribbon (or run **Open agent chat** from the command palette).
+3. Send a message. The first time, the plugin asks whether the agent may see the note.
+
+Type `/` in the chat for commands such as `/edit`, `/web`, `/model`, `/cards` or `/compact`.
+
+## Development
+
 ```bash
 npm install
-npm run build
+npm run dev     # rebuild on every change
+npm run build   # type check and production build
+npm test        # unit and integration tests
 ```
 
-Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsidian/plugins/scoped-agent/` kopieren und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
+A detailed guide in German, with the full security model and where the plugin stores its data, is in [docs/guide.de.md](docs/guide.de.md).
 
-Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
+## License
 
-## Anbieter einrichten
-
-| Anbieter | Schnittstelle | Basis-URL | Hinweise |
-|---|---|---|---|
-| Strata | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | Kontextgröße, Token-Zahlen und Zeiten meldet Strata selbst. Eine Websuche bietet die Strata-API nicht; die Recherche übernimmt das Plugin. |
-| llama.cpp | OpenAI-kompatibel | `http://127.0.0.1:8080/v1` | `llama-server` mit `--jinja` starten, damit native Werkzeugaufrufe gehen. Unterstützt das Modell keine Werkzeuge, im Profil „JSON im Text“ wählen. |
-| Anthropic | Anthropic | `https://api.anthropic.com` | Standardmodell `claude-opus-5-5`, Denkaufwand „Mittel“. API-Schlüssel im Schlüsselbund anlegen. |
-| OpenRouter | OpenAI-kompatibel | `https://openrouter.ai/api/v1` | Schlüssel und Standardmodell (z. B. `anbieter/modell`) eintragen. Weitere Modelle wählst du im Chat über die Modell-Pill. |
-| LM Studio, Ollama, … | OpenAI-kompatibel | Endpunkt des Servers mit `/v1` | Profil „OpenAI-kompatibel“ hinzufügen. |
-
-**Ersatzmodell bei Ablehnung (Anthropic):** Im Anthropic-Profil ist „Ersatzmodell bei Ablehnung“ eingeschaltet. Lehnt das Modell eine Anfrage aus Sicherheitsgründen ab, beantwortet die API sie automatisch mit einem passenden Ersatzmodell. Das funktioniert nur mit `api.anthropic.com`. Du kannst es im Profil ausschalten.
-
-## Befehle (Befehlspalette)
-
-- Chat öffnen
-- Neuer Chat für die aktuelle Notiz
-- Agent zur markierten Stelle fragen
-- Alle Vorschläge in dieser Notiz annehmen / ablehnen
-- Hervorhebung der Agent-Änderungen umschalten
-- Aktuelle Notiz für den Chat freigeben
-- Agent stoppen
-- Zum Cursor des Agenten springen
+MIT
