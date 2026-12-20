@@ -20,6 +20,19 @@ export function normalizeFolder(folder: string): string {
 }
 
 /**
+ * Tells in which subfolder of a shared folder a note lies.
+ *
+ * @param path - Vault path of the note.
+ * @param folder - Normalized folder path (`''` = vault root).
+ * @returns The subfolder relative to `folder`, e.g. `Week 1`, or `''` if the note lies directly in it.
+ */
+export function subfolderOf(path: string, folder: string): string {
+  const relative = folder === '' ? path : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path;
+  const slash = relative.lastIndexOf('/');
+  return slash === -1 ? '' : relative.slice(0, slash);
+}
+
+/**
  * Tells whether a path lies inside a folder (at any depth).
  *
  * @param path - Vault path of a file or folder.

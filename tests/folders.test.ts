@@ -1,7 +1,7 @@
 // Sharing folders: rules for adding, revoking and following moves of notes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { folderDeleted, folderRenamed, groupScope, isInFolder, noteCreated, noteMoved, parseDroppedText, reconcileFolder, revokeNote, shareFolder, shareNote, unshareFolder } from '../src/core/folders';
+import { folderDeleted, folderRenamed, groupScope, isInFolder, noteCreated, noteMoved, parseDroppedText, reconcileFolder, revokeNote, shareFolder, shareNote, subfolderOf, unshareFolder } from '../src/core/folders';
 import { createSession, grantAccess, migrateSession, renamePath, scopeEntryFor } from '../src/core/session';
 import type { Session } from '../src/types';
 
@@ -128,4 +128,12 @@ test('dropped text: obsidian:// addresses of this vault and wiki links', () => {
     { kind: 'link', link: 'Notiz B' },
     { kind: 'link', link: 'Bild.png' },
   ]);
+});
+
+test('a note under a shared folder shows only its subfolder', () => {
+  assert.equal(subfolderOf('Kurse/Bio/Enzyme.md', 'Kurse/Bio'), '');
+  assert.equal(subfolderOf('Kurse/Bio/Übungen/Blatt 3.md', 'Kurse/Bio'), 'Übungen');
+  assert.equal(subfolderOf('Kurse/Bio/a/b/c.md', 'Kurse/Bio'), 'a/b');
+  assert.equal(subfolderOf('Top.md', ''), '', 'vault root');
+  assert.equal(subfolderOf('Sub/Top.md', ''), 'Sub', 'vault root');
 });

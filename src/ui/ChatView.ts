@@ -2,11 +2,11 @@ import { Component, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type W
 import type { LiveTurn } from '../agent/AgentRunner';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
 import { MAX_REFERENCES } from '../core/references';
-import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, unshareFolder } from '../core/folders';
+import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, subfolderOf, unshareFolder } from '../core/folders';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
-import { formatCost, formatNumber, formatTokens, t, type MessageKey } from '../i18n';
+import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
@@ -1873,8 +1873,11 @@ export class ChatView extends ItemView {
     }
   }
 
-  private renderScopeRow(parent: HTMLElement, session: Session, entry: ScopeEntry): void {
-    const row = parent.createDiv({ cls: 'tephra-row', attr: { role: 'listitem' } });
+  /**
+   * @param folder - Set for a note listed under its shared folder: the path line then shows only the subfolder, if any.
+   */
+  private renderScopeRow(parent: HTMLElement, session: Session, entry: ScopeEntry, folder?: string): void {
+    const row = parent.createDiv({ cls: 'tephra-row tephra-row--scope', attr: { role: 'listitem' } });
     icon(row, 'file-text', 'tephra-row__icon');
     const main = row.createDiv({ cls: 'tephra-row__main' });
     const titleLine = main.createDiv({ cls: 'tephra-row__title' });
@@ -1888,7 +1891,10 @@ export class ChatView extends ItemView {
       const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
       badge(titleLine, sourceLabel, 'neutral');
     }
-    main.createDiv({ cls: 'tephra-row__meta', text: entry.path });
+    const location = folder === undefined ? entry.path : subfolderOf(entry.path, folder);
+    if (location) {
+      main.createDiv({ cls: 'tephra-row__meta', text: location });
+    }
 
     const controls = row.createDiv({ cls: 'tephra-row__controls' });
     button(controls, { icon: 'shield-off', ariaLabel: t('scope.revokeAria', { title: noteTitle(entry.path) }), variant: 'ghost' }, () => {
@@ -1899,16 +1905,28 @@ export class ChatView extends ItemView {
   }
 
   private renderScopeFolder(parent: HTMLElement, session: Session, grant: FolderGrant, entries: ScopeEntry[]): void {
-    const folderName = grant.path.split('/').pop() || grant.path || '/';
-    const group = parent.createDiv({ cls: 'tephra-folder', attr: { role: 'listitem' } });
+    const folderPath = grant.path || '/';
+    const folderName = grant.path.split('/').pop() || folderPath;
     const expanded = this.expandedFolders.has(grant.path);
-    const row = group.createDiv({ cls: 'tephra-row tephra-row--folder' });
-    const toggle = row.createEl('button', {
+    const card = parent.createDiv({ cls: `tephra-folder${expanded ? ' is-open' : ''}`, attr: { role: 'listitem' } });
+    const head = card.createDiv({ cls: 'tephra-folder__head' });
+    // The whole head opens the folder; the revoke button sits beside it, not inside it.
+    const toggle = head.createEl('button', {
       cls: 'tephra-folder__toggle',
-      attr: { type: 'button', 'aria-expanded': String(expanded), 'aria-label': t('scope.folder.toggle', { folder: grant.path || '/' }) },
+      attr: { type: 'button', 'aria-expanded': String(expanded), title: t('scope.folder.toggle', { folder: folderPath }) },
     });
-    icon(toggle, expanded ? 'chevron-down' : 'chevron-right', 'tephra-folder__chevron');
-    icon(toggle, expanded ? 'folder-open' : 'folder', 'tephra-row__icon');
+    icon(toggle.createSpan({ cls: 'tephra-folder__tile' }), expanded ? 'folder-open' : 'folder');
+    const text = toggle.createSpan({ cls: 'tephra-folder__text' });
+    text.createSpan({ cls: 'tephra-folder__title', text: folderName });
+    const stats = [tCount('scope.folder.count', entries.length)];
+    if (grant.excluded.length > 0) {
+      stats.push(tCount('scope.folder.excludedCount', grant.excluded.length));
+    }
+    text.createSpan({ cls: 'tephra-folder__stats', text: stats.join(' · ') });
+    if (grant.path.includes('/')) {
+      text.createSpan({ cls: 'tephra-folder__path', text: folderPath });
+    }
+    icon(toggle, 'chevron-down', 'tephra-folder__chevron');
     toggle.addEventListener('click', () => {
       if (this.expandedFolders.has(grant.path)) {
         this.expandedFolders.delete(grant.path);
@@ -1917,31 +1935,23 @@ export class ChatView extends ItemView {
       }
       this.renderScopePanel();
     });
-    const main = row.createDiv({ cls: 'tephra-row__main' });
-    const titleLine = main.createDiv({ cls: 'tephra-row__title' });
-    titleLine.createSpan({ cls: 'tephra-row__link', text: folderName });
-    badge(titleLine, t('scope.source.folder'), 'neutral');
-    main.createDiv({ cls: 'tephra-row__meta', text: grant.path || '/' });
-    main.createDiv({ cls: 'tephra-row__meta', text: t('scope.folder.count', { count: entries.length }) });
-    if (grant.excluded.length > 0) {
-      main.createDiv({ cls: 'tephra-row__meta', text: t('scope.folder.excluded', { count: grant.excluded.length }) });
-    }
-    const controls = row.createDiv({ cls: 'tephra-row__controls' });
-    button(controls, { icon: 'shield-off', ariaLabel: t('scope.folder.revokeAria', { folder: grant.path || '/' }), variant: 'ghost' }, () => {
+    button(head, { icon: 'shield-off', ariaLabel: t('scope.folder.revokeAria', { folder: folderPath }), variant: 'ghost', cls: 'tephra-folder__revoke' }, () => {
       const revoked = unshareFolder(session, grant.path);
       this.expandedFolders.delete(grant.path);
-      this.pushEvent(session, t('event.folderRevoked', { folder: grant.path || '/', count: revoked.length }), 'info');
+      this.pushEvent(session, t('event.folderRevoked', { folder: folderPath, count: revoked.length }), 'info');
     });
 
     if (!expanded) {
       return;
     }
-    const children = group.createDiv({ cls: 'tephra-folder__children', attr: { role: 'list' } });
-    if (entries.length === 0) {
-      children.createDiv({ cls: 'tephra-list__empty', text: t('scope.folder.empty') });
-    }
+    const children = card.createDiv({ cls: 'tephra-folder__children', attr: { role: 'list' } });
     for (const entry of entries) {
-      this.renderScopeRow(children, session, entry);
+      this.renderScopeRow(children, session, entry, grant.path);
+    }
+    const notes = card.createDiv({ cls: 'tephra-folder__notes' });
+    notes.createDiv({ text: t(entries.length === 0 ? 'scope.folder.empty' : 'scope.folder.live') });
+    if (grant.excluded.length > 0) {
+      notes.createDiv({ text: t('scope.folder.excluded', { count: grant.excluded.length }) });
     }
   }
 

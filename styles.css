@@ -2468,50 +2468,142 @@ body.is-mobile .tephra-context__text {
   min-height: var(--tephra-hit-small);
 }
 
-/* Access tab: shared folders and the drop zone for notes and folders. */
+/* Access tab: a shared folder is a card. Its head opens the list of notes; revoking sits beside it. */
 .tephra-folder {
   display: flex;
   flex-direction: column;
-  gap: var(--tephra-space-1);
+  overflow: hidden;
+  border: var(--tephra-border);
+  border-radius: var(--tephra-radius-m);
+  background: var(--tephra-surface-raised);
+}
+
+.tephra-folder__head {
+  display: flex;
+  align-items: center;
+  gap: var(--tephra-space-hair);
+  padding-inline-end: var(--tephra-space-2);
+  transition: background-color var(--tephra-duration-in) var(--tephra-ease);
+}
+
+/* Hovering the toggle lights up the whole head, so the card reads as one target. */
+.tephra-folder__head:has(> .tephra-folder__toggle:hover) {
+  background: var(--tephra-surface-hover);
 }
 
 .tephra-folder__toggle {
-  display: inline-flex;
+  display: flex;
+  flex: 1;
   align-items: center;
-  gap: var(--tephra-space-hair);
-  flex: none;
-  min-width: var(--tephra-hit-small);
-  min-height: var(--tephra-hit-small);
-  padding: 0;
+  gap: var(--tephra-space-2);
+  min-width: 0;
+  height: auto;
+  min-height: var(--tephra-hit);
+  padding: var(--tephra-space-2);
   border: none;
-  border-radius: var(--tephra-radius-s);
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
-  color: var(--tephra-text-muted);
+  color: var(--tephra-text);
+  text-align: start;
+  white-space: normal;
   cursor: pointer;
 }
 
 .tephra-folder__toggle:hover {
-  color: var(--tephra-text);
+  background: transparent;
 }
 
 .tephra-folder__toggle:focus-visible {
   outline: none;
-  box-shadow: var(--tephra-focus-ring);
+  box-shadow: inset var(--tephra-focus-ring);
 }
 
-.tephra-folder__toggle .tephra-row__icon {
-  margin-top: 0;
+.tephra-folder__tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tephra-space-8);
+  height: var(--tephra-space-8);
+  border-radius: var(--tephra-radius-m);
+  background: var(--tephra-agent-soft);
   color: var(--tephra-agent);
+  --icon-size: var(--tephra-icon-s);
 }
 
+.tephra-folder__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--tephra-space-hair);
+  min-width: 0;
+}
+
+.tephra-folder__title {
+  font-size: var(--tephra-font-s);
+  font-weight: var(--tephra-weight-strong);
+  line-height: var(--tephra-line-tight);
+  overflow-wrap: anywhere;
+}
+
+.tephra-folder__stats {
+  color: var(--tephra-text-muted);
+  font-size: var(--tephra-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.tephra-folder__path {
+  overflow: hidden;
+  color: var(--tephra-text-faint);
+  font-size: var(--tephra-font-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tephra-folder__chevron {
+  flex: none;
+  color: var(--tephra-text-muted);
+  --icon-size: var(--tephra-icon-xs);
+  transition: transform var(--tephra-duration-in) var(--tephra-ease);
+}
+
+.tephra-folder.is-open .tephra-folder__chevron {
+  transform: rotate(180deg);
+}
+
+.tephra-folder__revoke {
+  flex: none;
+}
+
+/* The notes of an open folder: rows separated by hairlines instead of boxes. */
 .tephra-folder__children {
   display: flex;
   flex-direction: column;
-  gap: var(--tephra-space-1);
-  margin-left: var(--tephra-space-4);
-  padding-left: var(--tephra-space-2);
-  border-left: var(--tephra-border);
+  border-top: var(--tephra-border);
+}
+
+.tephra-folder__children .tephra-row {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding-inline-start: var(--tephra-space-4);
+}
+
+.tephra-folder__children .tephra-row + .tephra-row {
+  border-top: var(--tephra-border);
+}
+
+.tephra-folder__notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tephra-space-hair);
+  padding: var(--tephra-space-2) var(--tephra-space-3);
+  border-top: var(--tephra-border);
+  background: var(--tephra-surface-sunken);
+  color: var(--tephra-text-muted);
+  font-size: var(--tephra-font-xs);
+  line-height: var(--tephra-line-body);
 }
 
 .tephra-dropzone {
@@ -2549,6 +2641,15 @@ body.is-mobile .tephra-context__text {
 
   .tephra-row__controls {
     width: 100%;
+  }
+
+  /* A shared note has a single icon button, which still fits beside the text. */
+  .tephra-row--scope {
+    flex-wrap: nowrap;
+  }
+
+  .tephra-row--scope .tephra-row__controls {
+    width: auto;
   }
 }
 
@@ -2922,7 +3023,9 @@ body.is-mobile .tephra-context__text {
   .tephra-tab,
   .tephra-search,
   .tephra-chat-item,
-  .tephra-dropzone {
+  .tephra-dropzone,
+  .tephra-folder__head,
+  .tephra-folder__chevron {
     transition: none;
   }
 
