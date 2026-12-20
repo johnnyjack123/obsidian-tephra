@@ -53,7 +53,7 @@ Most AI plugins can read your whole vault. Tephra starts from the other end: the
 
 - **No vault tools.** The agent addresses shared notes by handles such as `n1`, and every tool call is checked against the chat's shares.
 - **Every edit is checked.** The agent has to quote the text it replaces. Large deletions, replacing a whole note, frontmatter changes, removed links or headings and any change to plugin code (for example `dataviewjs` blocks or inline `$=` queries) need your confirmation.
-- **No leaks through URLs.** The agent may only open addresses that come from a search, from your messages or from a shared note, never ones it built or wrote into a note itself. Addresses in your local network are blocked.
+- **No hidden leaks through URLs.** Addresses from a search, from your messages or from a shared note open directly. Any other address, including one the agent built or wrote into a note itself, is shown to you in full first and opens only if you allow it. Addresses in your local network are always blocked.
 - **Safe rendering.** Answers are shown without HTML or embeds. Remote images become links, and plugin code is shown as plain text instead of running.
 - **One guard for every file.** All file access goes through a single module that only reaches the notes you shared and the plugin's own folder (`.obsidian/plugins/tephra`). Other notes, the rest of the vault's configuration and the files on your computer are out of its reach, even for a bug in the plugin or an agent taken over by prompt injection. A test fails if any other code touches the vault or the file system directly.
 - **Keys stay in Obsidian's secret storage**, not in the plugin data. If an endpoint's address changes outside this device's settings (for example through sync), nothing is sent until you confirm the new address.
@@ -65,7 +65,7 @@ The isolation happens in the plugin, not in the operating system: Obsidian plugi
 Tephra connects only to what you set up or switch on. There is no telemetry, no analytics and no account of its own.
 
 - **Your model provider.** Each message goes to the endpoint of the chosen profile, together with the chat history, your personal instructions and the parts of shared notes the agent reads. The plugin also asks that endpoint for its list of models. With a local server (llama.cpp, LM Studio, Ollama, …) nothing leaves your computer.
-- **Web research, only in chats where you switch it on.** It is off in every new chat. Search queries go to the search provider you chose (DuckDuckGo, your SearXNG instance, Brave, Tavily, or Anthropic's server-side search), and the agent opens pages from the results, from your messages or from shared notes. Addresses in your local network are blocked.
+- **Web research, only in chats where you switch it on.** It is off in every new chat. Search queries go to the search provider you chose (DuckDuckGo, your SearXNG instance, Brave, Tavily, or Anthropic's server-side search), and the agent opens pages from the results, from your messages or from shared notes; any other address only after you allow it. Addresses in your local network are blocked.
 - **models.dev**, for hosted models whose server does not report the context size or prices. The plugin downloads the public model list (about 7 MB, at most once a week) and searches it on your device: no model name, chat or note is sent. Local servers are never looked up. You can switch this off in the settings (*Look up context sizes on models.dev*).
 
 ## Installation

@@ -355,7 +355,7 @@ export interface SummaryMessage extends ChatMessageBase {
 }
 
 /** What a consent card asks for. */
-export type ConsentKind = 'origin' | 'link' | 'risky-edit';
+export type ConsentKind = 'origin' | 'link' | 'risky-edit' | 'url';
 
 /** Possible outcomes of a consent card. */
 export type ConsentStatus = 'pending' | 'granted' | 'approved' | 'denied' | 'cancelled';
@@ -383,10 +383,12 @@ export interface ConsentMessage extends ChatMessageBase {
   path: string;
   /** For link requests: the note that contains the link. */
   fromPath?: string;
-  /** The agent's stated reason (link requests). */
+  /** The agent's stated reason (link and web page requests). */
   reason?: string;
   /** Details for risky edits. */
   edit?: RiskyEditDetails;
+  /** For web page requests: the complete address, exactly as it would be opened. */
+  url?: string;
 }
 
 /** Any entry in a session's chat history. */

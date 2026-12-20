@@ -140,8 +140,9 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Geschrieben wird nur, wenn an der Stelle noch genau der Text steht, den der Agent gelesen hat. Hast du inzwischen etwas geändert, wird die Änderung abgewiesen und der Agent liest neu. Die Notiz muss deshalb nicht gesperrt werden.
    - Bei geöffneten Notizen läuft die Änderung über den Editor, deshalb funktioniert Strg+Z wie gewohnt.
 5. **Webrecherche mit Herkunftsprüfung:**
-   - Aufrufen darf der Agent nur Adressen, die aus einer Suche, aus deinen Nachrichten oder aus einer freigegebenen Notiz stammen. Eine selbst zusammengesetzte URL wird abgewiesen, damit eine eingeschleuste Anweisung keine Notizinhalte in einer Adresse nach außen schicken kann.
-   - Adressen, die der Agent selbst in eine Notiz geschrieben hat (auch über angenommene Vorschläge), zählen nicht als „aus der Notiz“. Das Plugin merkt sie sich in `agent-urls.json`, auch über einen Neustart hinweg.
+   - Adressen aus einer Suche, aus deinen Nachrichten oder aus einer freigegebenen Notiz ruft der Agent direkt auf. Jede andere Adresse, etwa eine selbst zusammengesetzte, zeigt dir das Plugin vorher vollständig an, den Server fett hervorgehoben, und ruft sie nur auf, wenn du zustimmst. Aufgerufen wird genau die angezeigte Adresse. So kann eine eingeschleuste Anweisung keine Notizinhalte unbemerkt in einer Adresse nach außen schicken.
+   - Lehnst du eine Adresse ab, fragt der Agent im selben Chat nicht noch einmal danach.
+   - Adressen, die der Agent selbst in eine Notiz geschrieben hat (auch über angenommene Vorschläge), zählen nicht als „aus der Notiz“ und brauchen deshalb ebenfalls deine Zustimmung. Das Plugin merkt sie sich in `agent-urls.json`, auch über einen Neustart hinweg.
    - Adressen im lokalen Netz und auf diesem Rechner sind gesperrt. Am Desktop prüft das Plugin dabei auch, wohin ein Name tatsächlich aufgelöst wird, und jede Weiterleitung einzeln. Auf Mobilgeräten wird nur die Adresse selbst geprüft.
    - Webrecherche ist pro Chat ausgeschaltet, bis du sie einschaltest.
 6. **Sichere Chat-Anzeige:**
@@ -183,7 +184,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 Tephra verbindet sich nur mit dem, was du einrichtest oder einschaltest. Es gibt keine Telemetrie, keine Statistik und kein eigenes Konto.
 
 - **Dein Modellanbieter:** Jede Nachricht geht an den Endpunkt des gewählten Profils, zusammen mit dem Verlauf, deinen persönlichen Anweisungen und den Teilen freigegebener Notizen, die der Agent liest. Außerdem fragt das Plugin dort die Liste der Modelle ab. Mit einem lokalen Server (llama.cpp, LM Studio, Ollama, …) verlässt nichts deinen Rechner.
-- **Webrecherche, nur in Chats, in denen du sie einschaltest:** In jedem neuen Chat ist sie aus. Suchanfragen gehen an den gewählten Suchanbieter (DuckDuckGo, deine SearXNG-Instanz, Brave, Tavily oder die serverseitige Suche von Anthropic), und der Agent ruft Seiten aus den Ergebnissen, deinen Nachrichten oder freigegebenen Notizen auf. Adressen im lokalen Netz sind gesperrt.
+- **Webrecherche, nur in Chats, in denen du sie einschaltest:** In jedem neuen Chat ist sie aus. Suchanfragen gehen an den gewählten Suchanbieter (DuckDuckGo, deine SearXNG-Instanz, Brave, Tavily oder die serverseitige Suche von Anthropic), und der Agent ruft Seiten aus den Ergebnissen, deinen Nachrichten oder freigegebenen Notizen auf, jede andere Adresse nur nach deiner Zustimmung. Adressen im lokalen Netz sind gesperrt.
 - **models.dev:** für gehostete Modelle, deren Server Kontextgröße oder Preise nicht meldet. Das Plugin lädt die öffentliche Modellliste herunter (etwa 7 MB, höchstens einmal pro Woche) und durchsucht sie auf deinem Gerät: Es wird kein Modellname, Chat oder Notizinhalt gesendet. Lokale Server werden nie nachgeschlagen. In den Einstellungen kannst du das ausschalten.
 
 ## Wo die Daten liegen

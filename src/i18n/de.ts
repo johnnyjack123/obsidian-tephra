@@ -177,6 +177,10 @@ export const de: Messages = {
   'consent.risky.hunks': '{count} Ersetzung(en) ansehen',
   'consent.risky.nothing': '(nichts)',
   'consent.risky.allow': 'Trotzdem zulassen',
+  'consent.url.title': 'Webseite aufrufen?',
+  'consent.url.text': 'Der Agent möchte eine Adresse aufrufen, die nicht aus einer Suche, deinen Nachrichten oder einer freigegebenen Notiz stammt:',
+  'consent.url.hint': 'Prüf die ganze Adresse: Alles darin geht an diesen Server, auch Text aus deinen Notizen, den eine eingeschleuste Anweisung hineingeschrieben haben könnte.',
+  'consent.url.allow': 'Aufrufen',
   'consent.status.granted': 'Freigegeben',
   'consent.status.approved': 'Zugelassen',
   'consent.status.denied': 'Abgelehnt',
@@ -388,7 +392,9 @@ export const de: Messages = {
   'tool.web.search': '„{query}“ gesucht ({count} Ergebnisse)',
   'tool.web.noResults': 'Keine Ergebnisse für „{query}“',
   'tool.web.fetch': '„{title}“ gelesen',
-  'tool.web.unknownUrl': 'Blockiert: {url} stammt nicht aus einer Suche, deinen Nachrichten oder einer freigegebenen Notiz',
+  'tool.web.urlDenied': 'Aufruf von {url} abgelehnt',
+  'tool.web.urlCancelled': 'Aufruf von {url} abgebrochen',
+  'tool.web.urlDeniedBefore': '{url} hast du in diesem Chat schon abgelehnt',
 
   // Webrecherche
   'web.problem.none': 'in den Einstellungen ist kein Suchanbieter gewählt',

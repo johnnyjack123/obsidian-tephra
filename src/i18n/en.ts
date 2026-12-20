@@ -178,6 +178,10 @@ export const en = {
   'consent.risky.hunks': 'View {count} replacement(s)',
   'consent.risky.nothing': '(nothing)',
   'consent.risky.allow': 'Allow anyway',
+  'consent.url.title': 'Open a web page?',
+  'consent.url.text': 'The agent wants to open an address that did not come from a search, your messages or a shared note:',
+  'consent.url.hint': 'Check the whole address: everything in it goes to that server, including note text that an injected instruction may have put there.',
+  'consent.url.allow': 'Open',
   'consent.status.granted': 'Shared',
   'consent.status.approved': 'Allowed',
   'consent.status.denied': 'Declined',
@@ -389,7 +393,9 @@ export const en = {
   'tool.web.search': 'Searched “{query}” ({count} results)',
   'tool.web.noResults': 'No results for “{query}”',
   'tool.web.fetch': 'Read “{title}”',
-  'tool.web.unknownUrl': 'Blocked: {url} did not come from a search, your messages or a shared note',
+  'tool.web.urlDenied': 'Declined to open {url}',
+  'tool.web.urlCancelled': 'Opening {url} was cancelled',
+  'tool.web.urlDeniedBefore': 'You already declined {url} in this chat',
 
   // Web research
   'web.problem.none': 'no search provider selected in the settings',

@@ -1181,6 +1181,23 @@ body.is-mobile .tephra-inline-marker {
   overflow-wrap: anywhere;
 }
 
+/* The complete address of a web page request: it wraps anywhere, nothing is cut off. */
+.tephra-consent__url {
+  padding: var(--tephra-space-1-5) var(--tephra-space-2);
+  border-radius: var(--tephra-radius-s);
+  background: var(--tephra-surface-sunken);
+  color: var(--tephra-text-muted);
+  font-family: var(--tephra-font-mono);
+  font-size: var(--tephra-font-xs);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.tephra-consent__url strong {
+  color: var(--tephra-text);
+  font-weight: var(--tephra-weight-strong);
+}
+
 .tephra-consent__reasons {
   margin: 0;
   padding-left: var(--tephra-space-4);

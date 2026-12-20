@@ -507,6 +507,31 @@ function modeHint(session: Session): string {
   }
 }
 
+/**
+ * Writes an address in full, nothing shortened, with its host in bold:
+ * everything in it goes to that server.
+ */
+function renderFullUrl(el: HTMLElement, url: string): void {
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) {
+    el.setText(url);
+    return;
+  }
+  const start = url.indexOf(parsed.host);
+  if (start < 0) {
+    el.setText(url);
+    return;
+  }
+  el.appendText(url.slice(0, start));
+  el.createEl('strong', { text: parsed.host });
+  el.appendText(url.slice(start + parsed.host.length));
+}
+
 function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTMLElement {
   const pending = message.status === 'pending';
   const el = createDiv({ cls: `tephra-consent tephra-consent--${message.kind}${pending ? ' is-pending' : ''}`, attr: { role: 'group' } });
@@ -545,6 +570,20 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
       const actions = el.createDiv({ cls: 'tephra-consent__actions' });
       button(actions, { label: t('consent.share'), icon: 'shield-check', variant: 'primary' }, () => decide('granted'));
       button(actions, { label: t('consent.decline'), icon: 'x', variant: 'ghost' }, () => decide('denied'));
+    }
+  } else if (message.kind === 'url' && message.url) {
+    icon(header, 'globe', 'tephra-consent__icon tephra-consent__icon--warning');
+    header.createSpan({ cls: 'tephra-consent__title', text: t('consent.url.title') });
+    el.createDiv({ cls: 'tephra-consent__text', text: t('consent.url.text') });
+    renderFullUrl(el.createDiv({ cls: 'tephra-consent__url' }), message.url);
+    if (message.reason) {
+      el.createDiv({ cls: 'tephra-consent__reason', text: message.reason });
+    }
+    el.createDiv({ cls: 'tephra-consent__hint', text: t('consent.url.hint') });
+    if (pending) {
+      const actions = el.createDiv({ cls: 'tephra-consent__actions' });
+      button(actions, { label: t('consent.decline'), icon: 'x', variant: 'primary' }, () => decide('denied'));
+      button(actions, { label: t('consent.url.allow'), icon: 'globe', variant: 'secondary' }, () => decide('approved'));
     }
   } else if (message.edit) {
     const edit = message.edit;
