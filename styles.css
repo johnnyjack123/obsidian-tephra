@@ -1,6 +1,6 @@
 /* ==========================================================================
    Tephra – design tokens
-   Every component below uses only these --sa-* tokens. The tokens map onto
+   Every component below uses only these --tephra-* tokens. The tokens map onto
    Obsidian's own theme variables, so the plugin follows the active theme
    (palette, density, radius, motion) in light and dark mode. Fallback values
    exist only here, never in component rules.
@@ -334,8 +334,9 @@ body.is-mobile {
   font-size: var(--tephra-font-xs);
 }
 
+/* Stronger than every display rule of the elements it hides. */
 .tephra-view .is-hidden {
-  display: none !important;
+  display: none;
 }
 
 /* ==========================================================================
@@ -728,11 +729,15 @@ body.is-mobile .tephra-inline-marker {
    Chat view: layout
    ========================================================================== */
 
+/* Beats Obsidian's `.workspace-leaf-content .view-content` padding. */
+.workspace-leaf-content .view-content.tephra-view {
+  /* The bottom inset keeps the composer clear of Obsidian's floating status bar (set by the view). */
+  padding: 0 0 var(--tephra-bottom-inset, 0px);
+}
+
 .tephra-view {
   display: flex;
   flex-direction: column;
-  /* The bottom inset keeps the composer clear of Obsidian's floating status bar (set by the view). */
-  padding: 0 0 var(--tephra-bottom-inset, 0px) !important;
   overflow: hidden;
   font-size: var(--tephra-font-s);
   color: var(--tephra-text);
@@ -1343,14 +1348,18 @@ body.is-mobile .tephra-inline-marker {
   min-height: var(--tephra-hit);
   max-height: var(--tephra-composer-max);
   padding: var(--tephra-space-1) var(--tephra-space-1-5);
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
   resize: none;
   field-sizing: content;
   font-size: var(--tephra-font-s);
   line-height: var(--tephra-line-body);
   color: var(--tephra-text);
+}
+
+/* Above Obsidian's own `textarea` states, which would frame the field inside the card. */
+.tephra-view .tephra-composer__input {
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 
 .tephra-composer__input:disabled {
@@ -1557,7 +1566,7 @@ body.is-mobile .tephra-context__text {
 
 /* Narrow sidebars: the price stays, the token count moves to the tooltip. */
 @container (max-width: 300px) {
-  .tephra-context:has(.tephra-context__cost) .tephra-context__text {
+  .tephra-context.has-cost .tephra-context__text {
     display: none;
   }
 }
@@ -2139,12 +2148,16 @@ body.is-mobile .tephra-context__text {
   flex: 1;
   min-width: 0;
   min-height: var(--tephra-hit-small);
-  padding: 0 !important;
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
   color: var(--tephra-text);
   font-size: var(--tephra-font-s);
+}
+
+/* Above Obsidian's own `input[type=search]` states: the search box draws the frame. */
+.tephra-view .tephra-search .tephra-search__input {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 
 .tephra-overview__list {
@@ -2485,17 +2498,13 @@ body.is-mobile .tephra-context__text {
   align-items: center;
   gap: var(--tephra-space-hair);
   padding-inline-end: var(--tephra-space-2);
-  transition: background-color var(--tephra-duration-in) var(--tephra-ease);
 }
 
-/* Hovering the toggle lights up the whole head, so the card reads as one target. */
-.tephra-folder__head:has(> .tephra-folder__toggle:hover) {
-  background: var(--tephra-surface-hover);
-}
-
+/* The toggle fills the head up to the revoke button, which has a hover of its own. */
 .tephra-folder__toggle {
   display: flex;
   flex: 1;
+  align-self: stretch;
   align-items: center;
   gap: var(--tephra-space-2);
   min-width: 0;
@@ -2510,10 +2519,11 @@ body.is-mobile .tephra-context__text {
   text-align: start;
   white-space: normal;
   cursor: pointer;
+  transition: background-color var(--tephra-duration-in) var(--tephra-ease);
 }
 
 .tephra-folder__toggle:hover {
-  background: transparent;
+  background: var(--tephra-surface-hover);
 }
 
 .tephra-folder__toggle:focus-visible {
@@ -3034,7 +3044,7 @@ body.is-mobile .tephra-context__text {
   .tephra-search,
   .tephra-chat-item,
   .tephra-dropzone,
-  .tephra-folder__head,
+  .tephra-folder__toggle,
   .tephra-folder__chevron {
     transition: none;
   }

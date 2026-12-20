@@ -1550,6 +1550,7 @@ export class ChatView extends ItemView {
       cls: 'tephra-context__text',
       text: info.window !== null ? `${info.estimated ? '~' : ''}${formatTokens(info.used)} / ${formatTokens(info.window)}` : `${info.estimated ? '~' : ''}${formatTokens(info.used)}`,
     });
+    el.toggleClass('has-cost', costText !== '');
     if (costText) {
       el.createSpan({ cls: 'tephra-context__cost', text: costText });
     }
