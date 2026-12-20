@@ -6,6 +6,18 @@ Ein KI-Agent in der rechten Seitenleiste von Obsidian, der **nur die Notizen sie
 
 Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache von Obsidian.
 
+> [!WARNING]
+> **Noch in der Erprobung - zuerst ein Backup.** Tephra ist jung und wird noch getestet. Fehler, auch solche, die
+> Notizen beschädigen oder löschen, sind nicht ausgeschlossen. Lege vor der Installation eine vollständige Kopie jedes
+> Vaults an, in dem du Tephra nutzt, und sichere ihn weiter, solange du das Plugin verwendest. Das Core-Plugin
+> *Dateiwiederherstellung* von Obsidian hält Schnappschüsse deiner Notizen und kann helfen, ersetzt aber kein Backup.
+
+> [!NOTE]
+> **Vollständig mit KI geschrieben.** Der gesamte Code von Tephra - Plugin und Tests - stammt von einer KI (Claude von
+> Anthropic), unter der Anleitung seines Autors. Die Funktionen hat ein Mensch in Obsidian ausprobiert, bisher in einem
+> Test-Vault. Die Sicherheit wurde durch ein Audit geprüft, ebenfalls von einer KI und nicht von einem menschlichen
+> Sicherheitsexperten.
+
 ## Funktionen
 
 - **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
@@ -151,14 +163,28 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Unverschlüsselte Verbindungen zu entfernten Servern werden in den Einstellungen als Warnung angezeigt.
 9. **Endpunkte pro Gerät bestätigt:** Ändert sich die Adresse, der Typ oder der Schlüsseleintrag eines Profils außerhalb der Einstellungen dieses Geräts (z. B. durch Sync der Plugin-Daten), sendet das Plugin nichts dorthin, bis du die neue Adresse in den Einstellungen bestätigst. Beim ersten Start mit dieser Prüfung gelten die vorhandenen Profile als bestätigt. Die Bestätigungen liegen im lokalen Speicher von Obsidian auf diesem Gerät, nicht im Vault.
 10. **Gespeicherte Sitzungen werden geprüft:** Sitzungsdateien liegen im Vault. Freigaben darin, die nicht die erwartete Form haben, werden beim Laden verworfen.
+11. **Ein Wächter für alle Dateizugriffe:**
+    - Jeder Lese- und Schreibzugriff des Plugins läuft über ein einziges Modul (`src/security/FileGuard.ts`). Es erreicht nur die Notizen, die im jeweiligen Chat freigegeben sind, und den eigenen Plugin-Ordner `.obsidian/plugins/tephra`.
+    - Pfade mit `..`, absolute Pfade, Laufwerksbuchstaben und andere Ordner unter `.obsidian` weist es ab, bevor Obsidian sie überhaupt sieht. Auch bei einem Fehler im Plugin oder einem per Prompt-Injection gekaperten Agenten bleiben nicht freigegebene Notizen und die Dateien auf deinem Rechner außer Reichweite.
+    - Deine eigenen Aktionen, etwa das Annehmen eines Vorschlags oder das Zurücknehmen einer Änderung, dürfen zusätzlich Notizen erreichen, in denen der Chat noch Markierungen hat, auch nachdem du die Freigabe entzogen hast. Der Agent darf das nicht.
+    - Ein Architekturtest schlägt fehl, sobald anderer Code den Vault, das Dateisystem oder Node-Module direkt anspricht.
 
 **Grenzen (ehrlich):**
 
 - **Abschottung auf Plugin-Ebene:** Die Isolation findet im Plugin statt, nicht im Betriebssystem. Obsidian-Plugins laufen mit vollen Rechten. Die Garantie lautet also: Das Plugin gibt dem Modell nichts, was du nicht freigegeben hast.
+- **Auch der Wächter ist Teil des Plugins:** Er schützt vor Fehlern im Plugin-Code und vor dem Agenten, nicht vor anderen Plugins oder vor Schadcode, der das Plugin selbst verändert. Dateinamen sieht das Plugin weiterhin, etwa für die Auswahl beim Freigeben und zum Auflösen von Links. Um Markierungen zu zeichnen, liest es außerdem den Text geöffneter Editoren mit; an den Agenten geht davon nur Freigegebenes.
 - **Freigegebenes geht an den Anbieter:** Freigegebene Inhalte und deine persönlichen Anweisungen werden an den gewählten Anbieter gesendet, Suchanfragen an den gewählten Suchanbieter. Für vollständig lokale Verarbeitung nutze einen lokalen Server und SearXNG oder lass die Webrecherche aus.
 - **Entziehen löscht nicht alles:** Beim Entziehen einer Freigabe wird der Notizinhalt aus dem Verlauf entfernt, auch aus den Werkzeugaufrufen des Agenten. Was der Agent in seinen eigenen Antworten oder in einer Zusammenfassung des Chats bereits zitiert oder zusammengefasst hat, bleibt dort stehen.
 - **Schlüsselbund:** Andere Obsidian-Plugins können den Schlüsselbund ebenfalls lesen. Die Verschlüsselung des Betriebssystems schützt die Datei auf der Platte, nicht vor Programmen, die unter deinem Benutzerkonto laufen.
 - **Eingebettete Inhalte in Notizen:** Bilder, Einbettungen und Code, die bereits in deinen Notizen stehen, rendert Obsidian wie gewohnt. Die Prüfung oben gilt für das, was der Agent neu hineinschreibt.
+
+## Netzwerkzugriffe
+
+Tephra verbindet sich nur mit dem, was du einrichtest oder einschaltest. Es gibt keine Telemetrie, keine Statistik und kein eigenes Konto.
+
+- **Dein Modellanbieter:** Jede Nachricht geht an den Endpunkt des gewählten Profils, zusammen mit dem Verlauf, deinen persönlichen Anweisungen und den Teilen freigegebener Notizen, die der Agent liest. Außerdem fragt das Plugin dort die Liste der Modelle ab. Mit einem lokalen Server (llama.cpp, LM Studio, Ollama, …) verlässt nichts deinen Rechner.
+- **Webrecherche, nur in Chats, in denen du sie einschaltest:** In jedem neuen Chat ist sie aus. Suchanfragen gehen an den gewählten Suchanbieter (DuckDuckGo, deine SearXNG-Instanz, Brave, Tavily oder die serverseitige Suche von Anthropic), und der Agent ruft Seiten aus den Ergebnissen, deinen Nachrichten oder freigegebenen Notizen auf. Adressen im lokalen Netz sind gesperrt.
+- **models.dev:** für gehostete Modelle, deren Server Kontextgröße oder Preise nicht meldet. Das Plugin lädt die öffentliche Modellliste herunter (etwa 7 MB, höchstens einmal pro Woche) und durchsucht sie auf deinem Gerät: Es wird kein Modellname, Chat oder Notizinhalt gesendet. Lokale Server werden nie nachgeschlagen. In den Einstellungen kannst du das ausschalten.
 
 ## Wo die Daten liegen
 

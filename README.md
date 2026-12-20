@@ -6,6 +6,17 @@ An AI agent for the Obsidian sidebar that **only sees the notes you share with i
 
 Use a local model (llama.cpp, LM Studio, Ollama, …) or a cloud provider (Anthropic, OpenRouter or any OpenAI-compatible API). The interface is available in English and German.
 
+> [!WARNING]
+> **Still being tested - a backup first is mandatory.** Tephra is young and is still being tried out. Bugs, including
+> critical ones that damage or lose notes, cannot be ruled out. Before you install it, make a complete copy of your
+> vault - every vault you use it in - and keep backing it up while you use Tephra. Obsidian's core plugin *File
+> recovery* keeps snapshots of your notes and can help, but it does not replace backups made by hand.
+
+> [!NOTE]
+> **Written entirely with AI.** All of Tephra's code - the plugin and its tests - was written by an AI (Claude, by
+> Anthropic) under its author's direction. The features were tried out by a human in Obsidian, so far in a test vault.
+> Its security was checked by an audit, also done by AI, not by a human security expert.
+
 ## Why
 
 Most AI plugins can read your whole vault. Tephra starts from the other end: the agent has no tool to list, search or open arbitrary files. It knows only the notes you share, one by one or as a folder, and it has to ask before it opens a linked note. Isolation comes before convenience.
@@ -44,9 +55,18 @@ Most AI plugins can read your whole vault. Tephra starts from the other end: the
 - **Every edit is checked.** The agent has to quote the text it replaces. Large deletions, replacing a whole note, frontmatter changes, removed links or headings and any change to plugin code (for example `dataviewjs` blocks or inline `$=` queries) need your confirmation.
 - **No leaks through URLs.** The agent may only open addresses that come from a search, from your messages or from a shared note, never ones it built or wrote into a note itself. Addresses in your local network are blocked.
 - **Safe rendering.** Answers are shown without HTML or embeds. Remote images become links, and plugin code is shown as plain text instead of running.
+- **One guard for every file.** All file access goes through a single module that only reaches the notes you shared and the plugin's own folder (`.obsidian/plugins/tephra`). Other notes, the rest of the vault's configuration and the files on your computer are out of its reach, even for a bug in the plugin or an agent taken over by prompt injection. A test fails if any other code touches the vault or the file system directly.
 - **Keys stay in Obsidian's secret storage**, not in the plugin data. If an endpoint's address changes outside this device's settings (for example through sync), nothing is sent until you confirm the new address.
 
 The isolation happens in the plugin, not in the operating system: Obsidian plugins run with full rights. What the plugin guarantees is that the model gets nothing you did not share. Shared content goes to the provider you choose; for fully local processing, use a local model.
+
+## Network use
+
+Tephra connects only to what you set up or switch on. There is no telemetry, no analytics and no account of its own.
+
+- **Your model provider.** Each message goes to the endpoint of the chosen profile, together with the chat history, your personal instructions and the parts of shared notes the agent reads. The plugin also asks that endpoint for its list of models. With a local server (llama.cpp, LM Studio, Ollama, …) nothing leaves your computer.
+- **Web research, only in chats where you switch it on.** It is off in every new chat. Search queries go to the search provider you chose (DuckDuckGo, your SearXNG instance, Brave, Tavily, or Anthropic's server-side search), and the agent opens pages from the results, from your messages or from shared notes. Addresses in your local network are blocked.
+- **models.dev**, for hosted models whose server does not report the context size or prices. The plugin downloads the public model list (about 7 MB, at most once a week) and searches it on your device: no model name, chat or note is sent. Local servers are never looked up. You can switch this off in the settings (*Look up context sizes on models.dev*).
 
 ## Installation
 
@@ -76,10 +96,6 @@ npm test        # unit and integration tests
 ```
 
 A detailed guide in German, with the full security model and where the plugin stores its data, is in [docs/guide.de.md](docs/guide.de.md).
-
-## Built with AI
-
-Tephra was coded entirely with AI: the code, the tests and the documentation were written by Claude (Anthropic). A human set the direction, decided what to build and tested the plugin in Obsidian.
 
 ## License
 
