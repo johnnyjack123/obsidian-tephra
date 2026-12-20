@@ -70,13 +70,13 @@ Tephra connects only to what you set up or switch on. There is no telemetry, no 
 
 ## Installation
 
-Tephra is not in Obsidian's community plugin directory yet.
+1. In Obsidian, open *Settings → Community plugins*. If community plugins are still turned off, turn them on there first.
+2. Select **Browse**, search for **Tephra** and select **Install**.
+3. Select **Enable**.
 
-1. Download `tephra-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-tephra/releases/latest).
-2. Extract it into `<your vault>/.obsidian/plugins/`. This creates the folder `tephra`.
-3. Enable **Tephra** under *Settings → Community plugins*.
+Requires Obsidian 1.11.4 or later, on desktop or mobile. Obsidian then offers new versions under *Settings → Community plugins → Check for updates*.
 
-Requires Obsidian 1.11.4 or later, on desktop or mobile.
+To install by hand instead, download `tephra-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-tephra/releases/latest), extract it into `<your vault>/.obsidian/plugins/` (this creates the folder `tephra`) and enable **Tephra** under *Settings → Community plugins*.
 
 ## Getting started
 

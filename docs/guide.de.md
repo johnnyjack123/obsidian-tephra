@@ -210,7 +210,9 @@ Jede Anmerkung speichert die Stelle als **Textanker**: den markierten Text, ein 
 
 ## Installation
 
-Die ZIP-Datei des neuesten Releases in `<Vault>/.obsidian/plugins/` entpacken (es entsteht der Ordner `tephra`) und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
+In Obsidian *Einstellungen → Community-Plugins* öffnen und Community-Plugins einschalten, falls sie noch aus sind. Dann **Durchsuchen** wählen, nach **Tephra** suchen, **Installieren** und anschließend **Aktivieren**. Neue Versionen bietet Obsidian danach unter *Einstellungen → Community-Plugins → Nach Updates suchen* an.
+
+Von Hand: Die ZIP-Datei des [neuesten Releases](https://github.com/johnnyjack123/obsidian-tephra/releases/latest) in `<Vault>/.obsidian/plugins/` entpacken (es entsteht der Ordner `tephra`) und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
 
 Aus dem Quellcode:
 
