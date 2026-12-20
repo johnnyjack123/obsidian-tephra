@@ -1,6 +1,6 @@
 {
   "name": "scoped-agent",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Obsidian plugin: a sidebar AI agent that can only see the notes you explicitly share with it.",
   "main": "main.js",
   "private": true,
