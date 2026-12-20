@@ -116,7 +116,8 @@ export function locateStrict(doc: string, anchor: TextAnchor, expected: string):
   if (fits(anchor.start, STRICT_CONTEXT_AT_POSITION)) {
     return { from: anchor.start, to: anchor.start + len };
   }
-  let found: number | null = null;
+  // Widened on purpose: `consider` assigns it from a closure, which TypeScript's narrowing does not see.
+  let found = null as number | null;
   const consider = (from: number): boolean => {
     if (!fits(from, STRICT_CONTEXT_ELSEWHERE)) {
       return true;

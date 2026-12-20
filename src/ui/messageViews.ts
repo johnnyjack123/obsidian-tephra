@@ -135,7 +135,7 @@ export function cleanRenderedMarkdown(el: HTMLElement): void {
     anchor.setAttribute('rel', 'noopener noreferrer');
     anchor.setAttribute('target', '_blank');
   });
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const walker = el.doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node as Text;
     const restored = restoreNeutralized(text.data);
@@ -153,8 +153,9 @@ export function cleanRenderedMarkdown(el: HTMLElement): void {
  */
 export function wireInternalLinks(ctx: Pick<MessageRenderContext, 'services' | 'session'>, body: HTMLElement): void {
   body.addEventListener('click', (event) => {
-    const target = event.target instanceof HTMLElement ? event.target.closest('a.internal-link') : null;
-    if (target instanceof HTMLAnchorElement) {
+    const node = event.targetNode;
+    const target = node !== null && node.instanceOf(HTMLElement) ? node.closest('a.internal-link') : null;
+    if (target !== null && target.instanceOf(HTMLAnchorElement)) {
       event.preventDefault();
       const href = target.getAttribute('data-href') ?? target.getAttribute('href') ?? '';
       // Only existing notes: following a link to a missing note would create it.

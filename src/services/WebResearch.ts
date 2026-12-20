@@ -170,7 +170,7 @@ export class WebResearch {
     const deps = nodeFetcherDeps();
     if (deps) {
       try {
-        return await fetchChecked(url, { 'user-agent': navigator.userAgent, ...headers }, deps, { maxBytes: MAX_DOWNLOAD_CHARS * 2 });
+        return await fetchChecked(url, { 'user-agent': activeWindow.navigator.userAgent, ...headers }, deps, { maxBytes: MAX_DOWNLOAD_CHARS * 2 });
       } catch (error) {
         if (error instanceof BlockedTargetError) {
           console.warn('[tephra]', error.message);

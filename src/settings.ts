@@ -310,8 +310,14 @@ function sanitizeRecents(raw: unknown, profiles: ProviderProfile[]): RecentModel
     return [];
   }
   const known = new Set(profiles.map((profile) => profile.id));
-  return raw
-    .filter((entry): entry is RecentModel => typeof entry === 'object' && entry !== null && typeof entry.profileId === 'string' && typeof entry.model === 'string' && known.has(entry.profileId))
+  return (raw as unknown[])
+    .filter((entry): entry is RecentModel => {
+      if (typeof entry !== 'object' || entry === null) {
+        return false;
+      }
+      const candidate = entry as Record<string, unknown>;
+      return typeof candidate.profileId === 'string' && typeof candidate.model === 'string' && known.has(candidate.profileId);
+    })
     .map((entry) => ({ profileId: entry.profileId, model: entry.model, name: typeof entry.name === 'string' ? entry.name : entry.model, usedAt: typeof entry.usedAt === 'number' ? entry.usedAt : 0 }))
     .slice(0, MAX_RECENT_MODELS);
 }

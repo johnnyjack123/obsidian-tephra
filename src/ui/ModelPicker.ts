@@ -64,7 +64,7 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
 
   /** Builds the endpoint chips and loads the model list. */
   onOpen(): void {
-    super.onOpen();
+    void super.onOpen();
     this.chipsEl = createDiv({ cls: 'tephra-model-picker__chips', attr: { role: 'group', 'aria-label': t('picker.models.endpoints') } });
     this.noteEl = createDiv({ cls: 'tephra-model-picker__note' });
     this.resultContainerEl.before(this.chipsEl, this.noteEl);

@@ -1338,6 +1338,8 @@ body.is-mobile .tephra-inline-marker {
 
 .tephra-composer__input {
   width: 100%;
+  /* Set while typing from the text's scroll height, for browsers without `field-sizing`. */
+  height: var(--tephra-input-height, auto);
   min-height: var(--tephra-hit);
   max-height: var(--tephra-composer-max);
   padding: var(--tephra-space-1) var(--tephra-space-1-5);

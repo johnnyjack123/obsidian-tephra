@@ -34,7 +34,7 @@ export async function obsidianFetch(input: string | URL | Request, init?: Reques
       body = await input.arrayBuffer();
     }
   } else {
-    url = input.toString();
+    url = typeof input === 'string' ? input : 'href' in input ? input.href : input.url;
   }
 
   const headers: Record<string, string> = {};

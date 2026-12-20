@@ -3,7 +3,7 @@ import type { LiveTurn } from '../agent/AgentRunner';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
 import { MAX_REFERENCES } from '../core/references';
 import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, subfolderOf, unshareFolder } from '../core/folders';
-import { grantAccess, newId, scopeEntryFor } from '../core/session';
+import { newId, scopeEntryFor } from '../core/session';
 import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } from '../i18n';
@@ -1138,8 +1138,8 @@ export class ChatView extends ItemView {
   }
 
   private autosize(): void {
-    this.textarea.style.height = 'auto';
-    this.textarea.style.height = `${Math.min(this.textarea.scrollHeight, 240)}px`;
+    this.textarea.setCssProps({ '--tephra-input-height': 'auto' });
+    this.textarea.setCssProps({ '--tephra-input-height': `${Math.min(this.textarea.scrollHeight, 240)}px` });
   }
 
   private onComposerKey(event: KeyboardEvent): void {
@@ -2001,7 +2001,8 @@ export class ChatView extends ItemView {
       panel.addClass('is-drop-target');
     });
     this.registerDomEvent(panel, 'dragleave', (event) => {
-      if (!(event.relatedTarget instanceof Node) || !panel.contains(event.relatedTarget)) {
+      const related = event.relatedTarget as Node | null;
+      if (related === null || !related.instanceOf(Node) || !panel.contains(related)) {
         leave();
       }
     });
@@ -2256,13 +2257,13 @@ function contextRing(ratio: number): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const radius = 6;
   const circumference = 2 * Math.PI * radius;
-  const svg = document.createElementNS(ns, 'svg');
+  const svg = activeDocument.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('class', 'tephra-context__ring');
   svg.setAttribute('aria-hidden', 'true');
-  const track = document.createElementNS(ns, 'circle');
+  const track = activeDocument.createElementNS(ns, 'circle');
   track.setAttribute('class', 'tephra-context__track');
-  const bar = document.createElementNS(ns, 'circle');
+  const bar = activeDocument.createElementNS(ns, 'circle');
   bar.setAttribute('class', 'tephra-context__bar');
   for (const circle of [track, bar]) {
     circle.setAttribute('cx', '8');

@@ -120,8 +120,7 @@ class AgentCaretMarker implements LayerMarker {
   ) {}
 
   draw(): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'tephra-agent-caret';
+    const el = createDiv({ cls: 'tephra-agent-caret' });
     el.createDiv({ cls: 'tephra-agent-caret__bar' });
     el.createDiv({ cls: 'tephra-agent-caret__label' });
     this.adjust(el);

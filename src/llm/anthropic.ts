@@ -28,7 +28,8 @@ const WEB_MAX_USES = 5;
  * in the plugin, so they are removed before the request leaves.
  */
 function environmentHeaderNames(): Set<string> {
-  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  // The Node process the SDK reads its environment from; missing on mobile.
+  const env = typeof process === 'undefined' ? undefined : process.env;
   const raw = env?.ANTHROPIC_CUSTOM_HEADERS ?? '';
   const names = new Set<string>();
   for (const line of raw.split('\n')) {
@@ -179,13 +180,13 @@ export class AnthropicProvider implements LlmProvider {
               sink.tool(event.content_block.name);
             }
           } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-            const text = joinTextBlocks(snapshot.content as unknown[]);
+            const text = joinTextBlocks(snapshot.content);
             if (text !== lastText) {
               lastText = text;
               sink.text(text);
             }
           } else if (event.type === 'content_block_stop') {
-            const research = extractResearch(snapshot.content as unknown[]);
+            const research = extractResearch(snapshot.content);
             const key = JSON.stringify(research);
             if (research.length > 0 && key !== lastResearch) {
               lastResearch = key;
@@ -382,7 +383,7 @@ function toLlmError(error: unknown, baseUrl: string): LlmError {
     return new LlmError(t('llm.noConnection', { url: baseUrl }), error);
   }
   if (error instanceof Anthropic.APIError) {
-    return new LlmError(t('llm.anthropic.other', { status: error.status ?? '?', detail: error.message }), error);
+    return new LlmError(t('llm.anthropic.other', { status: typeof error.status === 'number' ? error.status : '?', detail: error.message }), error);
   }
   return new LlmError(t('llm.anthropic.unexpected'), error);
 }

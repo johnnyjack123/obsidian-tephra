@@ -998,7 +998,7 @@ export class FlashcardPanel {
     this.abort?.abort();
     this.abort = null;
     const active = this.el.doc.activeElement;
-    const hadFocus = active === this.el.doc.body || (active instanceof HTMLElement && this.el.contains(active));
+    const hadFocus = active === this.el.doc.body || (active !== null && active.instanceOf(HTMLElement) && this.el.contains(active));
     // Known cards are done for this round; the others come back at the end of the queue.
     answerCard(study.round, cardId, swipe === 'known');
     // Even when the same card comes next, it enters as a new one.
@@ -1058,8 +1058,8 @@ export class FlashcardPanel {
     if (!this.study || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) {
       return;
     }
-    const target = event.target;
-    if (!(target instanceof HTMLElement) || !this.el.contains(target) || target.closest('textarea, input, select, a, summary')) {
+    const target = event.targetNode;
+    if (target === null || !target.instanceOf(HTMLElement) || !this.el.contains(target) || target.closest('textarea, input, select, a, summary')) {
       return;
     }
     if (event.key === 'Escape') {
@@ -1072,7 +1072,7 @@ export class FlashcardPanel {
       return;
     }
     if (event.key === ' ' || event.key === 'Enter') {
-      if (target instanceof HTMLButtonElement) {
+      if (target.instanceOf(HTMLButtonElement)) {
         // A focused button handles Space and Enter itself.
         return;
       }

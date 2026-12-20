@@ -64,7 +64,7 @@ export function extractResearch(content: unknown[]): ResearchItem[] {
           .map((result: unknown) => toLink(result as Block))
           .filter((link): link is WebLink => link !== null);
       } else if (typeof block.content === 'object' && block.content !== null) {
-        item.error = String((block.content as Block).error_code ?? 'error');
+        item.error = errorCode((block.content as Block).error_code);
       }
     } else if (block.type === 'web_fetch_tool_result') {
       const result = (typeof block.content === 'object' && block.content !== null ? block.content : {}) as Block;
@@ -74,11 +74,16 @@ export function extractResearch(content: unknown[]): ResearchItem[] {
         item.url = result.url;
         item.results = isHttpUrl(result.url) ? [{ title, url: result.url }] : [];
       } else {
-        item.error = String(result.error_code ?? 'error');
+        item.error = errorCode(result.error_code);
       }
     }
   }
   return order.map((id) => items.get(id)).filter((item): item is ResearchItem => item !== undefined);
+}
+
+/** The error code of a failed server tool call, as text; anything that is not a string counts as a plain `error`. */
+function errorCode(value: unknown): string {
+  return typeof value === 'string' && value !== '' ? value : 'error';
 }
 
 function toLink(block: Block): WebLink | null {

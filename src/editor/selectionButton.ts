@@ -60,8 +60,7 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
       strictSide: false,
       arrow: false,
       create: (view) => {
-        const dom = document.createElement('div');
-        dom.className = 'tephra-ask-tooltip';
+        const dom = createDiv({ cls: 'tephra-ask-tooltip' });
         const button = dom.createEl('button', {
           cls: 'tephra-ask-btn',
           attr: { type: 'button', 'aria-label': t('selection.aria'), title: t('selection.title') },
@@ -111,7 +110,8 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
 
       pointerDownHandler(event: PointerEvent): void {
         // Presses on the button itself must not count as a new selection gesture.
-        if (event.target instanceof Element && event.target.closest('.tephra-ask-tooltip')) {
+        const node = event.targetNode;
+        if (node !== null && node.instanceOf(Element) && node.closest('.tephra-ask-tooltip')) {
           return;
         }
         this.pointerDown = true;
