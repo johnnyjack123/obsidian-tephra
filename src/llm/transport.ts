@@ -85,22 +85,23 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException ? error.name === 'AbortError' : error instanceof Error && error.name === 'AbortError';
 }
 
-type NodeHttp = typeof import('node:http');
+/** The part of `node:http` and `node:https` the Node transport uses. */
+type NodeHttp = Pick<typeof import('node:http'), 'request'>;
 
-function nodeModule(protocol: string): NodeHttp | null {
-  if (!nodeAvailable()) {
+async function nodeModule(protocol: string): Promise<NodeHttp | null> {
+  if (!Platform.isDesktop) {
     return null;
   }
   try {
     // Loaded lazily: these modules only exist in the desktop app.
-    return (protocol === 'https:' ? require('node:https') : require('node:http')) as NodeHttp;
+    return protocol === 'https:' ? await import('node:https') : await import('node:http');
   } catch {
     return null;
   }
 }
 
 function nodeAvailable(): boolean {
-  return Platform.isDesktopApp && typeof require === 'function';
+  return Platform.isDesktop;
 }
 
 /**
@@ -112,7 +113,7 @@ function nodeAvailable(): boolean {
  */
 async function nodeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-  const http = nodeModule(url.protocol);
+  const http = await nodeModule(url.protocol);
   if (!http) {
     throw new TypeError('Node transport unavailable');
   }

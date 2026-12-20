@@ -26,6 +26,9 @@ const context = await esbuild.context({
   ],
   format: "cjs",
   target: "es2022",
+  // Bundle import() as require(), which Obsidian's desktop app provides for
+  // Node's modules; a native import() of "node:https" would not resolve there.
+  supported: { "dynamic-import": false },
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,

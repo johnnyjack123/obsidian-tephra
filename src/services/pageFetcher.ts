@@ -1,4 +1,7 @@
-import type { LookupAddress, LookupOptions } from 'node:dns';
+/** One address from Node's `dns.lookup`; a type only, so nothing is loaded on mobile. */
+type LookupAddress = import('node:dns').LookupAddress;
+/** The options of Node's `dns.lookup`. */
+type LookupOptions = import('node:dns').LookupOptions;
 import { isPrivateAddress, parseFetchableUrl } from '../core/web';
 
 /**

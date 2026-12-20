@@ -67,7 +67,7 @@ export class Notice {
 }
 
 /** Platform flags. */
-export const Platform = { isDesktopApp: true, isMobile: false };
+export const Platform = { isDesktop: true, isDesktopApp: true, isMobile: false };
 
 /** Base class of files and folders. */
 export class TAbstractFile {

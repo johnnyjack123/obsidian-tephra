@@ -155,7 +155,7 @@ test('a prompt-injected tool call for an unshared note gets nothing', async () =
 
 const GUARD = 'src/security/FileGuard.ts';
 const NETWORK_MODULES = new Set(['node:http', 'node:https', 'node:dns', 'node:tls', 'node:zlib']);
-const NETWORK_FILES = new Set(['src/llm/transport.ts', 'src/services/WebResearch.ts']);
+const NETWORK_FILES = new Set(['src/llm/transport.ts', 'src/services/WebResearch.ts', 'src/services/pageFetcher.ts']);
 
 const RULES: Array<{ name: string; pattern: RegExp; allowed?: Set<string> }> = [
   { name: 'vault file method', pattern: /\.vault\s*\.\s*(read|cachedRead|readBinary|modify|modifyBinary|process|append|create|createBinary|createFolder|delete|trash|rename|copy)\s*\(/ },
@@ -192,10 +192,11 @@ function violations(file: string, source: string): string[] {
         found.push(`${file}:${index + 1} ${rule.name}`);
       }
     }
-    for (const match of line.matchAll(/\brequire\s*\(\s*([^)]*)\)/g)) {
-      const literal = /^(['"])([^'"]+)\1$/.exec(match[1].trim());
+    // Every module loaded at run time, by require() or import(), and every import() type.
+    for (const match of line.matchAll(/\b(require|import)\s*\(\s*([^)]*)\)/g)) {
+      const literal = /^(['"])([^'"]+)\1$/.exec(match[2].trim());
       if (!literal || !NETWORK_MODULES.has(literal[2]) || !NETWORK_FILES.has(file)) {
-        found.push(`${file}:${index + 1} require(${match[1].trim()})`);
+        found.push(`${file}:${index + 1} ${match[1]}(${match[2].trim()})`);
       }
     }
   });
@@ -222,9 +223,11 @@ test('the architecture check itself catches what it should', () => {
     "eval(code);",
     "const folder = PluginFolder.open(adapter, '.obsidian/plugins/other');",
     "const http = require('node:http');",
+    "const https = await import('node:https');",
     '// app.vault.read(file) in a comment is fine',
   ].join('\n');
   const found = violations('src/ui/Example.ts', sample);
-  assert.equal(found.length, 9, found.join('\n'));
+  assert.equal(found.length, 10, found.join('\n'));
   assert.deepEqual(violations('src/services/WebResearch.ts', "const http = require('node:http') as typeof import('node:http');"), []);
+  assert.deepEqual(violations('src/services/WebResearch.ts', "const http = await import('node:http');"), []);
 });

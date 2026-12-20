@@ -167,7 +167,7 @@ export class WebResearch {
    * cannot be checked.
    */
   private async requestPage(url: URL, headers: Record<string, string>): Promise<{ status: number; text: string; headers: Record<string, string>; url: string }> {
-    const deps = nodeFetcherDeps();
+    const deps = await nodeFetcherDeps();
     if (deps) {
       try {
         return await fetchChecked(url, { 'user-agent': activeWindow.navigator.userAgent, ...headers }, deps, { maxBytes: MAX_DOWNLOAD_CHARS * 2 });
@@ -314,14 +314,14 @@ function stripTags(text: string): string {
 }
 
 /** Node modules for {@link fetchChecked}, or `null` where Node is not available (mobile). */
-function nodeFetcherDeps(): PageFetcherDeps | null {
-  if (!Platform.isDesktopApp || typeof require !== 'function') {
+async function nodeFetcherDeps(): Promise<PageFetcherDeps | null> {
+  if (!Platform.isDesktop) {
     return null;
   }
   try {
     // Loaded lazily: these modules only exist in the desktop app.
-    const dns = require('node:dns') as typeof import('node:dns');
-    const tls = require('node:tls') as typeof import('node:tls') & { getCACertificates?: (type: string) => string[] };
+    const dns = await import('node:dns');
+    const tls = (await import('node:tls')) as typeof import('node:tls') & { getCACertificates?: (type: string) => string[] };
     let ca: string[] | undefined;
     try {
       // Trust the system's certificates too (company proxies), where Node can list them.
@@ -331,9 +331,9 @@ function nodeFetcherDeps(): PageFetcherDeps | null {
       ca = undefined;
     }
     return {
-      http: require('node:http') as typeof import('node:http'),
-      https: require('node:https') as typeof import('node:https'),
-      zlib: require('node:zlib') as typeof import('node:zlib'),
+      http: await import('node:http'),
+      https: await import('node:https'),
+      zlib: await import('node:zlib'),
       lookup: (hostname, options, callback) => dns.lookup(hostname, { ...options, all: true }, callback),
       ca,
     };
