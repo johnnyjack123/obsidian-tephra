@@ -2,6 +2,7 @@ import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, showTooltip, type PluginValue, type Tooltip, type ViewUpdate } from '@codemirror/view';
 import { setIcon } from 'obsidian';
 import { t } from '../i18n';
+import { windowOf } from '../ui/dom';
 
 /** Options for {@link selectionAskButton}. */
 export interface SelectionButtonOptions {
@@ -110,8 +111,8 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
 
       pointerDownHandler(event: PointerEvent): void {
         // Presses on the button itself must not count as a new selection gesture.
-        const node = event.targetNode;
-        if (node !== null && node.instanceOf(Element) && node.closest('.tephra-ask-tooltip')) {
+        const target = event.target;
+        if (target instanceof windowOf(this.view.dom).Element && target.closest('.tephra-ask-tooltip')) {
           return;
         }
         this.pointerDown = true;

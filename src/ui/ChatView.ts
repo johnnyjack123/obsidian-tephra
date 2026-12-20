@@ -10,7 +10,7 @@ import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } fr
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
-import { badge, button, formatTime, icon, noteTitle, noticeAccepted } from './dom';
+import { badge, button, formatTime, icon, noteTitle, noticeAccepted, windowOf } from './dom';
 import { messageKey, renderChatMarkdown, renderMessage, wireInternalLinks, type MessageRenderContext } from './messageViews';
 import { FlashcardPanel } from './FlashcardPanel';
 import { ConfirmModal, NotePickerModal } from './modals';
@@ -2001,8 +2001,8 @@ export class ChatView extends ItemView {
       panel.addClass('is-drop-target');
     });
     this.registerDomEvent(panel, 'dragleave', (event) => {
-      const related = event.relatedTarget as Node | null;
-      if (related === null || !related.instanceOf(Node) || !panel.contains(related)) {
+      const related = event.relatedTarget;
+      if (!(related instanceof windowOf(panel).Node) || !panel.contains(related)) {
         leave();
       }
     });

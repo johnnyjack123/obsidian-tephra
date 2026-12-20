@@ -2,6 +2,18 @@ import { Notice, setIcon } from 'obsidian';
 import { locale, t } from '../i18n';
 import type { BulkAcceptResult } from '../services/AnnotationService';
 
+/**
+ * The window a node lives in: a popout window's own for a node shown there.
+ * `instanceof` against that window's constructors holds in popout windows on
+ * every Obsidian version, unlike a check against the main window's classes.
+ *
+ * @param node - Any DOM node.
+ * @returns The node's window, or the main window for a node without one.
+ */
+export function windowOf(node: Node): typeof window {
+  return node.ownerDocument?.defaultView ?? window;
+}
+
 /** Visual variants of buttons, matching the classes in styles.css. */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accept' | 'reject';
 
