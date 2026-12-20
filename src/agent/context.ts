@@ -3,7 +3,7 @@ import { groupScope } from '../core/folders';
 import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
 import { contentHash, escapeBlockEnds, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 import type { ScopeEntry, Session } from '../types';
 import { describeMode, EMPTY_NOTE_HINT } from './prompt';
 
@@ -70,7 +70,7 @@ const MAX_LISTED_SECTIONS = 6;
  * @param cards - Number of flashcard sets and cards of the session's note.
  * @returns The context block and the attached notes.
  */
-export async function buildTurnContext(session: Session, notes: NoteAccess, settings: ScopedAgentSettings, web: WebState, env: TurnEnvironment, cards?: DeckStats): Promise<TurnContext> {
+export async function buildTurnContext(session: Session, notes: NoteAccess, settings: TephraSettings, web: WebState, env: TurnEnvironment, cards?: DeckStats): Promise<TurnContext> {
   const lastUserAt = [...session.messages].reverse().find((m) => m.role === 'user')?.createdAt ?? 0;
   const modeLine = `Mode: ${describeMode(session.mode)}`;
   const changed = session.announcedMode && session.announcedMode !== session.mode ? ` - changed from "${session.announcedMode}" since your last turn` : '';
@@ -250,7 +250,7 @@ export function languageName(tag: string): string {
 }
 
 /** One line per shared note: handle, title, size and what the agent knows of it. */
-function describeNote(session: Session, info: NoteInfo, settings: ScopedAgentSettings): string {
+function describeNote(session: Session, info: NoteInfo, settings: TephraSettings): string {
   const { entry, content, outline } = info;
   const role = entry.path === session.originPath ? ' (origin)' : '';
   const head = `- ${entry.handle} "${info.title}"${role}`;

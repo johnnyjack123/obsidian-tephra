@@ -145,9 +145,9 @@ export class FlashcardPanel {
     }
     this.el.empty();
     this.progressEl = this.studyEl = this.cardEl = null;
-    const root = this.el.createDiv({ cls: 'sa-cards' });
+    const root = this.el.createDiv({ cls: 'tephra-cards' });
     if (!path) {
-      root.createDiv({ cls: 'sa-list__empty', text: t('cards.noNote') });
+      root.createDiv({ cls: 'tephra-list__empty', text: t('cards.noNote') });
       return;
     }
     const deck = this.host.services.flashcards.deck(path);
@@ -224,19 +224,19 @@ export class FlashcardPanel {
   // ------------------------------------------------------------ overview
 
   private renderEmptyDeck(root: HTMLElement): void {
-    const empty = root.createDiv({ cls: 'sa-empty' });
-    icon(empty.createDiv({ cls: 'sa-empty__art' }), 'layers', 'sa-empty__icon');
-    empty.createDiv({ cls: 'sa-empty__title', text: t('cards.empty.title') });
-    empty.createDiv({ cls: 'sa-empty__text', text: t('cards.empty.text') });
-    const prompts = empty.createDiv({ cls: 'sa-empty__prompts' });
+    const empty = root.createDiv({ cls: 'tephra-empty' });
+    icon(empty.createDiv({ cls: 'tephra-empty__art' }), 'layers', 'tephra-empty__icon');
+    empty.createDiv({ cls: 'tephra-empty__title', text: t('cards.empty.title') });
+    empty.createDiv({ cls: 'tephra-empty__text', text: t('cards.empty.text') });
+    const prompts = empty.createDiv({ cls: 'tephra-empty__prompts' });
     // Short labels on the buttons; the full request goes into the message box.
     const chips: Array<{ label: MessageKey; prompt: MessageKey; icon: string }> = [
       { label: 'cards.chip.create', prompt: 'cards.prompt.create', icon: 'sparkles' },
       { label: 'cards.chip.explain', prompt: 'cards.prompt.explain', icon: 'message-square-quote' },
     ];
     for (const chip of chips) {
-      const el = prompts.createEl('button', { cls: 'sa-prompt-chip', attr: { type: 'button', title: t(chip.prompt) } });
-      icon(el, chip.icon, 'sa-prompt-chip__icon');
+      const el = prompts.createEl('button', { cls: 'tephra-prompt-chip', attr: { type: 'button', title: t(chip.prompt) } });
+      icon(el, chip.icon, 'tephra-prompt-chip__icon');
       el.createSpan({ text: t(chip.label) });
       el.addEventListener('click', () => this.host.askAgent(t(chip.prompt)));
     }
@@ -244,16 +244,16 @@ export class FlashcardPanel {
 
   private renderOverview(root: HTMLElement, path: string, deck: Deck): void {
     const stats = this.host.services.flashcards.stats(path);
-    const summary = root.createDiv({ cls: 'sa-cards__summary' });
-    summary.createDiv({ cls: 'sa-cards__counts', text: `${tCount('cards.count.sets', stats.sets)} · ${tCount('cards.count.cards', stats.cards)}` });
-    const actions = summary.createDiv({ cls: 'sa-cards__head-actions' });
-    button(actions, { icon: 'sparkles', label: t('cards.more'), ariaLabel: t('cards.moreAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.host.askAgent(t('cards.prompt.newSet')));
-    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: t('cards.menu'), title: t('cards.menu'), variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
+    const summary = root.createDiv({ cls: 'tephra-cards__summary' });
+    summary.createDiv({ cls: 'tephra-cards__counts', text: `${tCount('cards.count.sets', stats.sets)} · ${tCount('cards.count.cards', stats.cards)}` });
+    const actions = summary.createDiv({ cls: 'tephra-cards__head-actions' });
+    button(actions, { icon: 'sparkles', label: t('cards.more'), ariaLabel: t('cards.moreAria'), variant: 'ghost', cls: 'tephra-btn--small' }, () => this.host.askAgent(t('cards.prompt.newSet')));
+    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: t('cards.menu'), title: t('cards.menu'), variant: 'ghost', cls: 'tephra-btn--small' }, (event) =>
       this.openDeckMenu(path, event, menuButton),
     );
 
     this.listChild = this.freshChild(this.listChild);
-    const list = root.createDiv({ cls: 'sa-sets', attr: { role: 'list' } });
+    const list = root.createDiv({ cls: 'tephra-sets', attr: { role: 'list' } });
     const favorites = favoriteCards(deck);
     if (favorites.length > 0) {
       this.renderFavoritesCard(list, path, favorites);
@@ -268,13 +268,13 @@ export class FlashcardPanel {
    * the footer below holds the same controls in the same place on every card.
    */
   private setFrame(list: HTMLElement, frame: { title: string; stats: string; icon: string; studyLabel: string; favorites?: boolean; onStudy: () => void }): HTMLElement {
-    const row = list.createDiv({ cls: `sa-set${frame.favorites ? ' sa-set--favorites' : ''}`, attr: { role: 'listitem' } });
-    const main = row.createEl('button', { cls: 'sa-set__main', attr: { type: 'button', 'aria-label': frame.studyLabel, title: frame.studyLabel } });
-    icon(main.createSpan({ cls: 'sa-set__tile' }), frame.icon);
-    const text = main.createSpan({ cls: 'sa-set__text' });
-    text.createSpan({ cls: 'sa-set__title', text: frame.title });
-    text.createSpan({ cls: 'sa-set__stats', text: frame.stats });
-    icon(main.createSpan({ cls: 'sa-set__go' }), 'play');
+    const row = list.createDiv({ cls: `tephra-set${frame.favorites ? ' tephra-set--favorites' : ''}`, attr: { role: 'listitem' } });
+    const main = row.createEl('button', { cls: 'tephra-set__main', attr: { type: 'button', 'aria-label': frame.studyLabel, title: frame.studyLabel } });
+    icon(main.createSpan({ cls: 'tephra-set__tile' }), frame.icon);
+    const text = main.createSpan({ cls: 'tephra-set__text' });
+    text.createSpan({ cls: 'tephra-set__title', text: frame.title });
+    text.createSpan({ cls: 'tephra-set__stats', text: frame.stats });
+    icon(main.createSpan({ cls: 'tephra-set__go' }), 'play');
     main.addEventListener('click', frame.onStudy);
     return row;
   }
@@ -292,25 +292,25 @@ export class FlashcardPanel {
       studyLabel: t('cards.set.study', { set: set.title }),
       onStudy: () => this.startStudy(path, { setId: set.id, favoritesOnly: false }),
     });
-    const footer = row.createDiv({ cls: 'sa-set__footer' });
-    const when = footer.createDiv({ cls: 'sa-set__when' });
+    const footer = row.createDiv({ cls: 'tephra-set__footer' });
+    const when = footer.createDiv({ cls: 'tephra-set__when' });
     icon(when, 'history');
     when.createSpan({ text: this.studiedText(set.studiedAt) });
-    const actions = footer.createDiv({ cls: 'sa-set__actions' });
+    const actions = footer.createDiv({ cls: 'tephra-set__actions' });
     if (favorites > 0) {
       const label = t('cards.set.favoritesOnly', { set: set.title });
       // Only the star, so the footer stays one line in a narrow sidebar; the tooltip and the label say what it does.
-      button(actions, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: 'sa-btn--small sa-set__favorites' }, () =>
+      button(actions, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: 'tephra-btn--small tephra-set__favorites' }, () =>
         this.startStudy(path, { setId: set.id, favoritesOnly: true }),
       );
     }
     this.cardsToggle(actions, set.id, t('cards.set.showCards', { set: set.title }));
     const menuLabel = t('cards.set.menu', { set: set.title });
-    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: menuLabel, title: menuLabel, variant: 'ghost', cls: 'sa-btn--small' }, (event) =>
+    const menuButton = button(actions, { icon: 'ellipsis', ariaLabel: menuLabel, title: menuLabel, variant: 'ghost', cls: 'tephra-btn--small' }, (event) =>
       this.openSetMenu(path, set, event, menuButton),
     );
     if (this.openSets.has(set.id)) {
-      const cards = row.createDiv({ cls: 'sa-set__cards', attr: { role: 'list' } });
+      const cards = row.createDiv({ cls: 'tephra-set__cards', attr: { role: 'list' } });
       for (const card of set.cards) {
         this.renderCardRow(cards, path, card);
       }
@@ -328,11 +328,11 @@ export class FlashcardPanel {
       favorites: true,
       onStudy: () => this.startStudy(path, { setId: null, favoritesOnly: true }),
     });
-    const footer = row.createDiv({ cls: 'sa-set__footer' });
-    const actions = footer.createDiv({ cls: 'sa-set__actions' });
+    const footer = row.createDiv({ cls: 'tephra-set__footer' });
+    const actions = footer.createDiv({ cls: 'tephra-set__actions' });
     this.cardsToggle(actions, FAVORITES_LIST, t('cards.favorites.showCards'));
     if (this.openSets.has(FAVORITES_LIST)) {
-      const cards = row.createDiv({ cls: 'sa-set__cards', attr: { role: 'list' } });
+      const cards = row.createDiv({ cls: 'tephra-set__cards', attr: { role: 'list' } });
       for (const favorite of favorites) {
         // The same card can be open here and in its set: both rows share the open state.
         this.renderCardRow(cards, path, favorite.card, favorite.set.title);
@@ -343,7 +343,7 @@ export class FlashcardPanel {
   /** "Cards" button that shows or hides the card list below a card of the overview. */
   private cardsToggle(parent: HTMLElement, id: string, label: string): void {
     const open = this.openSets.has(id);
-    const toggle = button(parent, { label: t('cards.set.cardsToggle'), ariaLabel: label, title: label, variant: 'ghost', cls: `sa-btn--small sa-set__toggle${open ? ' is-open' : ''}` }, () => {
+    const toggle = button(parent, { label: t('cards.set.cardsToggle'), ariaLabel: label, title: label, variant: 'ghost', cls: `tephra-btn--small tephra-set__toggle${open ? ' is-open' : ''}` }, () => {
       if (this.openSets.has(id)) {
         this.openSets.delete(id);
       } else {
@@ -351,7 +351,7 @@ export class FlashcardPanel {
       }
       this.render();
     });
-    icon(toggle, 'chevron-down', 'sa-set__chevron');
+    icon(toggle, 'chevron-down', 'tephra-set__chevron');
     toggle.setAttr('aria-expanded', String(open));
   }
 
@@ -376,24 +376,24 @@ export class FlashcardPanel {
    * @param setTitle - Title of the card's set, shown in lists that mix sets.
    */
   private renderCardRow(list: HTMLElement, path: string, card: Flashcard, setTitle?: string): void {
-    const row = list.createDiv({ cls: 'sa-card-row', attr: { role: 'listitem' } });
-    const item = row.createEl('details', { cls: 'sa-card-row__details' });
-    const summary = item.createEl('summary', { cls: 'sa-card-row__summary' });
-    icon(summary, card.kind === 'explain' ? 'message-square-quote' : 'circle-help', 'sa-card-row__icon');
-    const main = summary.createDiv({ cls: 'sa-card-row__main' });
-    main.createDiv({ cls: 'sa-card-row__front', text: shorten(card.front, 160) });
-    const meta = main.createDiv({ cls: 'sa-card-row__meta' });
+    const row = list.createDiv({ cls: 'tephra-card-row', attr: { role: 'listitem' } });
+    const item = row.createEl('details', { cls: 'tephra-card-row__details' });
+    const summary = item.createEl('summary', { cls: 'tephra-card-row__summary' });
+    icon(summary, card.kind === 'explain' ? 'message-square-quote' : 'circle-help', 'tephra-card-row__icon');
+    const main = summary.createDiv({ cls: 'tephra-card-row__main' });
+    main.createDiv({ cls: 'tephra-card-row__front', text: shorten(card.front, 160) });
+    const meta = main.createDiv({ cls: 'tephra-card-row__meta' });
     meta.createSpan({ text: t(card.kind === 'explain' ? 'cards.kind.explain' : 'cards.kind.basic') });
     if (card.lastVerdict) {
       badge(meta, t(VERDICT_LABELS[card.lastVerdict]), VERDICT_BADGES[card.lastVerdict]);
     }
     if (setTitle) {
-      const set = meta.createSpan({ cls: 'sa-card-row__set', attr: { title: setTitle } });
+      const set = meta.createSpan({ cls: 'tephra-card-row__set', attr: { title: setTitle } });
       icon(set, 'layers');
-      set.createSpan({ cls: 'sa-card-row__set-name', text: setTitle });
+      set.createSpan({ cls: 'tephra-card-row__set-name', text: setTitle });
     }
     // Outside the summary, so pressing it does not open the row.
-    this.favoriteButton(row, path, card, 'sa-card-row__star');
+    this.favoriteButton(row, path, card, 'tephra-card-row__star');
 
     // The answer is rendered only when the row is opened, so a long set stays cheap.
     let rendered = false;
@@ -407,15 +407,15 @@ export class FlashcardPanel {
         return;
       }
       rendered = true;
-      const body = item.createDiv({ cls: 'sa-card-row__body' });
-      this.markdown(body, card.front, path, 'sa-card-row__question', this.listChild);
-      this.markdown(body, card.back, path, 'sa-card-row__answer', this.listChild);
+      const body = item.createDiv({ cls: 'tephra-card-row__body' });
+      this.markdown(body, card.front, path, 'tephra-card-row__question', this.listChild);
+      this.markdown(body, card.back, path, 'tephra-card-row__answer', this.listChild);
       this.renderPoints(body, card.points);
-      const footer = body.createDiv({ cls: 'sa-card-row__footer' });
+      const footer = body.createDiv({ cls: 'tephra-card-row__footer' });
       if (card.source) {
-        footer.createSpan({ cls: 'sa-card-row__source', text: t('cards.source', { source: card.source }) });
+        footer.createSpan({ cls: 'tephra-card-row__source', text: t('cards.source', { source: card.source }) });
       }
-      button(footer, { icon: 'trash-2', ariaLabel: t('cards.delete'), title: t('cards.delete'), variant: 'ghost', cls: 'sa-btn--small' }, () => {
+      button(footer, { icon: 'trash-2', ariaLabel: t('cards.delete'), title: t('cards.delete'), variant: 'ghost', cls: 'tephra-btn--small' }, () => {
         this.host.services.flashcards.remove(path, card.id);
       });
     });
@@ -427,7 +427,7 @@ export class FlashcardPanel {
   /** Star that marks a card as favorite; its state is announced, not only shown by the filled icon. */
   private favoriteButton(parent: HTMLElement, path: string, card: Flashcard, cls: string): HTMLButtonElement {
     const label = t(card.favorite ? 'cards.favorite.remove' : 'cards.favorite.add');
-    const star = button(parent, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: `sa-btn--small sa-star ${cls}${card.favorite ? ' is-active' : ''}` }, (event) => {
+    const star = button(parent, { icon: 'star', ariaLabel: label, title: label, variant: 'ghost', cls: `tephra-btn--small tephra-star ${cls}${card.favorite ? ' is-active' : ''}` }, (event) => {
       event.stopPropagation();
       const now = this.host.services.flashcards.toggleFavorite(path, card.id);
       if (now !== null) {
@@ -447,8 +447,8 @@ export class FlashcardPanel {
     if (points.length === 0) {
       return;
     }
-    const box = parent.createDiv({ cls: 'sa-card-points' });
-    box.createDiv({ cls: 'sa-card-points__title', text: t('cards.keyPoints') });
+    const box = parent.createDiv({ cls: 'tephra-card-points' });
+    box.createDiv({ cls: 'tephra-card-points__title', text: t('cards.keyPoints') });
     const list = box.createEl('ul');
     for (const point of points) {
       list.createEl('li', { text: point });
@@ -565,16 +565,16 @@ export class FlashcardPanel {
   }
 
   private renderStudy(root: HTMLElement, study: StudyState, deck: Deck): void {
-    const bar = root.createDiv({ cls: 'sa-study__bar' });
-    button(bar, { icon: 'arrow-left', label: t('cards.study.back'), ariaLabel: t('cards.study.backAria'), variant: 'ghost', cls: 'sa-btn--small' }, () => this.backToOverview());
-    const title = bar.createDiv({ cls: 'sa-study__title' });
-    title.createSpan({ cls: 'sa-study__set', text: this.scopeTitle(study) });
+    const bar = root.createDiv({ cls: 'tephra-study__bar' });
+    button(bar, { icon: 'arrow-left', label: t('cards.study.back'), ariaLabel: t('cards.study.backAria'), variant: 'ghost', cls: 'tephra-btn--small' }, () => this.backToOverview());
+    const title = bar.createDiv({ cls: 'tephra-study__title' });
+    title.createSpan({ cls: 'tephra-study__set', text: this.scopeTitle(study) });
     if (study.scope.favoritesOnly && study.scope.setId !== null) {
       badge(title, t('cards.study.favoritesOnly'), 'neutral');
     }
     this.syncRound(study, deck);
-    this.progressEl = root.createDiv({ cls: 'sa-study__progress-row' });
-    this.studyEl = root.createDiv({ cls: 'sa-study' });
+    this.progressEl = root.createDiv({ cls: 'tephra-study__progress-row' });
+    this.studyEl = root.createDiv({ cls: 'tephra-study' });
     this.renderStudyArea(false);
   }
 
@@ -605,13 +605,13 @@ export class FlashcardPanel {
     if (total === 0) {
       return;
     }
-    const top = el.createDiv({ cls: 'sa-study__top' });
-    top.createSpan({ cls: 'sa-study__count', text: t('cards.study.progress', { known: formatNumber(known), total: formatNumber(total) }) });
+    const top = el.createDiv({ cls: 'tephra-study__top' });
+    top.createSpan({ cls: 'tephra-study__count', text: t('cards.study.progress', { known: formatNumber(known), total: formatNumber(total) }) });
     const bar = el.createDiv({
-      cls: 'sa-study__progress',
+      cls: 'tephra-study__progress',
       attr: { role: 'progressbar', 'aria-label': t('cards.study.progressAria'), 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(known) },
     });
-    bar.createDiv({ cls: 'sa-study__progress-fill' }).setCssProps({ '--sa-progress': String(known / total) });
+    bar.createDiv({ cls: 'tephra-study__progress-fill' }).setCssProps({ '--tephra-progress': String(known / total) });
   }
 
   /**
@@ -647,36 +647,36 @@ export class FlashcardPanel {
     }
     this.shownCardId = card.id;
 
-    const stage = el.createDiv({ cls: 'sa-flip' });
-    const cardEl = stage.createDiv({ cls: `sa-flip__card${study.flipped ? ' is-flipped' : ''}${entering ? ' is-entering' : ''}`, attr: { role: 'button', tabindex: '0' } });
+    const stage = el.createDiv({ cls: 'tephra-flip' });
+    const cardEl = stage.createDiv({ cls: `tephra-flip__card${study.flipped ? ' is-flipped' : ''}${entering ? ' is-entering' : ''}`, attr: { role: 'button', tabindex: '0' } });
     cardEl.addEventListener('animationend', () => cardEl.removeClass('is-entering'));
-    const inner = cardEl.createDiv({ cls: 'sa-flip__inner' });
+    const inner = cardEl.createDiv({ cls: 'tephra-flip__inner' });
 
-    const frontId = `sa-card-face-${++faceIds}`;
-    const front = inner.createDiv({ cls: 'sa-flip__face sa-flip__face--front', attr: { id: frontId } });
-    const frontMeta = front.createDiv({ cls: 'sa-flip__meta' });
+    const frontId = `tephra-card-face-${++faceIds}`;
+    const front = inner.createDiv({ cls: 'tephra-flip__face tephra-flip__face--front', attr: { id: frontId } });
+    const frontMeta = front.createDiv({ cls: 'tephra-flip__meta' });
     badge(frontMeta, t(card.kind === 'explain' ? 'cards.kind.explain' : 'cards.kind.basic'), card.kind === 'explain' ? 'agent' : 'neutral');
-    this.favoriteButton(frontMeta, study.path, card, 'sa-flip__star');
-    this.markdown(front, card.front, study.path, 'sa-flip__body sa-flip__question', this.studyChild);
-    const hint = front.createDiv({ cls: 'sa-flip__hint' });
+    this.favoriteButton(frontMeta, study.path, card, 'tephra-flip__star');
+    this.markdown(front, card.front, study.path, 'tephra-flip__body tephra-flip__question', this.studyChild);
+    const hint = front.createDiv({ cls: 'tephra-flip__hint' });
     icon(hint, card.kind === 'explain' ? 'pencil-line' : 'pointer');
     hint.createSpan({ text: t(card.kind === 'explain' ? 'cards.flip.hintExplain' : 'cards.flip.hint') });
 
-    const backId = `sa-card-face-${++faceIds}`;
-    const back = inner.createDiv({ cls: 'sa-flip__face sa-flip__face--back', attr: { id: backId } });
-    const backMeta = back.createDiv({ cls: 'sa-flip__meta' });
-    backMeta.createSpan({ cls: 'sa-flip__side', text: t('cards.side.answer') });
+    const backId = `tephra-card-face-${++faceIds}`;
+    const back = inner.createDiv({ cls: 'tephra-flip__face tephra-flip__face--back', attr: { id: backId } });
+    const backMeta = back.createDiv({ cls: 'tephra-flip__meta' });
+    backMeta.createSpan({ cls: 'tephra-flip__side', text: t('cards.side.answer') });
     if (card.source) {
-      backMeta.createSpan({ cls: 'sa-flip__source', text: card.source });
+      backMeta.createSpan({ cls: 'tephra-flip__source', text: card.source });
     }
-    const backBody = back.createDiv({ cls: 'sa-flip__body' });
-    this.markdown(backBody, card.back, study.path, 'sa-flip__answer', this.studyChild);
+    const backBody = back.createDiv({ cls: 'tephra-flip__body' });
+    this.markdown(backBody, card.back, study.path, 'tephra-flip__answer', this.studyChild);
     this.renderPoints(backBody, card.points);
 
     // Stamps that fade in while the card is dragged to either side.
     for (const swipe of ['known', 'unknown'] as const) {
-      const stamp = cardEl.createDiv({ cls: `sa-flip__verdict sa-flip__verdict--${swipe}`, attr: { 'aria-hidden': 'true' } });
-      const label = stamp.createDiv({ cls: 'sa-flip__verdict-label' });
+      const stamp = cardEl.createDiv({ cls: `tephra-flip__verdict tephra-flip__verdict--${swipe}`, attr: { 'aria-hidden': 'true' } });
+      const label = stamp.createDiv({ cls: 'tephra-flip__verdict-label' });
       icon(label, swipe === 'known' ? 'check' : 'x');
       label.createSpan({ text: t(swipe === 'known' ? 'cards.swipe.known' : 'cards.swipe.unknown') });
     }
@@ -687,7 +687,7 @@ export class FlashcardPanel {
       this.renderExplain(el, study, card, focus);
     }
     this.renderSwipeActions(el, study);
-    el.createDiv({ cls: 'sa-study__hint', text: Platform.isMobile ? t('cards.swipe.hint') : `${t('cards.swipe.hint')} ${t('cards.swipe.keys')}` });
+    el.createDiv({ cls: 'tephra-study__hint', text: Platform.isMobile ? t('cards.swipe.hint') : `${t('cards.swipe.hint')} ${t('cards.swipe.keys')}` });
     this.syncFlip();
     if (focus && card.kind === 'basic' && !Platform.isMobile) {
       cardEl.focus({ preventScroll: true });
@@ -696,20 +696,20 @@ export class FlashcardPanel {
 
   /** End of a round: every card is known. */
   private renderFinished(el: HTMLElement, study: StudyState): void {
-    const box = el.createDiv({ cls: 'sa-study__caught-up' });
+    const box = el.createDiv({ cls: 'tephra-study__caught-up' });
     const total = study.round.known.length;
     if (total === 0) {
-      box.createDiv({ cls: 'sa-empty__text', text: t('cards.study.empty') });
+      box.createDiv({ cls: 'tephra-empty__text', text: t('cards.study.empty') });
       button(box, { icon: 'arrow-left', label: t('cards.done.overview'), variant: 'secondary' }, () => this.backToOverview());
       return;
     }
-    icon(box.createDiv({ cls: 'sa-empty__art' }), 'party-popper', 'sa-empty__icon');
-    box.createDiv({ cls: 'sa-empty__title', text: t('cards.done.title') });
+    icon(box.createDiv({ cls: 'tephra-empty__art' }), 'party-popper', 'tephra-empty__icon');
+    box.createDiv({ cls: 'tephra-empty__title', text: t('cards.done.title') });
     box.createDiv({
-      cls: 'sa-empty__text',
+      cls: 'tephra-empty__text',
       text: study.round.misses === 0 ? tCount('cards.done.perfect', total) : `${tCount('cards.done.text', total)} ${tCount('cards.done.repeats', study.round.misses)}`,
     });
-    const actions = box.createDiv({ cls: 'sa-study__done-actions' });
+    const actions = box.createDiv({ cls: 'tephra-study__done-actions' });
     const again = button(actions, { icon: 'repeat', label: t('cards.done.again'), variant: 'primary' }, () => this.startStudy(study.path, study.scope));
     button(actions, { icon: 'layout-list', label: t('cards.done.overview'), variant: 'secondary' }, () => this.backToOverview());
     if (!Platform.isMobile) {
@@ -723,12 +723,12 @@ export class FlashcardPanel {
   }
 
   private renderExplain(el: HTMLElement, study: StudyState, card: Flashcard, focus: boolean): void {
-    const box = el.createDiv({ cls: 'sa-study__explain' });
+    const box = el.createDiv({ cls: 'tephra-study__explain' });
     const checking = study.check.status === 'checking';
-    const input = box.createEl('textarea', { cls: 'sa-study__input', attr: { rows: '4', placeholder: t('cards.study.placeholder'), 'aria-label': t('cards.study.placeholder') } });
+    const input = box.createEl('textarea', { cls: 'tephra-study__input', attr: { rows: '4', placeholder: t('cards.study.placeholder'), 'aria-label': t('cards.study.placeholder') } });
     input.value = study.answer;
     input.disabled = checking;
-    const actions = box.createDiv({ cls: 'sa-study__actions' });
+    const actions = box.createDiv({ cls: 'tephra-study__actions' });
     const hasResult = study.check.status === 'done';
     const checkButton = button(
       actions,
@@ -750,20 +750,20 @@ export class FlashcardPanel {
     });
     const model = this.modelName();
     if (model) {
-      box.createDiv({ cls: 'sa-study__hint', text: t('cards.study.sent', { model }) });
+      box.createDiv({ cls: 'tephra-study__hint', text: t('cards.study.sent', { model }) });
     }
 
     if (study.check.status === 'checking') {
-      const status = box.createDiv({ cls: 'sa-typing', attr: { role: 'status' } });
-      const dots = status.createSpan({ cls: 'sa-typing__dots', attr: { 'aria-hidden': 'true' } });
+      const status = box.createDiv({ cls: 'tephra-typing', attr: { role: 'status' } });
+      const dots = status.createSpan({ cls: 'tephra-typing__dots', attr: { 'aria-hidden': 'true' } });
       dots.createSpan();
       dots.createSpan();
       dots.createSpan();
       status.createSpan({ text: t('cards.study.checking') });
     } else if (study.check.status === 'error') {
-      const notice = box.createDiv({ cls: 'sa-notice sa-notice--error', attr: { role: 'alert' } });
-      icon(notice, 'circle-alert', 'sa-notice__icon');
-      notice.createSpan({ cls: 'sa-notice__text', text: t('cards.study.checkFailed', { detail: study.check.message }) });
+      const notice = box.createDiv({ cls: 'tephra-notice tephra-notice--error', attr: { role: 'alert' } });
+      icon(notice, 'circle-alert', 'tephra-notice__icon');
+      notice.createSpan({ cls: 'tephra-notice__text', text: t('cards.study.checkFailed', { detail: study.check.message }) });
     } else if (study.check.status === 'done') {
       this.renderFeedback(box, study.check.result);
     }
@@ -774,21 +774,21 @@ export class FlashcardPanel {
   }
 
   private renderFeedback(parent: HTMLElement, result: ExplanationCheck): void {
-    const box = parent.createDiv({ cls: `sa-feedback${result.verdict ? ` sa-feedback--${result.verdict}` : ''}`, attr: { role: 'status' } });
+    const box = parent.createDiv({ cls: `tephra-feedback${result.verdict ? ` tephra-feedback--${result.verdict}` : ''}`, attr: { role: 'status' } });
     if (result.verdict) {
-      const head = box.createDiv({ cls: 'sa-feedback__head' });
-      icon(head, result.verdict === 'correct' ? 'circle-check' : result.verdict === 'partial' ? 'circle-dot' : 'circle-x', 'sa-feedback__icon');
-      head.createSpan({ cls: 'sa-feedback__verdict', text: t(VERDICT_LABELS[result.verdict]) });
+      const head = box.createDiv({ cls: 'tephra-feedback__head' });
+      icon(head, result.verdict === 'correct' ? 'circle-check' : result.verdict === 'partial' ? 'circle-dot' : 'circle-x', 'tephra-feedback__icon');
+      head.createSpan({ cls: 'tephra-feedback__verdict', text: t(VERDICT_LABELS[result.verdict]) });
     }
     if (result.summary) {
-      box.createDiv({ cls: 'sa-feedback__summary', text: result.summary });
+      box.createDiv({ cls: 'tephra-feedback__summary', text: result.summary });
     }
     const section = (items: string[], title: MessageKey, iconName: string): void => {
       if (items.length === 0) {
         return;
       }
-      const group = box.createDiv({ cls: 'sa-feedback__group' });
-      const label = group.createDiv({ cls: 'sa-feedback__title' });
+      const group = box.createDiv({ cls: 'tephra-feedback__group' });
+      const label = group.createDiv({ cls: 'tephra-feedback__title' });
       icon(label, iconName);
       label.createSpan({ text: t(title) });
       const list = group.createEl('ul');
@@ -800,18 +800,18 @@ export class FlashcardPanel {
     section(result.missing, 'cards.study.missing', 'circle-plus');
     section(result.mistakes, 'cards.study.mistakes', 'triangle-alert');
     if (result.tip) {
-      const group = box.createDiv({ cls: 'sa-feedback__group' });
-      const label = group.createDiv({ cls: 'sa-feedback__title' });
+      const group = box.createDiv({ cls: 'tephra-feedback__group' });
+      const label = group.createDiv({ cls: 'tephra-feedback__title' });
       icon(label, 'lightbulb');
       label.createSpan({ text: t('cards.study.tip') });
-      group.createDiv({ cls: 'sa-feedback__tip', text: result.tip });
+      group.createDiv({ cls: 'tephra-feedback__tip', text: result.tip });
     }
   }
 
   /** "Still learning", flip and "Know it" under the card, for clicks, keyboards and screen readers. */
   private renderSwipeActions(el: HTMLElement, study: StudyState): void {
     const suggested = study.check.status === 'done' ? suggestedAnswer(study.check.result.verdict) : null;
-    const row = el.createDiv({ cls: 'sa-swipe-actions', attr: { role: 'group', 'aria-label': t('cards.swipe.group') } });
+    const row = el.createDiv({ cls: 'tephra-swipe-actions', attr: { role: 'group', 'aria-label': t('cards.swipe.group') } });
     const make = (swipe: Swipe): void => {
       const isSuggested = suggested === swipe;
       const aria = t(swipe === 'known' ? 'cards.swipe.knownAria' : 'cards.swipe.unknownAria');
@@ -819,15 +819,15 @@ export class FlashcardPanel {
       if (isSuggested) {
         attr.title = t('cards.rate.suggested');
       }
-      const el = row.createEl('button', { cls: `sa-swipe-btn sa-swipe-btn--${swipe}${isSuggested ? ' is-suggested' : ''}`, attr });
-      const label = el.createSpan({ cls: 'sa-swipe-btn__label' });
+      const el = row.createEl('button', { cls: `tephra-swipe-btn tephra-swipe-btn--${swipe}${isSuggested ? ' is-suggested' : ''}`, attr });
+      const label = el.createSpan({ cls: 'tephra-swipe-btn__label' });
       icon(label, swipe === 'known' ? 'check' : 'x');
       label.createSpan({ text: t(swipe === 'known' ? 'cards.swipe.known' : 'cards.swipe.unknown') });
-      el.createSpan({ cls: 'sa-swipe-btn__hint', text: t(swipe === 'known' ? 'cards.swipe.knownHint' : 'cards.swipe.unknownHint') });
+      el.createSpan({ cls: 'tephra-swipe-btn__hint', text: t(swipe === 'known' ? 'cards.swipe.knownHint' : 'cards.swipe.unknownHint') });
       el.addEventListener('click', () => this.fling(swipe));
     };
     make('unknown');
-    this.flipButton = button(row, { icon: 'refresh-cw', ariaLabel: t('cards.flip'), title: t('cards.flip'), variant: 'secondary', cls: 'sa-swipe-flip' }, () => this.flip());
+    this.flipButton = button(row, { icon: 'refresh-cw', ariaLabel: t('cards.flip'), title: t('cards.flip'), variant: 'secondary', cls: 'tephra-swipe-flip' }, () => this.flip());
     make('known');
   }
 
@@ -843,8 +843,8 @@ export class FlashcardPanel {
     cardEl.toggleClass('is-flipped', study.flipped);
     cardEl.setAttr('aria-pressed', String(study.flipped));
     cardEl.setAttr('aria-label', t(study.flipped ? 'cards.flip.toQuestion' : 'cards.flip.toAnswer'));
-    const front = cardEl.querySelector<HTMLElement>('.sa-flip__face--front');
-    const back = cardEl.querySelector<HTMLElement>('.sa-flip__face--back');
+    const front = cardEl.querySelector<HTMLElement>('.tephra-flip__face--front');
+    const back = cardEl.querySelector<HTMLElement>('.tephra-flip__face--back');
     front?.toggleAttribute('inert', study.flipped);
     back?.toggleAttribute('inert', !study.flipped);
     const visible = study.flipped ? back : front;
@@ -869,10 +869,10 @@ export class FlashcardPanel {
     const width = cardEl.offsetWidth || 1;
     const progress = Math.max(-1, Math.min(1, dx / (width * SWIPE_THRESHOLD)));
     cardEl.setCssProps({
-      '--sa-drag-x': `${dx}px`,
-      '--sa-drag-ratio': String(dx / width),
-      '--sa-swipe-known': String(stamp ? Number(stamp === 'known') : Math.max(0, progress)),
-      '--sa-swipe-unknown': String(stamp ? Number(stamp === 'unknown') : Math.max(0, -progress)),
+      '--tephra-drag-x': `${dx}px`,
+      '--tephra-drag-ratio': String(dx / width),
+      '--tephra-swipe-known': String(stamp ? Number(stamp === 'known') : Math.max(0, progress)),
+      '--tephra-swipe-unknown': String(stamp ? Number(stamp === 'unknown') : Math.max(0, -progress)),
     });
   }
 
@@ -1025,7 +1025,7 @@ export class FlashcardPanel {
       if (controller.signal.aborted || isAbortError(error)) {
         return;
       }
-      console.warn('[scoped-agent] Explanation check failed', error);
+      console.warn('[tephra] Explanation check failed', error);
       next = { status: 'error', message: error instanceof LlmError ? error.message : String(error) };
     }
     // Only show the result if the learner is still on this card.

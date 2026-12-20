@@ -12,7 +12,7 @@ import { AnnotationService } from '../../src/services/AnnotationService';
 import { FlashcardService } from '../../src/services/FlashcardService';
 import { NoteAccess } from '../../src/services/NoteAccess';
 import { SessionManager } from '../../src/services/SessionManager';
-import { DEFAULT_SETTINGS, type ScopedAgentSettings } from '../../src/settings';
+import { DEFAULT_SETTINGS, type TephraSettings } from '../../src/settings';
 import { SessionStore } from '../../src/store/SessionStore';
 import type { ConsentMessage, ConsentStatus, Session, SessionMode, ToolCall } from '../../src/types';
 
@@ -182,7 +182,7 @@ export interface Harness {
   flashcards: FlashcardService;
   executor: ToolExecutor;
   session: Session;
-  settings: ScopedAgentSettings;
+  settings: TephraSettings;
   /** Consent cards shown, in order. */
   consents: RecordedConsent[];
   /** URLs passed to the web fetcher. */
@@ -211,7 +211,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
     workspace: { getLeavesOfType: () => [] },
     metadataCache: { getFileCache: () => null, getFirstLinkpathDest: () => null },
   };
-  const settings: ScopedAgentSettings = structuredClone(DEFAULT_SETTINGS);
+  const settings: TephraSettings = structuredClone(DEFAULT_SETTINGS);
   const notes = new NoteAccess(app as never);
   const sessions = new SessionManager(new SessionStore(vault.adapter as never, 'plugin'));
   await sessions.load();

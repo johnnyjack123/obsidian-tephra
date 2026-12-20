@@ -50,7 +50,7 @@ export class AgentUrlRegistry {
         }
       }
     } catch (error) {
-      console.warn('[scoped-agent] Could not read the list of agent-written addresses', error);
+      console.warn('[tephra] Could not read the list of agent-written addresses', error);
     }
   }
 
@@ -118,7 +118,7 @@ export class AgentUrlRegistry {
     try {
       await this.adapter.write(this.file, JSON.stringify(data));
     } catch (error) {
-      console.error('[scoped-agent] Could not save the list of agent-written addresses', error);
+      console.error('[tephra] Could not save the list of agent-written addresses', error);
     }
   }
 }

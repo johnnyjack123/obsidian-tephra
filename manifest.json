@@ -1,6 +1,6 @@
 {
-  "id": "scoped-agent",
-  "name": "Scoped Agent",
+  "id": "tephra",
+  "name": "Tephra",
   "version": "1.0.0",
   "minAppVersion": "1.11.4",
   "description": "Chat with an AI agent about the open note. The agent only sees notes you explicitly share, proposes edits for review, comments inline and points with its own cursor.",

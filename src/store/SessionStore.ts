@@ -20,7 +20,7 @@ export class SessionStore {
 
   /**
    * @param adapter - The vault's data adapter.
-   * @param pluginDir - The plugin's folder, e.g. `.obsidian/plugins/scoped-agent`.
+   * @param pluginDir - The plugin's folder, e.g. `.obsidian/plugins/tephra`.
    */
   constructor(private readonly adapter: DataAdapter, pluginDir: string) {
     this.dir = normalizePath(`${pluginDir}/sessions`);
@@ -48,10 +48,10 @@ export class SessionStore {
         if (isSession(parsed)) {
           sessions.push(parsed);
         } else {
-          console.warn(`[scoped-agent] Ignoring invalid session file ${file}`);
+          console.warn(`[tephra] Ignoring invalid session file ${file}`);
         }
       } catch (error) {
-        console.warn(`[scoped-agent] Could not read session file ${file}`, error);
+        console.warn(`[tephra] Could not read session file ${file}`, error);
       }
     }
     return sessions;
@@ -98,7 +98,7 @@ export class SessionStore {
       }
       await this.adapter.write(this.fileFor(id), JSON.stringify(session));
     } catch (error) {
-      console.error(`[scoped-agent] Could not save session ${id}`, error);
+      console.error(`[tephra] Could not save session ${id}`, error);
     }
   }
 

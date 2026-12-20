@@ -39,7 +39,7 @@ const EFFORT_KEYS: Record<EffortSetting, MessageKey> = {
 };
 
 /** The plugin's settings tab. */
-export class ScopedAgentSettingTab extends PluginSettingTab {
+export class TephraSettingTab extends PluginSettingTab {
   /**
    * @param app - The Obsidian app.
    * @param plugin - The plugin instance.
@@ -53,7 +53,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.addClass('sa-settings');
+    containerEl.addClass('tephra-settings');
     const settings = this.services.settings();
     const save = async (): Promise<void> => {
       await this.services.saveSettings();
@@ -94,7 +94,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(t('settings.instructions'))
       .setDesc(t('settings.instructions.description', { max: formatNumber(MAX_PERSONAL_INSTRUCTIONS) }))
-      .setClass('sa-setting-instructions')
+      .setClass('tephra-setting-instructions')
       .addTextArea((area) => {
         area.inputEl.rows = 6;
         area.inputEl.maxLength = MAX_PERSONAL_INSTRUCTIONS;
@@ -350,19 +350,19 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.connected.description') });
     const notes = connectedNotes(this.services.sessions.all());
     if (notes.length === 0) {
-      containerEl.createDiv({ cls: 'sa-connected__empty', text: t('settings.connected.empty') });
+      containerEl.createDiv({ cls: 'tephra-connected__empty', text: t('settings.connected.empty') });
       return;
     }
-    const box = containerEl.createDiv({ cls: 'sa-connected' });
+    const box = containerEl.createDiv({ cls: 'tephra-connected' });
     let filter: HTMLInputElement | null = null;
     if (notes.length >= CONNECTED_FILTER_FROM) {
       filter = box.createEl('input', {
-        cls: 'sa-connected__filter',
+        cls: 'tephra-connected__filter',
         attr: { type: 'search', placeholder: t('settings.connected.filter'), 'aria-label': t('settings.connected.filter') },
       });
     }
-    const count = box.createDiv({ cls: 'sa-connected__count', attr: { 'aria-live': 'polite' } });
-    const list = box.createEl('ul', { cls: 'sa-connected__list' });
+    const count = box.createDiv({ cls: 'tephra-connected__count', attr: { 'aria-live': 'polite' } });
+    const list = box.createEl('ul', { cls: 'tephra-connected__list' });
     const draw = (): void => {
       const shown = filterConnectedNotes(notes, filter?.value ?? '');
       list.empty();
@@ -371,9 +371,9 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
         this.renderConnectedNote(list, note);
       }
       if (shown.length > CONNECTED_MAX_ROWS) {
-        list.createEl('li', { cls: 'sa-connected__more', text: t('settings.connected.more', { count: formatNumber(shown.length - CONNECTED_MAX_ROWS) }) });
+        list.createEl('li', { cls: 'tephra-connected__more', text: t('settings.connected.more', { count: formatNumber(shown.length - CONNECTED_MAX_ROWS) }) });
       } else if (shown.length === 0) {
-        list.createEl('li', { cls: 'sa-connected__more', text: t('settings.connected.none') });
+        list.createEl('li', { cls: 'tephra-connected__more', text: t('settings.connected.none') });
       }
     };
     filter?.addEventListener('input', draw);
@@ -384,12 +384,12 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
     const file = this.services.notes.getFile(note.path);
     const slash = note.path.lastIndexOf('/');
     const name = (slash >= 0 ? note.path.slice(slash + 1) : note.path).replace(/\.md$/i, '');
-    const row = list.createEl('li').createEl('button', { cls: 'sa-connected__row', attr: { type: 'button' } });
-    icon(row, file ? 'file-text' : 'file-x', 'sa-connected__icon');
-    const text = row.createDiv({ cls: 'sa-connected__text' });
-    text.createDiv({ cls: 'sa-connected__name', text: name });
+    const row = list.createEl('li').createEl('button', { cls: 'tephra-connected__row', attr: { type: 'button' } });
+    icon(row, file ? 'file-text' : 'file-x', 'tephra-connected__icon');
+    const text = row.createDiv({ cls: 'tephra-connected__text' });
+    text.createDiv({ cls: 'tephra-connected__name', text: name });
     if (slash > 0) {
-      text.createDiv({ cls: 'sa-connected__folder', text: note.path.slice(0, slash) });
+      text.createDiv({ cls: 'tephra-connected__folder', text: note.path.slice(0, slash) });
     }
     const meta: string[] = [];
     if (note.chats > 0) {
@@ -406,7 +406,7 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
       // Said in words, not only by the icon.
       meta.push(t('settings.connected.missing'));
     }
-    text.createDiv({ cls: 'sa-connected__meta', text: meta.join(' · ') });
+    text.createDiv({ cls: 'tephra-connected__meta', text: meta.join(' · ') });
     if (!file) {
       row.disabled = true;
       return;
@@ -503,12 +503,12 @@ export class ScopedAgentSettingTab extends PluginSettingTab {
   private renderProfile(containerEl: HTMLElement, profile: ProviderProfile, save: () => Promise<void>): void {
     const settings = this.services.settings();
     const isDefault = settings.defaultProfileId === profile.id;
-    const card = containerEl.createEl('details', { cls: 'sa-settings-profile' });
+    const card = containerEl.createEl('details', { cls: 'tephra-settings-profile' });
     const summary = card.createEl('summary');
-    summary.createSpan({ cls: 'sa-settings-profile__name', text: profile.name });
-    summary.createSpan({ cls: 'sa-badge sa-badge--neutral', text: profile.kind === 'anthropic' ? 'Anthropic' : t('settings.profile.openai') });
+    summary.createSpan({ cls: 'tephra-settings-profile__name', text: profile.name });
+    summary.createSpan({ cls: 'tephra-badge tephra-badge--neutral', text: profile.kind === 'anthropic' ? 'Anthropic' : t('settings.profile.openai') });
     if (isDefault) {
-      summary.createSpan({ cls: 'sa-badge sa-badge--agent', text: t('settings.profile.default') });
+      summary.createSpan({ cls: 'tephra-badge tephra-badge--agent', text: t('settings.profile.default') });
     }
 
     if (!this.services.endpoints.isApproved(profile)) {

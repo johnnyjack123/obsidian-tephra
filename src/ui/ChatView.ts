@@ -19,7 +19,7 @@ import { ModelPickerModal } from './ModelPicker';
 import { describeCommand, displayName, findCommand, matchCommands, parseEffort, parseSlash, type SlashCommand, type SlashCommandId } from './slashCommands';
 
 /** View type id of the chat sidebar. */
-export const VIEW_TYPE_CHAT = 'scoped-agent-chat';
+export const VIEW_TYPE_CHAT = 'tephra-chat';
 
 type Tab = 'chat' | 'scope' | 'annotations' | 'cards';
 
@@ -155,23 +155,23 @@ export class ChatView extends ItemView {
   async onOpen(): Promise<void> {
     const root = this.contentEl;
     root.empty();
-    root.addClass('sa-view');
+    root.addClass('tephra-view');
     // Header and tabs form one card at the top, matching the composer card at the bottom.
-    const top = root.createDiv({ cls: 'sa-top' });
-    this.headerEl = top.createDiv({ cls: 'sa-header' });
-    this.tabsEl = top.createDiv({ cls: 'sa-tabs', attr: { role: 'tablist' } });
-    this.accessEl = root.createDiv({ cls: 'sa-access-notes' });
-    this.overviewEl = root.createDiv({ cls: 'sa-panel sa-overview is-hidden' });
+    const top = root.createDiv({ cls: 'tephra-top' });
+    this.headerEl = top.createDiv({ cls: 'tephra-header' });
+    this.tabsEl = top.createDiv({ cls: 'tephra-tabs', attr: { role: 'tablist' } });
+    this.accessEl = root.createDiv({ cls: 'tephra-access-notes' });
+    this.overviewEl = root.createDiv({ cls: 'tephra-panel tephra-overview is-hidden' });
 
-    this.chatPanel = root.createDiv({ cls: 'sa-panel sa-panel--chat', attr: { role: 'tabpanel' } });
-    this.emptyEl = this.chatPanel.createDiv({ cls: 'sa-empty' });
-    this.messagesEl = this.chatPanel.createDiv({ cls: 'sa-messages', attr: { 'aria-live': 'polite' } });
-    this.liveEl = this.chatPanel.createDiv({ cls: 'sa-live is-hidden' });
+    this.chatPanel = root.createDiv({ cls: 'tephra-panel tephra-panel--chat', attr: { role: 'tabpanel' } });
+    this.emptyEl = this.chatPanel.createDiv({ cls: 'tephra-empty' });
+    this.messagesEl = this.chatPanel.createDiv({ cls: 'tephra-messages', attr: { 'aria-live': 'polite' } });
+    this.liveEl = this.chatPanel.createDiv({ cls: 'tephra-live is-hidden' });
 
-    this.scopePanel = root.createDiv({ cls: 'sa-panel sa-panel--scope is-hidden', attr: { role: 'tabpanel' } });
+    this.scopePanel = root.createDiv({ cls: 'tephra-panel tephra-panel--scope is-hidden', attr: { role: 'tabpanel' } });
     this.wireScopeDrop(this.scopePanel);
-    this.annotationsPanel = root.createDiv({ cls: 'sa-panel sa-panel--annotations is-hidden', attr: { role: 'tabpanel' } });
-    this.cardsPanel = root.createDiv({ cls: 'sa-panel sa-panel--cards is-hidden', attr: { role: 'tabpanel' } });
+    this.annotationsPanel = root.createDiv({ cls: 'tephra-panel tephra-panel--annotations is-hidden', attr: { role: 'tabpanel' } });
+    this.cardsPanel = root.createDiv({ cls: 'tephra-panel tephra-panel--cards is-hidden', attr: { role: 'tabpanel' } });
     this.cards = new FlashcardPanel(this.cardsPanel, {
       services: this.services,
       component: this,
@@ -180,7 +180,7 @@ export class ChatView extends ItemView {
       askAgent: (text) => this.setDraft(text),
     });
     this.register(() => this.cards.destroy());
-    this.composerEl = root.createDiv({ cls: 'sa-composer' });
+    this.composerEl = root.createDiv({ cls: 'tephra-composer' });
     this.buildComposer();
 
     this.registerEvent(
@@ -429,25 +429,25 @@ export class ChatView extends ItemView {
     const header = this.headerEl;
     header.empty();
     if (this.overview) {
-      button(header, { icon: 'arrow-left', ariaLabel: t('overview.back'), variant: 'ghost', cls: 'sa-header__nav' }, () => this.closeOverview());
-      const text = header.createDiv({ cls: 'sa-header__text' });
-      text.createDiv({ cls: 'sa-header__note', text: t('overview.title') });
-      text.createDiv({ cls: 'sa-header__session', text: t('overview.count', { count: this.services.sessions.all().length }) });
+      button(header, { icon: 'arrow-left', ariaLabel: t('overview.back'), variant: 'ghost', cls: 'tephra-header__nav' }, () => this.closeOverview());
+      const text = header.createDiv({ cls: 'tephra-header__text' });
+      text.createDiv({ cls: 'tephra-header__note', text: t('overview.title') });
+      text.createDiv({ cls: 'tephra-header__session', text: t('overview.count', { count: this.services.sessions.all().length }) });
       return;
     }
     const session = this.currentSession();
-    button(header, { icon: 'messages-square', ariaLabel: t('header.allChats'), variant: 'ghost', cls: 'sa-header__nav' }, () => this.openOverview());
-    const text = header.createDiv({ cls: 'sa-header__text' });
-    const noteLine = text.createDiv({ cls: 'sa-header__note' });
-    noteLine.createSpan({ cls: 'sa-header__note-text', text: this.notePath ? noteTitle(this.notePath) : t('header.noNote') });
+    button(header, { icon: 'messages-square', ariaLabel: t('header.allChats'), variant: 'ghost', cls: 'tephra-header__nav' }, () => this.openOverview());
+    const text = header.createDiv({ cls: 'tephra-header__text' });
+    const noteLine = text.createDiv({ cls: 'tephra-header__note' });
+    noteLine.createSpan({ cls: 'tephra-header__note-text', text: this.notePath ? noteTitle(this.notePath) : t('header.noNote') });
     if (this.pinned) {
-      const pin = noteLine.createEl('button', { cls: 'sa-header__pin', attr: { type: 'button', 'aria-label': t('header.unpin') } });
+      const pin = noteLine.createEl('button', { cls: 'tephra-header__pin', attr: { type: 'button', 'aria-label': t('header.unpin') } });
       icon(pin, 'pin');
       pin.addEventListener('click', () => this.togglePin());
     }
-    text.createDiv({ cls: 'sa-header__session', text: session ? session.title : this.notePath ? t('header.newChat') : '' });
+    text.createDiv({ cls: 'tephra-header__session', text: session ? session.title : this.notePath ? t('header.newChat') : '' });
 
-    const actions = header.createDiv({ cls: 'sa-header__actions' });
+    const actions = header.createDiv({ cls: 'tephra-header__actions' });
     button(actions, { icon: 'square-pen', ariaLabel: t('header.new'), variant: 'ghost', disabled: !this.notePath }, () => this.startNewSession());
     this.moreButton = button(actions, { icon: 'ellipsis', ariaLabel: t('header.more'), variant: 'ghost' }, (event) => this.openMoreMenu(event));
   }
@@ -536,9 +536,9 @@ export class ChatView extends ItemView {
       const selected = entry.tab === this.tab;
       const label = t(entry.label);
       // The label may be hidden in narrow sidebars, so the tab also carries it as its name and tooltip.
-      const el = tabs.createEl('button', { cls: `sa-tab${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(selected), 'aria-label': label, title: label } });
+      const el = tabs.createEl('button', { cls: `tephra-tab${selected ? ' is-selected' : ''}`, attr: { type: 'button', role: 'tab', 'aria-selected': String(selected), 'aria-label': label, title: label } });
       icon(el, entry.icon);
-      el.createSpan({ cls: 'sa-tab__label', text: label });
+      el.createSpan({ cls: 'tephra-tab__label', text: label });
       if (counts[entry.tab] > 0) {
         badge(el, String(counts[entry.tab]), entry.tab === 'annotations' || entry.tab === 'cards' ? 'agent' : 'neutral');
       }
@@ -610,17 +610,17 @@ export class ChatView extends ItemView {
       const entry = scopeEntryFor(session, path);
       const running = this.services.runner.isRunning(session.id);
       const origin = noteTitle(session.originPath);
-      const row = container.createDiv({ cls: `sa-access-note${running ? ' is-running' : ''}`, attr: { role: 'status' } });
-      icon(row, running ? 'bot' : 'shield-check', 'sa-access-note__icon');
+      const row = container.createDiv({ cls: `tephra-access-note${running ? ' is-running' : ''}`, attr: { role: 'status' } });
+      icon(row, running ? 'bot' : 'shield-check', 'tephra-access-note__icon');
       const prefix = running ? t('access.note.running') : t('access.note.shared');
       const via = entry?.source === 'link-request' ? t('access.note.viaLink') : entry?.source === 'folder' ? t('access.note.viaFolder', { folder: entry.folder || '/' }) : t('access.note.viaUser');
-      const text = row.createDiv({ cls: 'sa-access-note__text', attr: { title: `${prefix}${origin} (${via})` } });
+      const text = row.createDiv({ cls: 'tephra-access-note__text', attr: { title: `${prefix}${origin} (${via})` } });
       text.appendText(prefix);
       text.createEl('strong', { text: origin });
-      button(row, { icon: 'arrow-up-right', ariaLabel: t('access.note.open', { title: origin }), variant: 'ghost', cls: 'sa-btn--small' }, () => {
+      button(row, { icon: 'arrow-up-right', ariaLabel: t('access.note.open', { title: origin }), variant: 'ghost', cls: 'tephra-btn--small' }, () => {
         void this.openChat(session.id);
       });
-      button(row, { icon: 'shield-off', ariaLabel: t('access.note.revoke', { title: origin }), variant: 'ghost', cls: 'sa-btn--small' }, () => {
+      button(row, { icon: 'shield-off', ariaLabel: t('access.note.revoke', { title: origin }), variant: 'ghost', cls: 'tephra-btn--small' }, () => {
         if (revokeNote(session, path)) {
           this.pushEvent(session, t('event.revoked', { title: noteTitle(path) }), 'info');
           this.services.bridge.refreshAll();
@@ -638,7 +638,7 @@ export class ChatView extends ItemView {
     this.renderAccessNotes();
     this.showPanel();
     this.renderOverview();
-    this.overviewEl.querySelector<HTMLInputElement>('.sa-search__input')?.focus();
+    this.overviewEl.querySelector<HTMLInputElement>('.tephra-search__input')?.focus();
   }
 
   private closeOverview(): void {
@@ -666,9 +666,9 @@ export class ChatView extends ItemView {
     if (!this.overview) {
       return;
     }
-    const search = panel.createDiv({ cls: 'sa-search' });
-    icon(search, 'search', 'sa-search__icon');
-    const input = search.createEl('input', { cls: 'sa-search__input', attr: { type: 'search', placeholder: t('overview.search'), 'aria-label': t('overview.search') } });
+    const search = panel.createDiv({ cls: 'tephra-search' });
+    icon(search, 'search', 'tephra-search__icon');
+    const input = search.createEl('input', { cls: 'tephra-search__input', attr: { type: 'search', placeholder: t('overview.search'), 'aria-label': t('overview.search') } });
     input.value = this.overviewQuery;
     input.addEventListener('input', () => {
       this.overviewQuery = input.value;
@@ -687,7 +687,7 @@ export class ChatView extends ItemView {
         this.closeOverview();
       }
     });
-    this.overviewListEl = panel.createDiv({ cls: 'sa-overview__list', attr: { role: 'list' } });
+    this.overviewListEl = panel.createDiv({ cls: 'tephra-overview__list', attr: { role: 'list' } });
     this.renderOverviewList();
   }
 
@@ -703,7 +703,7 @@ export class ChatView extends ItemView {
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .filter((session) => !query || `${noteTitle(session.originPath)} ${session.title} ${firstQuestion(session)}`.toLowerCase().includes(query));
     if (sessions.length === 0) {
-      list.createDiv({ cls: 'sa-list__empty', text: query ? t('overview.noMatch') : t('overview.empty') });
+      list.createDiv({ cls: 'tephra-list__empty', text: query ? t('overview.noMatch') : t('overview.empty') });
       return;
     }
     let group = '';
@@ -711,7 +711,7 @@ export class ChatView extends ItemView {
       const label = dayGroup(session.updatedAt);
       if (label !== group) {
         group = label;
-        list.createDiv({ cls: 'sa-overview__group', text: label });
+        list.createDiv({ cls: 'tephra-overview__group', text: label });
       }
       this.renderChatItem(list, session);
     }
@@ -721,18 +721,18 @@ export class ChatView extends ItemView {
     const current = session.id === this.sessionId;
     const running = this.services.runner.isRunning(session.id);
     const exists = !!this.services.notes.getFile(session.originPath);
-    const item = list.createEl('button', { cls: `sa-chat-item${current ? ' is-current' : ''}${exists ? '' : ' is-missing'}`, attr: { type: 'button', role: 'listitem' } });
+    const item = list.createEl('button', { cls: `tephra-chat-item${current ? ' is-current' : ''}${exists ? '' : ' is-missing'}`, attr: { type: 'button', role: 'listitem' } });
     if (current) {
       item.setAttr('aria-current', 'true');
     }
-    const top = item.createDiv({ cls: 'sa-chat-item__top' });
-    icon(top, running ? 'bot' : 'file-text', `sa-chat-item__icon${running ? ' is-running' : ''}`);
-    top.createSpan({ cls: 'sa-chat-item__note', text: noteTitle(session.originPath) });
-    top.createSpan({ cls: 'sa-chat-item__time', text: formatTime(session.updatedAt) });
-    item.createDiv({ cls: 'sa-chat-item__preview', text: firstQuestion(session) || t('overview.noMessages') });
-    const meta = item.createDiv({ cls: 'sa-chat-item__meta' });
+    const top = item.createDiv({ cls: 'tephra-chat-item__top' });
+    icon(top, running ? 'bot' : 'file-text', `tephra-chat-item__icon${running ? ' is-running' : ''}`);
+    top.createSpan({ cls: 'tephra-chat-item__note', text: noteTitle(session.originPath) });
+    top.createSpan({ cls: 'tephra-chat-item__time', text: formatTime(session.updatedAt) });
+    item.createDiv({ cls: 'tephra-chat-item__preview', text: firstQuestion(session) || t('overview.noMessages') });
+    const meta = item.createDiv({ cls: 'tephra-chat-item__meta' });
     const part = (iconName: string, text: string): void => {
-      const span = meta.createSpan({ cls: 'sa-chat-item__part' });
+      const span = meta.createSpan({ cls: 'tephra-chat-item__part' });
       icon(span, iconName);
       span.createSpan({ text });
     };
@@ -830,7 +830,7 @@ export class ChatView extends ItemView {
         inset = Math.ceil(viewRect.bottom - barRect.top);
       }
     }
-    this.contentEl.setCssProps({ '--sa-bottom-inset': `${inset}px` });
+    this.contentEl.setCssProps({ '--tephra-bottom-inset': `${inset}px` });
   }
 
   // -------------------------------------------------------------- messages
@@ -911,22 +911,22 @@ export class ChatView extends ItemView {
   private renderEmptyState(): void {
     const el = this.emptyEl;
     el.empty();
-    const art = el.createDiv({ cls: 'sa-empty__art' });
-    icon(art, this.notePath ? 'sparkles' : 'file-question', 'sa-empty__icon');
+    const art = el.createDiv({ cls: 'tephra-empty__art' });
+    icon(art, this.notePath ? 'sparkles' : 'file-question', 'tephra-empty__icon');
     if (!this.notePath) {
-      el.createDiv({ cls: 'sa-empty__title', text: t('empty.noNote.title') });
-      el.createDiv({ cls: 'sa-empty__text', text: t('empty.noNote.text') });
+      el.createDiv({ cls: 'tephra-empty__title', text: t('empty.noNote.title') });
+      el.createDiv({ cls: 'tephra-empty__text', text: t('empty.noNote.text') });
       return;
     }
-    el.createDiv({ cls: 'sa-empty__title', text: t('empty.title', { title: noteTitle(this.notePath) }) });
-    el.createDiv({ cls: 'sa-empty__text', text: t('empty.text') });
-    const prompts = el.createDiv({ cls: 'sa-empty__prompts' });
+    el.createDiv({ cls: 'tephra-empty__title', text: t('empty.title', { title: noteTitle(this.notePath) }) });
+    el.createDiv({ cls: 'tephra-empty__text', text: t('empty.text') });
+    const prompts = el.createDiv({ cls: 'tephra-empty__prompts' });
     for (const key of QUICK_PROMPTS) {
-      const chip = prompts.createEl('button', { cls: 'sa-prompt-chip', attr: { type: 'button' } });
+      const chip = prompts.createEl('button', { cls: 'tephra-prompt-chip', attr: { type: 'button' } });
       chip.setText(t(key));
       chip.addEventListener('click', () => this.setDraft(t(key)));
     }
-    el.createDiv({ cls: 'sa-empty__hint', text: t('empty.hint') });
+    el.createDiv({ cls: 'tephra-empty__hint', text: t('empty.hint') });
   }
 
   // ------------------------------------------------------------------ live
@@ -974,30 +974,30 @@ export class ChatView extends ItemView {
     if (turn.text.trim()) {
       if (!this.liveBody) {
         this.liveEl.empty();
-        const msg = this.liveEl.createDiv({ cls: 'sa-msg sa-msg--assistant is-streaming' });
-        const header = msg.createDiv({ cls: 'sa-msg__header' });
-        icon(header, 'bot', 'sa-msg__avatar');
-        header.createSpan({ cls: 'sa-msg__author', text: this.services.settings().agentName || t('common.agent') });
-        this.liveBody = msg.createDiv({ cls: 'sa-msg__body markdown-rendered' });
+        const msg = this.liveEl.createDiv({ cls: 'tephra-msg tephra-msg--assistant is-streaming' });
+        const header = msg.createDiv({ cls: 'tephra-msg__header' });
+        icon(header, 'bot', 'tephra-msg__avatar');
+        header.createSpan({ cls: 'tephra-msg__author', text: this.services.settings().agentName || t('common.agent') });
+        this.liveBody = msg.createDiv({ cls: 'tephra-msg__body markdown-rendered' });
         wireInternalLinks({ services: this.services, session }, this.liveBody);
-        msg.createDiv({ cls: 'sa-live__status' });
+        msg.createDiv({ cls: 'tephra-live__status' });
       }
       this.updateLiveStatus(session, turn);
       this.scheduleLiveMarkdown(session, turn.text);
     } else {
       this.dropLiveMarkdown();
       this.liveEl.empty();
-      const indicator = this.liveEl.createDiv({ cls: 'sa-typing', attr: { role: 'status' } });
-      const dots = indicator.createSpan({ cls: 'sa-typing__dots', attr: { 'aria-hidden': 'true' } });
+      const indicator = this.liveEl.createDiv({ cls: 'tephra-typing', attr: { role: 'status' } });
+      const dots = indicator.createSpan({ cls: 'tephra-typing__dots', attr: { 'aria-hidden': 'true' } });
       dots.createSpan();
       dots.createSpan();
       dots.createSpan();
-      indicator.createSpan({ cls: 'sa-typing__text', text: this.phaseLabel(session, turn) });
-      indicator.createSpan({ cls: 'sa-typing__time' });
+      indicator.createSpan({ cls: 'tephra-typing__text', text: this.phaseLabel(session, turn) });
+      indicator.createSpan({ cls: 'tephra-typing__time' });
       if (turn.research.length > 0) {
-        const research = this.liveEl.createDiv({ cls: 'sa-live__research' });
+        const research = this.liveEl.createDiv({ cls: 'tephra-live__research' });
         for (const item of turn.research.slice(-4)) {
-          const row = research.createDiv({ cls: 'sa-live__research-item' });
+          const row = research.createDiv({ cls: 'tephra-live__research-item' });
           icon(row, item.kind === 'search' ? 'search' : 'globe');
           row.createSpan({ text: item.kind === 'search' ? t('common.quoted', { text: item.query ?? '' }) : shorten(item.results[0]?.title ?? item.url ?? '', 60) });
         }
@@ -1033,7 +1033,7 @@ export class ChatView extends ItemView {
   }
 
   private updateElapsed(turn: LiveTurn): void {
-    const timeEl = this.liveEl.querySelector('.sa-typing__time');
+    const timeEl = this.liveEl.querySelector('.tephra-typing__time');
     if (!timeEl) {
       return;
     }
@@ -1060,7 +1060,7 @@ export class ChatView extends ItemView {
   }
 
   private updateLiveStatus(session: Session, turn: LiveTurn): void {
-    const status = this.liveEl.querySelector('.sa-live__status');
+    const status = this.liveEl.querySelector('.tephra-live__status');
     if (status) {
       status.textContent = turn.phase === 'writing' ? '' : this.phaseLabel(session, turn);
     }
@@ -1094,7 +1094,7 @@ export class ChatView extends ItemView {
     }
     const nearBottom = this.isNearBottom();
     body.replaceChildren(...Array.from(next.childNodes));
-    body.createSpan({ cls: 'sa-live__caret', attr: { 'aria-hidden': 'true' } });
+    body.createSpan({ cls: 'tephra-live__caret', attr: { 'aria-hidden': 'true' } });
     if (this.liveComponent) {
       this.removeChild(this.liveComponent);
     }
@@ -1108,11 +1108,11 @@ export class ChatView extends ItemView {
 
   private buildComposer(): void {
     const composer = this.composerEl;
-    this.slashEl = composer.createDiv({ cls: 'sa-slash is-hidden', attr: { role: 'listbox', id: `sa-slash-${newId('l')}`, 'aria-label': t('slash.aria') } });
-    const card = composer.createDiv({ cls: 'sa-composer__card' });
-    this.refsEl = card.createDiv({ cls: 'sa-composer__refs is-hidden', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
+    this.slashEl = composer.createDiv({ cls: 'tephra-slash is-hidden', attr: { role: 'listbox', id: `tephra-slash-${newId('l')}`, 'aria-label': t('slash.aria') } });
+    const card = composer.createDiv({ cls: 'tephra-composer__card' });
+    this.refsEl = card.createDiv({ cls: 'tephra-composer__refs is-hidden', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
     this.textarea = card.createEl('textarea', {
-      cls: 'sa-composer__input',
+      cls: 'tephra-composer__input',
       attr: { rows: '1', 'aria-label': t('composer.aria'), 'aria-autocomplete': 'list', 'aria-controls': this.slashEl.id },
     });
     this.textarea.addEventListener('input', () => {
@@ -1124,11 +1124,11 @@ export class ChatView extends ItemView {
       window.setTimeout(() => this.hideSlash(), 150);
     });
 
-    const bar = card.createDiv({ cls: 'sa-composer__bar' });
-    this.pillsEl = bar.createDiv({ cls: 'sa-composer__pills' });
-    bar.createDiv({ cls: 'sa-composer__spacer' });
-    this.contextEl = bar.createDiv({ cls: 'sa-context is-hidden' });
-    this.sendButton = button(bar, { icon: 'arrow-up', ariaLabel: t('composer.send'), variant: 'primary', cls: 'sa-composer__send' }, () => {
+    const bar = card.createDiv({ cls: 'tephra-composer__bar' });
+    this.pillsEl = bar.createDiv({ cls: 'tephra-composer__pills' });
+    bar.createDiv({ cls: 'tephra-composer__spacer' });
+    this.contextEl = bar.createDiv({ cls: 'tephra-context is-hidden' });
+    this.sendButton = button(bar, { icon: 'arrow-up', ariaLabel: t('composer.send'), variant: 'primary', cls: 'tephra-composer__send' }, () => {
       const session = this.currentSession();
       if (session && this.services.runner.isRunning(session.id)) {
         this.services.runner.stop(session.id);
@@ -1214,15 +1214,15 @@ export class ChatView extends ItemView {
     const query = this.slashQuery();
     this.slashMatches.forEach((command, index) => {
       const selected = index === this.slashIndex;
-      const option = list.createDiv({ cls: `sa-slash__item${selected ? ' is-selected' : ''}`, attr: { role: 'option', 'aria-selected': String(selected), id: `${list.id}-${index}` } });
-      icon(option, command.icon, 'sa-slash__icon');
-      const text = option.createDiv({ cls: 'sa-slash__text' });
-      const name = text.createDiv({ cls: 'sa-slash__name' });
+      const option = list.createDiv({ cls: `tephra-slash__item${selected ? ' is-selected' : ''}`, attr: { role: 'option', 'aria-selected': String(selected), id: `${list.id}-${index}` } });
+      icon(option, command.icon, 'tephra-slash__icon');
+      const text = option.createDiv({ cls: 'tephra-slash__text' });
+      const name = text.createDiv({ cls: 'tephra-slash__name' });
       name.createSpan({ text: `/${displayName(command, query)}` });
       if (command.argument) {
-        name.createSpan({ cls: 'sa-slash__arg', text: ` ${command.argument}` });
+        name.createSpan({ cls: 'tephra-slash__arg', text: ` ${command.argument}` });
       }
-      text.createDiv({ cls: 'sa-slash__description', text: describeCommand(command) });
+      text.createDiv({ cls: 'tephra-slash__description', text: describeCommand(command) });
       option.addEventListener('mousedown', (event) => {
         event.preventDefault();
         this.executeFromPopover(command);
@@ -1230,7 +1230,7 @@ export class ChatView extends ItemView {
       option.addEventListener('mouseenter', () => {
         if (this.slashIndex !== index) {
           this.slashIndex = index;
-          list.querySelectorAll('.sa-slash__item').forEach((el, i) => {
+          list.querySelectorAll('.tephra-slash__item').forEach((el, i) => {
             el.toggleClass('is-selected', i === index);
             el.setAttribute('aria-selected', String(i === index));
           });
@@ -1262,7 +1262,7 @@ export class ChatView extends ItemView {
     this.textarea.disabled = !this.notePath;
     this.updatePlaceholder();
     this.sendButton.empty();
-    icon(this.sendButton, running ? 'square' : 'arrow-up', 'sa-btn__icon');
+    icon(this.sendButton, running ? 'square' : 'arrow-up', 'tephra-btn__icon');
     this.sendButton.setAttr('aria-label', running ? t('composer.stop') : t('composer.send'));
     this.sendButton.toggleClass('is-stop', running);
     this.sendButton.disabled = !this.notePath;
@@ -1277,41 +1277,41 @@ export class ChatView extends ItemView {
     const disabled = !this.notePath;
 
     const mode = modeInfo(session?.mode ?? this.draftMode);
-    const modePill = this.pill(pills, mode.icon, t(mode.label), t('pill.mode.aria', { mode: t(mode.label) }), disabled, `sa-pill--mode sa-pill--${mode.mode}`);
+    const modePill = this.pill(pills, mode.icon, t(mode.label), t('pill.mode.aria', { mode: t(mode.label) }), disabled, `tephra-pill--mode tephra-pill--${mode.mode}`);
     modePill.addEventListener('click', (event) => this.openModeMenu(event, modePill));
 
     const profile = this.currentProfile();
     const modelName = this.modelLabel(profile, this.currentModel());
     const provider = session ? summarizeCost(callStats(session)).lastProvider : null;
     const modelAria = [t('pill.model.aria', { model: modelName, endpoint: profile?.name ?? '' }), provider ? t('pill.model.via', { provider }) : ''].filter(Boolean).join(' ');
-    const modelPill = this.pill(pills, profile?.kind === 'anthropic' ? 'sparkle' : 'cpu', shorten(modelName, 24), modelAria, disabled, 'sa-pill--model');
+    const modelPill = this.pill(pills, profile?.kind === 'anthropic' ? 'sparkle' : 'cpu', shorten(modelName, 24), modelAria, disabled, 'tephra-pill--model');
     modelPill.setAttr('aria-haspopup', 'dialog');
     modelPill.addEventListener('click', () => this.openModelPicker());
 
     const effort = this.currentEffort();
     const effortLabel = t(EFFORT_LABELS[effort.value]);
-    const effortPill = this.pill(pills, 'brain', effortLabel, t('pill.effort.aria', { effort: effortLabel }), disabled, `sa-pill--effort${effort.overridden ? ' is-active' : ''}`);
+    const effortPill = this.pill(pills, 'brain', effortLabel, t('pill.effort.aria', { effort: effortLabel }), disabled, `tephra-pill--effort${effort.overridden ? ' is-active' : ''}`);
     effortPill.addEventListener('click', (event) => this.openEffortMenu(event, effortPill));
 
     const web = session?.web ?? this.draftWeb;
     const problem = web ? this.services.webStatus(session) : null;
     const webPill = pills.createEl('button', {
-      cls: `sa-pill sa-pill--web${web ? ' is-active' : ''}${problem ? ' has-problem' : ''}`,
+      cls: `tephra-pill tephra-pill--web${web ? ' is-active' : ''}${problem ? ' has-problem' : ''}`,
       attr: { type: 'button', 'aria-pressed': String(web), 'aria-label': web ? (problem ? t('pill.web.problem', { problem }) : t('pill.web.on')) : t('pill.web.off') },
     });
-    icon(webPill, 'globe', 'sa-pill__icon');
+    icon(webPill, 'globe', 'tephra-pill__icon');
     if (web) {
-      webPill.createSpan({ cls: 'sa-pill__label', text: t('pill.web.label') });
+      webPill.createSpan({ cls: 'tephra-pill__label', text: t('pill.web.label') });
     }
     webPill.disabled = disabled;
     webPill.addEventListener('click', () => this.setWeb(!web));
   }
 
   private pill(parent: HTMLElement, iconName: string, label: string, aria: string, disabled: boolean, cls: string): HTMLButtonElement {
-    const el = parent.createEl('button', { cls: `sa-pill ${cls}`, attr: { type: 'button', 'aria-label': aria, 'aria-haspopup': 'menu' } });
-    icon(el, iconName, 'sa-pill__icon');
-    el.createSpan({ cls: 'sa-pill__label', text: label });
-    icon(el, 'chevron-down', 'sa-pill__chevron');
+    const el = parent.createEl('button', { cls: `tephra-pill ${cls}`, attr: { type: 'button', 'aria-label': aria, 'aria-haspopup': 'menu' } });
+    icon(el, iconName, 'tephra-pill__icon');
+    el.createSpan({ cls: 'tephra-pill__label', text: label });
+    icon(el, 'chevron-down', 'tephra-pill__chevron');
     el.disabled = disabled;
     return el;
   }
@@ -1400,8 +1400,8 @@ export class ChatView extends ItemView {
     for (const info of MODES) {
       menu.addItem((item) => {
         const title = createFragment();
-        title.createDiv({ cls: 'sa-menu-title', text: t(info.label) });
-        title.createDiv({ cls: 'sa-menu-description', text: t(info.description) });
+        title.createDiv({ cls: 'tephra-menu-title', text: t(info.label) });
+        title.createDiv({ cls: 'tephra-menu-description', text: t(info.description) });
         item
           .setTitle(title)
           .setIcon(info.icon)
@@ -1548,11 +1548,11 @@ export class ChatView extends ItemView {
       el.appendChild(contextRing(ratio));
     }
     el.createSpan({
-      cls: 'sa-context__text',
+      cls: 'tephra-context__text',
       text: info.window !== null ? `${info.estimated ? '~' : ''}${formatTokens(info.used)} / ${formatTokens(info.window)}` : `${info.estimated ? '~' : ''}${formatTokens(info.used)}`,
     });
     if (costText) {
-      el.createSpan({ cls: 'sa-context__cost', text: costText });
+      el.createSpan({ cls: 'tephra-context__cost', text: costText });
     }
   }
 
@@ -1584,20 +1584,20 @@ export class ChatView extends ItemView {
     for (const reference of references) {
       // The origin note is requested on send; other notes must already be shared.
       const shared = reference.path === key || (!!session && !!scopeEntryFor(session, reference.path));
-      const chip = container.createDiv({ cls: `sa-chip${shared ? '' : ' is-unshared'}`, attr: { role: 'listitem' } });
+      const chip = container.createDiv({ cls: `tephra-chip${shared ? '' : ' is-unshared'}`, attr: { role: 'listitem' } });
       const main = chip.createEl('button', {
-        cls: 'sa-chip__main',
+        cls: 'tephra-chip__main',
         attr: { type: 'button', 'aria-label': shared ? t('common.showInNote') : t('composer.refs.unshared') },
       });
-      icon(main, shared ? 'text-quote' : 'eye-off', 'sa-chip__icon');
-      main.createSpan({ cls: 'sa-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 48) }) });
+      icon(main, shared ? 'text-quote' : 'eye-off', 'tephra-chip__icon');
+      main.createSpan({ cls: 'tephra-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 48) }) });
       if (reference.path !== key) {
-        main.createSpan({ cls: 'sa-chip__meta', text: shared ? noteTitle(reference.path) : t('composer.refs.excerpt', { title: noteTitle(reference.path) }) });
+        main.createSpan({ cls: 'tephra-chip__meta', text: shared ? noteTitle(reference.path) : t('composer.refs.excerpt', { title: noteTitle(reference.path) }) });
       }
       main.addEventListener('click', () => {
         void this.services.bridge.reveal({ path: reference.path, anchor: reference.anchor });
       });
-      button(chip, { icon: 'x', ariaLabel: t('composer.refs.remove'), variant: 'ghost', cls: 'sa-chip__remove' }, () => {
+      button(chip, { icon: 'x', ariaLabel: t('composer.refs.remove'), variant: 'ghost', cls: 'tephra-chip__remove' }, () => {
         this.services.references.remove(key, reference.id);
       });
     }
@@ -1699,7 +1699,7 @@ export class ChatView extends ItemView {
       }
       case 'effort': {
         if (!argument) {
-          this.openEffortMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.sa-pill--effort'));
+          this.openEffortMenu(undefined, this.pillsEl.querySelector<HTMLElement>('.tephra-pill--effort'));
           return;
         }
         const effort = parseEffort(argument);
@@ -1843,14 +1843,14 @@ export class ChatView extends ItemView {
     const panel = this.scopePanel;
     panel.empty();
     const session = this.currentSession();
-    const intro = panel.createDiv({ cls: 'sa-callout' });
-    icon(intro, 'shield-check', 'sa-callout__icon');
+    const intro = panel.createDiv({ cls: 'tephra-callout' });
+    icon(intro, 'shield-check', 'tephra-callout__icon');
     const mode = modeInfo(session?.mode ?? this.draftMode);
-    intro.createDiv({ cls: 'sa-callout__text', text: t('scope.intro', { mode: t(mode.label) }) });
+    intro.createDiv({ cls: 'tephra-callout__text', text: t('scope.intro', { mode: t(mode.label) }) });
 
-    const list = panel.createDiv({ cls: 'sa-list', attr: { role: 'list' } });
+    const list = panel.createDiv({ cls: 'tephra-list', attr: { role: 'list' } });
     if (!session || session.scope.length === 0 && (session.folders ?? []).length === 0) {
-      list.createDiv({ cls: 'sa-list__empty', text: t('scope.empty') });
+      list.createDiv({ cls: 'tephra-list__empty', text: t('scope.empty') });
     } else {
       const { notes, folders } = groupScope(session);
       for (const entry of notes) {
@@ -1861,17 +1861,17 @@ export class ChatView extends ItemView {
       }
     }
 
-    const drop = panel.createDiv({ cls: 'sa-dropzone', attr: { 'aria-hidden': 'true' } });
-    icon(drop, 'folder-input', 'sa-dropzone__icon');
-    drop.createSpan({ cls: 'sa-dropzone__text', text: t('scope.drop') });
+    const drop = panel.createDiv({ cls: 'tephra-dropzone', attr: { 'aria-hidden': 'true' } });
+    icon(drop, 'folder-input', 'tephra-dropzone__icon');
+    drop.createSpan({ cls: 'tephra-dropzone__text', text: t('scope.drop') });
 
-    const footer = panel.createDiv({ cls: 'sa-panel__footer' });
+    const footer = panel.createDiv({ cls: 'tephra-panel__footer' });
     button(footer, { label: t('scope.add'), icon: 'plus', variant: 'secondary', disabled: !this.notePath }, () => this.pickNoteToShare());
 
     if (session && session.deniedPaths.length > 0) {
-      const denied = panel.createDiv({ cls: 'sa-section' });
-      denied.createDiv({ cls: 'sa-section__title', text: t('scope.denied') });
-      denied.createDiv({ cls: 'sa-section__text', text: session.deniedPaths.map(noteTitle).join(', ') });
+      const denied = panel.createDiv({ cls: 'tephra-section' });
+      denied.createDiv({ cls: 'tephra-section__title', text: t('scope.denied') });
+      denied.createDiv({ cls: 'tephra-section__text', text: session.deniedPaths.map(noteTitle).join(', ') });
       button(denied, { label: t('scope.deniedReset'), icon: 'rotate-ccw', variant: 'ghost' }, () => {
         session.deniedPaths = [];
         this.services.sessions.touch(session);
@@ -1880,11 +1880,11 @@ export class ChatView extends ItemView {
   }
 
   private renderScopeRow(parent: HTMLElement, session: Session, entry: ScopeEntry): void {
-    const row = parent.createDiv({ cls: 'sa-row', attr: { role: 'listitem' } });
-    icon(row, 'file-text', 'sa-row__icon');
-    const main = row.createDiv({ cls: 'sa-row__main' });
-    const titleLine = main.createDiv({ cls: 'sa-row__title' });
-    const link = titleLine.createEl('a', { cls: 'sa-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
+    const row = parent.createDiv({ cls: 'tephra-row', attr: { role: 'listitem' } });
+    icon(row, 'file-text', 'tephra-row__icon');
+    const main = row.createDiv({ cls: 'tephra-row__main' });
+    const titleLine = main.createDiv({ cls: 'tephra-row__title' });
+    const link = titleLine.createEl('a', { cls: 'tephra-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
     link.addEventListener('click', (event) => {
       event.preventDefault();
       void this.app.workspace.openLinkText(entry.path, '', false);
@@ -1894,9 +1894,9 @@ export class ChatView extends ItemView {
       const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
       badge(titleLine, sourceLabel, 'neutral');
     }
-    main.createDiv({ cls: 'sa-row__meta', text: entry.path });
+    main.createDiv({ cls: 'tephra-row__meta', text: entry.path });
 
-    const controls = row.createDiv({ cls: 'sa-row__controls' });
+    const controls = row.createDiv({ cls: 'tephra-row__controls' });
     button(controls, { icon: 'shield-off', ariaLabel: t('scope.revokeAria', { title: noteTitle(entry.path) }), variant: 'ghost' }, () => {
       // Inside a shared folder the note is also excluded, so the folder does not share it again.
       revokeNote(session, entry.path);
@@ -1906,15 +1906,15 @@ export class ChatView extends ItemView {
 
   private renderScopeFolder(parent: HTMLElement, session: Session, grant: FolderGrant, entries: ScopeEntry[]): void {
     const folderName = grant.path.split('/').pop() || grant.path || '/';
-    const group = parent.createDiv({ cls: 'sa-folder', attr: { role: 'listitem' } });
+    const group = parent.createDiv({ cls: 'tephra-folder', attr: { role: 'listitem' } });
     const expanded = this.expandedFolders.has(grant.path);
-    const row = group.createDiv({ cls: 'sa-row sa-row--folder' });
+    const row = group.createDiv({ cls: 'tephra-row tephra-row--folder' });
     const toggle = row.createEl('button', {
-      cls: 'sa-folder__toggle',
+      cls: 'tephra-folder__toggle',
       attr: { type: 'button', 'aria-expanded': String(expanded), 'aria-label': t('scope.folder.toggle', { folder: grant.path || '/' }) },
     });
-    icon(toggle, expanded ? 'chevron-down' : 'chevron-right', 'sa-folder__chevron');
-    icon(toggle, expanded ? 'folder-open' : 'folder', 'sa-row__icon');
+    icon(toggle, expanded ? 'chevron-down' : 'chevron-right', 'tephra-folder__chevron');
+    icon(toggle, expanded ? 'folder-open' : 'folder', 'tephra-row__icon');
     toggle.addEventListener('click', () => {
       if (this.expandedFolders.has(grant.path)) {
         this.expandedFolders.delete(grant.path);
@@ -1923,16 +1923,16 @@ export class ChatView extends ItemView {
       }
       this.renderScopePanel();
     });
-    const main = row.createDiv({ cls: 'sa-row__main' });
-    const titleLine = main.createDiv({ cls: 'sa-row__title' });
-    titleLine.createSpan({ cls: 'sa-row__link', text: folderName });
+    const main = row.createDiv({ cls: 'tephra-row__main' });
+    const titleLine = main.createDiv({ cls: 'tephra-row__title' });
+    titleLine.createSpan({ cls: 'tephra-row__link', text: folderName });
     badge(titleLine, t('scope.source.folder'), 'neutral');
-    main.createDiv({ cls: 'sa-row__meta', text: grant.path || '/' });
-    main.createDiv({ cls: 'sa-row__meta', text: t('scope.folder.count', { count: entries.length }) });
+    main.createDiv({ cls: 'tephra-row__meta', text: grant.path || '/' });
+    main.createDiv({ cls: 'tephra-row__meta', text: t('scope.folder.count', { count: entries.length }) });
     if (grant.excluded.length > 0) {
-      main.createDiv({ cls: 'sa-row__meta', text: t('scope.folder.excluded', { count: grant.excluded.length }) });
+      main.createDiv({ cls: 'tephra-row__meta', text: t('scope.folder.excluded', { count: grant.excluded.length }) });
     }
-    const controls = row.createDiv({ cls: 'sa-row__controls' });
+    const controls = row.createDiv({ cls: 'tephra-row__controls' });
     button(controls, { icon: 'shield-off', ariaLabel: t('scope.folder.revokeAria', { folder: grant.path || '/' }), variant: 'ghost' }, () => {
       const revoked = unshareFolder(session, grant.path);
       this.expandedFolders.delete(grant.path);
@@ -1942,9 +1942,9 @@ export class ChatView extends ItemView {
     if (!expanded) {
       return;
     }
-    const children = group.createDiv({ cls: 'sa-folder__children', attr: { role: 'list' } });
+    const children = group.createDiv({ cls: 'tephra-folder__children', attr: { role: 'list' } });
     if (entries.length === 0) {
-      children.createDiv({ cls: 'sa-list__empty', text: t('scope.folder.empty') });
+      children.createDiv({ cls: 'tephra-list__empty', text: t('scope.folder.empty') });
     }
     for (const entry of entries) {
       this.renderScopeRow(children, session, entry);
@@ -2062,8 +2062,8 @@ export class ChatView extends ItemView {
     const session = this.currentSession();
     const settings = this.services.settings();
 
-    const toggleRow = panel.createDiv({ cls: 'sa-toggle-row' });
-    const label = toggleRow.createEl('label', { cls: 'sa-toggle' });
+    const toggleRow = panel.createDiv({ cls: 'tephra-toggle-row' });
+    const label = toggleRow.createEl('label', { cls: 'tephra-toggle' });
     const checkbox = label.createEl('input', { attr: { type: 'checkbox' } });
     checkbox.checked = settings.showChanges;
     label.createSpan({ text: t('annotations.highlight') });
@@ -2073,14 +2073,14 @@ export class ChatView extends ItemView {
     });
 
     if (!session || session.annotations.length === 0) {
-      panel.createDiv({ cls: 'sa-list__empty', text: t('annotations.empty') });
+      panel.createDiv({ cls: 'tephra-list__empty', text: t('annotations.empty') });
       return;
     }
 
     const pending = session.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending');
     const openChanges = session.annotations.filter((a) => a.kind === 'change' && a.status === 'open');
     if (pending.length > 0 || openChanges.length > 0) {
-      const bulk = panel.createDiv({ cls: 'sa-bulk' });
+      const bulk = panel.createDiv({ cls: 'tephra-bulk' });
       if (pending.length > 0) {
         button(bulk, { label: t('annotations.acceptAll', { count: pending.length }), icon: 'check-check', variant: 'accept' }, () => {
           void this.acceptAllPending();
@@ -2119,12 +2119,12 @@ export class ChatView extends ItemView {
       if (group.items.length === 0) {
         continue;
       }
-      const details = panel.createEl('details', { cls: 'sa-group' });
+      const details = panel.createEl('details', { cls: 'tephra-group' });
       details.open = group.open;
-      const summary = details.createEl('summary', { cls: 'sa-group__summary' });
+      const summary = details.createEl('summary', { cls: 'tephra-group__summary' });
       summary.createSpan({ text: group.title });
       badge(summary, String(group.items.length));
-      const list = details.createDiv({ cls: 'sa-list', attr: { role: 'list' } });
+      const list = details.createDiv({ cls: 'tephra-list', attr: { role: 'list' } });
       for (const annotation of group.items) {
         this.renderAnnotationRow(list, session, annotation);
       }
@@ -2133,15 +2133,15 @@ export class ChatView extends ItemView {
 
   private renderAnnotationRow(list: HTMLElement, session: Session, annotation: Annotation): void {
     const services = this.services;
-    const row = list.createDiv({ cls: `sa-row sa-row--annotation sa-row--${annotation.kind}`, attr: { role: 'listitem' } });
+    const row = list.createDiv({ cls: `tephra-row tephra-row--annotation tephra-row--${annotation.kind}`, attr: { role: 'listitem' } });
     const icons: Record<Annotation['kind'], string> = { comment: 'message-square', ping: 'map-pin', suggestion: 'git-pull-request-draft', change: 'sparkles' };
-    icon(row, icons[annotation.kind], 'sa-row__icon');
-    const main = row.createDiv({ cls: 'sa-row__main' });
-    const titleLine = main.createDiv({ cls: 'sa-row__title' });
+    icon(row, icons[annotation.kind], 'tephra-row__icon');
+    const main = row.createDiv({ cls: 'tephra-row__main' });
+    const titleLine = main.createDiv({ cls: 'tephra-row__title' });
     badge(titleLine, annotation.label, 'agent');
-    titleLine.createSpan({ cls: 'sa-row__quote', text: t('common.quoted', { text: shorten(annotation.anchor.exact || annotation.anchor.prefix.slice(-30), 60) }) });
+    titleLine.createSpan({ cls: 'tephra-row__quote', text: t('common.quoted', { text: shorten(annotation.anchor.exact || annotation.anchor.prefix.slice(-30), 60) }) });
     if (annotation.path !== session.originPath) {
-      main.createDiv({ cls: 'sa-row__meta', text: noteTitle(annotation.path) });
+      main.createDiv({ cls: 'tephra-row__meta', text: noteTitle(annotation.path) });
     }
     let detail = '';
     switch (annotation.kind) {
@@ -2164,10 +2164,10 @@ export class ChatView extends ItemView {
       }
     }
     if (detail) {
-      main.createDiv({ cls: 'sa-row__detail', text: shorten(detail, 220) });
+      main.createDiv({ cls: 'tephra-row__detail', text: shorten(detail, 220) });
     }
 
-    const controls = row.createDiv({ cls: 'sa-row__controls' });
+    const controls = row.createDiv({ cls: 'tephra-row__controls' });
     if (annotation.orphaned) {
       button(controls, { icon: 'locate-fixed', ariaLabel: t('annotations.reattach'), variant: 'ghost' }, () => this.reattach(annotation));
     } else {
@@ -2254,12 +2254,12 @@ function contextRing(ratio: number): SVGSVGElement {
   const circumference = 2 * Math.PI * radius;
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('class', 'sa-context__ring');
+  svg.setAttribute('class', 'tephra-context__ring');
   svg.setAttribute('aria-hidden', 'true');
   const track = document.createElementNS(ns, 'circle');
-  track.setAttribute('class', 'sa-context__track');
+  track.setAttribute('class', 'tephra-context__track');
   const bar = document.createElementNS(ns, 'circle');
-  bar.setAttribute('class', 'sa-context__bar');
+  bar.setAttribute('class', 'tephra-context__bar');
   for (const circle of [track, bar]) {
     circle.setAttribute('cx', '8');
     circle.setAttribute('cy', '8');

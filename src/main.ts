@@ -21,21 +21,21 @@ import type { PluginServices } from './services/PluginServices';
 import { ReferenceStore } from './services/ReferenceStore';
 import { SessionManager } from './services/SessionManager';
 import { WebResearch } from './services/WebResearch';
-import { mergeSettings, type ProviderProfile, type ScopedAgentSettings } from './settings';
+import { mergeSettings, type ProviderProfile, type TephraSettings } from './settings';
 import { SessionStore } from './store/SessionStore';
 import type { Session } from './types';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/ChatView';
-import { ScopedAgentSettingTab } from './ui/SettingsTab';
+import { TephraSettingTab } from './ui/SettingsTab';
 import { noticeAccepted } from './ui/dom';
 
 /**
- * Scoped Agent: a sidebar AI agent that only sees the notes the user
+ * Tephra: a sidebar AI agent that only sees the notes the user
  * explicitly shares, proposes or applies tracked edits, comments inline and
  * points with its own cursor. Nothing the agent produces is written into notes
  * except edits the user allowed.
  */
-export default class ScopedAgentPlugin extends Plugin {
-  private config!: ScopedAgentSettings;
+export default class TephraPlugin extends Plugin {
+  private config!: TephraSettings;
   private sessions!: SessionManager;
   private notes!: NoteAccess;
   private annotations!: AnnotationService;
@@ -114,7 +114,7 @@ export default class ScopedAgentPlugin extends Plugin {
     };
 
     // MathJax is loaded lazily by Obsidian; the chat renders formulas, so make sure it is there.
-    void loadMathJax().catch((error: unknown) => console.warn('[scoped-agent] MathJax could not be loaded', error));
+    void loadMathJax().catch((error: unknown) => console.warn('[tephra] MathJax could not be loaded', error));
 
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, services));
     this.registerEditorExtension(
@@ -221,7 +221,7 @@ export default class ScopedAgentPlugin extends Plugin {
       void this.activateView();
     });
     this.registerCommands();
-    this.addSettingTab(new ScopedAgentSettingTab(this.app, this, services));
+    this.addSettingTab(new TephraSettingTab(this.app, this, services));
   }
 
   /**

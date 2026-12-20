@@ -1,7 +1,7 @@
 import type { App } from 'obsidian';
 import { approveEndpoint, endpointFingerprint, parseApprovals, type EndpointFields } from '../core/endpoints';
 
-const STORAGE_KEY = 'scoped-agent-approved-endpoints';
+const STORAGE_KEY = 'tephra-approved-endpoints';
 
 /**
  * Remembers on this device which model endpoints the user entered or

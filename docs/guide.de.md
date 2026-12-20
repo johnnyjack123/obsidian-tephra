@@ -1,4 +1,4 @@
-# Scoped Agent – Anleitung
+# Tephra – Anleitung
 
 *Die ausführliche Anleitung auf Deutsch. Die Kurzvorstellung auf Englisch steht in der [README](../README.md).*
 
@@ -162,15 +162,15 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 
 ## Wo die Daten liegen
 
-Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/scoped-agent/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
+Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/tephra/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
 
-Lernkarten liegen in `.obsidian/plugins/scoped-agent/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
+Lernkarten liegen in `.obsidian/plugins/tephra/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
 
 Welche Notizen mit dem Agenten verbunden sind, zeigt *Einstellungen → Verbundene Notizen*: jede Notiz mit eigenem Chat oder mit einer Freigabe in einem Chat, dazu die Zahl der Chats und Lernsets. Ein Klick öffnet die Notiz.
 
-Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/scoped-agent/agent-urls.json` (höchstens 5.000).
+Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/tephra/agent-urls.json` (höchstens 5.000).
 
-Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/scoped-agent/models-dev.json`.
+Die zwischengespeicherte Modellliste von models.dev liegt in `.obsidian/plugins/tephra/models-dev.json`.
 
 ### Zuordnung bei geänderten Notizen
 
@@ -183,7 +183,7 @@ Jede Anmerkung speichert die Stelle als **Textanker**: den markierten Text, ein 
 
 ## Installation
 
-Die ZIP-Datei des neuesten Releases in `<Vault>/.obsidian/plugins/` entpacken (es entsteht der Ordner `scoped-agent`) und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
+Die ZIP-Datei des neuesten Releases in `<Vault>/.obsidian/plugins/` entpacken (es entsteht der Ordner `tephra`) und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
 
 Aus dem Quellcode:
 
@@ -192,7 +192,7 @@ npm install
 npm run build
 ```
 
-Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsidian/plugins/scoped-agent/` kopieren und das Plugin aktivieren.
+Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsidian/plugins/tephra/` kopieren und das Plugin aktivieren.
 
 Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
 

@@ -4,7 +4,7 @@ import { requestUrl } from 'obsidian';
  * Header added to responses that were buffered by {@link obsidianFetch}, so
  * callers know the answer did not arrive token by token.
  */
-export const BUFFERED_HEADER = 'x-scoped-agent-buffered';
+export const BUFFERED_HEADER = 'x-tephra-buffered';
 
 /**
  * A `fetch` replacement backed by Obsidian's `requestUrl`. It bypasses CORS

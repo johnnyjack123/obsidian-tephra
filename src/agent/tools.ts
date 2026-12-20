@@ -17,7 +17,7 @@ import type { NoteAccess } from '../services/NoteAccess';
 import type { SessionManager } from '../services/SessionManager';
 import { WebError, type WebResearch } from '../services/WebResearch';
 import { EMPTY_NOTE_HINT } from './prompt';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 import type { ChatTarget, ConsentMessage, ConsentStatus, ScopeEntry, Session, ToolCall, WebLink } from '../types';
 
 /** What a tool call produced. */
@@ -57,7 +57,7 @@ export interface ToolContext {
   /** Flashcard decks per note. */
   flashcards: FlashcardService;
   /** Current settings. */
-  settings: () => ScopedAgentSettings;
+  settings: () => TephraSettings;
   /** Web addresses the agent wrote into notes; they never count as known. */
   agentUrls: { wroteByAgent(url: string): boolean };
   /**
@@ -343,7 +343,7 @@ export class ToolExecutor {
           return fail(`Unknown tool "${call.name}".`, t('tool.unknown', { name: shorten(call.name, 40) }));
       }
     } catch (error) {
-      console.error('[scoped-agent] Tool failed', error);
+      console.error('[tephra] Tool failed', error);
       return fail('The tool failed unexpectedly. Try again or ask the user.', t('tool.failed'));
     }
   }
@@ -1058,7 +1058,7 @@ function webFailure(error: unknown): ToolOutcome {
   if (error instanceof WebError) {
     return fail(error.message, error.userMessage);
   }
-  console.warn('[scoped-agent] Web tool failed', error);
+  console.warn('[tephra] Web tool failed', error);
   return fail('The web request failed unexpectedly.', t('web.error.network'));
 }
 

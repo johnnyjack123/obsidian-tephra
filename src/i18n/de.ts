@@ -325,10 +325,10 @@ export const de: Messages = {
   'run.unexpected': 'Unerwarteter Fehler. Details stehen in der Entwicklerkonsole.',
 
   // Anbieter
-  'provider.noProfile': 'Es ist kein Modellprofil eingerichtet. Öffne die Einstellungen von Scoped Agent.',
-  'provider.noKey': 'Für „{name}“ ist kein API-Schlüssel hinterlegt (Einstellungen → Scoped Agent).',
+  'provider.noProfile': 'Es ist kein Modellprofil eingerichtet. Öffne die Einstellungen von Tephra.',
+  'provider.noKey': 'Für „{name}“ ist kein API-Schlüssel hinterlegt (Einstellungen → Tephra).',
   'provider.noModel': 'Trage im Profil „{name}“ ein Modell ein (z. B. „anbieter/modell“).',
-  'provider.unapproved': 'Die Adresse von „{name}“ ({url}) wurde außerhalb der Einstellungen auf diesem Gerät geändert (z. B. durch Sync). Es wird nichts gesendet, bis du sie unter Einstellungen → Scoped Agent bestätigst.',
+  'provider.unapproved': 'Die Adresse von „{name}“ ({url}) wurde außerhalb der Einstellungen auf diesem Gerät geändert (z. B. durch Sync). Es wird nichts gesendet, bis du sie unter Einstellungen → Tephra bestätigst.',
   'llm.noConnection': '{url} ist nicht erreichbar. Läuft der Server?',
   'llm.invalidResponse': 'Der Server hat eine Antwort geschickt, die sich nicht lesen ließ.',
   'llm.serverError': 'Der Server meldet einen Fehler: {detail}',

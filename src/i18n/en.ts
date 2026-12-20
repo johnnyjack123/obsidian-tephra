@@ -326,10 +326,10 @@ export const en = {
   'run.unexpected': 'Unexpected error. Details are in the developer console.',
 
   // Providers
-  'provider.noProfile': 'No model profile is set up. Open the Scoped Agent settings.',
-  'provider.noKey': 'No API key is set for “{name}” (Settings → Scoped Agent).',
+  'provider.noProfile': 'No model profile is set up. Open the Tephra settings.',
+  'provider.noKey': 'No API key is set for “{name}” (Settings → Tephra).',
   'provider.noModel': 'Enter a model in the profile “{name}” (e.g. “provider/model”).',
-  'provider.unapproved': 'The address of “{name}” ({url}) was changed outside the settings on this device (for example by sync). Nothing is sent until you confirm it in Settings → Scoped Agent.',
+  'provider.unapproved': 'The address of “{name}” ({url}) was changed outside the settings on this device (for example by sync). Nothing is sent until you confirm it in Settings → Tephra.',
   'llm.noConnection': 'Cannot reach {url}. Is the server running?',
   'llm.invalidResponse': 'The server sent a response that could not be read.',
   'llm.serverError': 'The server reported an error: {detail}',

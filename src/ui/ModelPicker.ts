@@ -59,14 +59,14 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
       { command: '↵', purpose: t('picker.models.choose') },
       { command: 'esc', purpose: t('picker.models.close') },
     ]);
-    this.modalEl.addClass('sa-model-picker');
+    this.modalEl.addClass('tephra-model-picker');
   }
 
   /** Builds the endpoint chips and loads the model list. */
   onOpen(): void {
     super.onOpen();
-    this.chipsEl = createDiv({ cls: 'sa-model-picker__chips', attr: { role: 'group', 'aria-label': t('picker.models.endpoints') } });
-    this.noteEl = createDiv({ cls: 'sa-model-picker__note' });
+    this.chipsEl = createDiv({ cls: 'tephra-model-picker__chips', attr: { role: 'group', 'aria-label': t('picker.models.endpoints') } });
+    this.noteEl = createDiv({ cls: 'tephra-model-picker__note' });
     this.resultContainerEl.before(this.chipsEl, this.noteEl);
     this.renderChips();
     void this.load(false);
@@ -125,18 +125,18 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
    * @param el - Its container.
    */
   renderSuggestion(item: PickerItem, el: HTMLElement): void {
-    el.addClass('sa-model-option');
+    el.addClass('tephra-model-option');
     if (item.kind === 'custom') {
-      const row = el.createDiv({ cls: 'sa-model-option__row' });
-      icon(row, 'text-cursor-input', 'sa-model-option__icon');
-      const main = row.createDiv({ cls: 'sa-model-option__main' });
-      main.createDiv({ cls: 'sa-model-option__name', text: t('picker.models.custom', { id: shorten(item.id, 60) }) });
-      main.createDiv({ cls: 'sa-model-option__meta', text: t('picker.models.customHint', { endpoint: this.profile.name }) });
+      const row = el.createDiv({ cls: 'tephra-model-option__row' });
+      icon(row, 'text-cursor-input', 'tephra-model-option__icon');
+      const main = row.createDiv({ cls: 'tephra-model-option__main' });
+      main.createDiv({ cls: 'tephra-model-option__name', text: t('picker.models.custom', { id: shorten(item.id, 60) }) });
+      main.createDiv({ cls: 'tephra-model-option__meta', text: t('picker.models.customHint', { endpoint: this.profile.name }) });
       return;
     }
     if (item.first) {
       // The heading sits between the entries, outside the selectable item.
-      const heading = createDiv({ cls: 'sa-model-picker__group', text: item.kind === 'recent' ? t('picker.models.recent') : t('picker.models.all', { endpoint: this.profile.name }) });
+      const heading = createDiv({ cls: 'tephra-model-picker__group', text: item.kind === 'recent' ? t('picker.models.recent') : t('picker.models.all', { endpoint: this.profile.name }) });
       if (el.parentElement) {
         el.before(heading);
       } else {
@@ -148,15 +148,15 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
     const info = item.info;
     const selected = profile.id === this.current.profileId && id === this.current.model;
     el.toggleClass('is-current', selected);
-    const row = el.createDiv({ cls: 'sa-model-option__row' });
-    icon(row, selected ? 'check' : item.kind === 'recent' ? 'history' : 'box', 'sa-model-option__icon');
-    const main = row.createDiv({ cls: 'sa-model-option__main' });
-    const nameLine = main.createDiv({ cls: 'sa-model-option__name' });
+    const row = el.createDiv({ cls: 'tephra-model-option__row' });
+    icon(row, selected ? 'check' : item.kind === 'recent' ? 'history' : 'box', 'tephra-model-option__icon');
+    const main = row.createDiv({ cls: 'tephra-model-option__main' });
+    const nameLine = main.createDiv({ cls: 'tephra-model-option__name' });
     const name = item.kind === 'recent' ? item.recent.name || (id ? splitModelName(id).name : profile.name) : item.info.name;
     nameLine.createSpan({ text: name });
     const vendor = info?.vendor;
     if (vendor) {
-      nameLine.createSpan({ cls: 'sa-model-option__vendor', text: vendor });
+      nameLine.createSpan({ cls: 'tephra-model-option__vendor', text: vendor });
     }
     const meta: string[] = [];
     if (item.kind === 'recent') {
@@ -171,7 +171,7 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
     if (info?.prices) {
       meta.push(info.prices.input === 0 && info.prices.output === 0 ? t('picker.models.free') : t('picker.models.price', { input: formatCost(info.prices.input), output: formatCost(info.prices.output) }));
     }
-    main.createDiv({ cls: 'sa-model-option__meta', text: meta.join(' · ') });
+    main.createDiv({ cls: 'tephra-model-option__meta', text: meta.join(' · ') });
   }
 
   /**
@@ -213,7 +213,7 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
         return;
       }
       this.error = error instanceof LlmError ? error.message : String(error);
-      console.warn('[scoped-agent] Model list failed', error);
+      console.warn('[tephra] Model list failed', error);
     }
     this.loading = false;
     this.renderNote();
@@ -228,9 +228,9 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
     chips.empty();
     for (const profile of this.services.settings().profiles) {
       const selected = profile.id === this.profile.id;
-      const chip = chips.createEl('button', { cls: `sa-pill${selected ? ' is-active' : ''}`, attr: { type: 'button', 'aria-pressed': String(selected) } });
-      icon(chip, profile.kind === 'anthropic' ? 'sparkle' : 'server', 'sa-pill__icon');
-      chip.createSpan({ cls: 'sa-pill__label', text: profile.name });
+      const chip = chips.createEl('button', { cls: `tephra-pill${selected ? ' is-active' : ''}`, attr: { type: 'button', 'aria-pressed': String(selected) } });
+      icon(chip, profile.kind === 'anthropic' ? 'sparkle' : 'server', 'tephra-pill__icon');
+      chip.createSpan({ cls: 'tephra-pill__label', text: profile.name });
       chip.addEventListener('click', () => {
         if (this.profile.id !== profile.id) {
           this.profile = profile;
@@ -240,14 +240,14 @@ export class ModelPickerModal extends SuggestModal<PickerItem> {
         this.inputEl.focus();
       });
     }
-    const reload = chips.createEl('button', { cls: 'sa-pill sa-pill--icon', attr: { type: 'button', 'aria-label': t('picker.models.reload') } });
-    icon(reload, 'refresh-cw', 'sa-pill__icon');
+    const reload = chips.createEl('button', { cls: 'tephra-pill tephra-pill--icon', attr: { type: 'button', 'aria-label': t('picker.models.reload') } });
+    icon(reload, 'refresh-cw', 'tephra-pill__icon');
     reload.addEventListener('click', () => {
       void this.load(true);
       this.inputEl.focus();
     });
-    const manage = chips.createEl('button', { cls: 'sa-pill sa-pill--icon', attr: { type: 'button', 'aria-label': t('menu.manageModels') } });
-    icon(manage, 'settings', 'sa-pill__icon');
+    const manage = chips.createEl('button', { cls: 'tephra-pill tephra-pill--icon', attr: { type: 'button', 'aria-label': t('menu.manageModels') } });
+    icon(manage, 'settings', 'tephra-pill__icon');
     manage.addEventListener('click', () => {
       this.close();
       this.services.openSettings();

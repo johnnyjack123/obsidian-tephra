@@ -6,7 +6,7 @@ import { ORPHAN_RETENTION_MS, type CardInput } from '../src/core/flashcards';
 import { FlashcardService } from '../src/services/FlashcardService';
 import { MemoryAdapter } from './support/harness';
 
-const DIR = '.obsidian/plugins/scoped-agent';
+const DIR = '.obsidian/plugins/tephra';
 const card: CardInput = { kind: 'basic', front: 'Was ist X?', back: 'X ist Y.', points: [], source: null };
 
 function service(adapter: MemoryAdapter): FlashcardService {

@@ -5,7 +5,7 @@ import type { PlannedHunk } from '../core/editValidator';
 import { newId, nextLabel } from '../core/session';
 import type { RenderItem } from '../editor/state';
 import { t } from '../i18n';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 import type { Annotation, ChangeAnnotation, CommentAnnotation, PingAnnotation, Session, SuggestionAnnotation } from '../types';
 import type { NoteAccess, NoteWrite } from './NoteAccess';
 import type { SessionManager } from './SessionManager';
@@ -58,7 +58,7 @@ export class AnnotationService extends Events {
   constructor(
     private readonly sessions: SessionManager,
     private readonly notes: NoteAccess,
-    private readonly settings: () => ScopedAgentSettings,
+    private readonly settings: () => TephraSettings,
   ) {
     super();
     this.notes.onWrite((write) => this.followWrite(write));

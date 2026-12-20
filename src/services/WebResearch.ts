@@ -2,7 +2,7 @@ import { Platform, requestUrl, type App } from 'obsidian';
 import { decodeDuckDuckGoHref, isPrivateAddress, parseFetchableUrl, tidyText } from '../core/web';
 import { BlockedTargetError, fetchChecked, PRE_CONNECT_ERRORS, type PageFetcherDeps } from './pageFetcher';
 import { t } from '../i18n';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 
 /** One search hit. */
 export interface SearchResult {
@@ -53,7 +53,7 @@ export class WebResearch {
    * @param app - The Obsidian app (secret storage).
    * @param settings - Returns the current settings.
    */
-  constructor(private readonly app: App, private readonly settings: () => ScopedAgentSettings) {}
+  constructor(private readonly app: App, private readonly settings: () => TephraSettings) {}
 
   /**
    * Tells whether a search backend is configured completely.
@@ -173,12 +173,12 @@ export class WebResearch {
         return await fetchChecked(url, { 'user-agent': navigator.userAgent, ...headers }, deps, { maxBytes: MAX_DOWNLOAD_CHARS * 2 });
       } catch (error) {
         if (error instanceof BlockedTargetError) {
-          console.warn('[scoped-agent]', error.message);
+          console.warn('[tephra]', error.message);
           throw new WebError('That address or one it redirects to is local or private and cannot be fetched.', t('web.error.blocked'));
         }
         const code = (error as { code?: unknown }).code;
         if (typeof code !== 'string' || !PRE_CONNECT_ERRORS.has(code)) {
-          console.warn('[scoped-agent] Web request failed', error);
+          console.warn('[tephra] Web request failed', error);
           throw new WebError('The request failed (network error or the site refused the connection).', t('web.error.network'));
         }
         if (await resolvesToPrivate(url.hostname, deps)) {
@@ -200,7 +200,7 @@ export class WebResearch {
       const response = await requestUrl({ url, method, headers, body, throw: false });
       return { status: response.status, text: response.text, headers: response.headers };
     } catch (error) {
-      console.warn('[scoped-agent] Web request failed', error);
+      console.warn('[tephra] Web request failed', error);
       throw new WebError('The request failed (network error or the site refused the connection).', t('web.error.network'));
     }
   }

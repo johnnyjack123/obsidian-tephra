@@ -65,9 +65,9 @@ export class ConfirmModal extends Modal {
   /** Builds the dialog content. */
   onOpen(): void {
     this.titleEl.setText(this.heading);
-    this.contentEl.addClass('sa-modal');
+    this.contentEl.addClass('tephra-modal');
     this.contentEl.createEl('p', { text: this.message });
-    const actions = this.contentEl.createDiv({ cls: 'sa-modal__actions' });
+    const actions = this.contentEl.createDiv({ cls: 'tephra-modal__actions' });
     button(actions, { label: t('common.cancel'), variant: 'secondary' }, () => this.close());
     button(actions, { label: this.confirmLabel, variant: 'danger' }, () => {
       this.close();
@@ -103,8 +103,8 @@ export class TextInputModal extends Modal {
   /** Builds the dialog content. */
   onOpen(): void {
     this.titleEl.setText(this.heading);
-    this.contentEl.addClass('sa-modal');
-    const input = this.contentEl.createEl('input', { cls: 'sa-modal__input', attr: { type: 'text', 'aria-label': this.heading } });
+    this.contentEl.addClass('tephra-modal');
+    const input = this.contentEl.createEl('input', { cls: 'tephra-modal__input', attr: { type: 'text', 'aria-label': this.heading } });
     input.value = this.value;
     const submit = (): void => {
       const value = input.value.trim();
@@ -119,7 +119,7 @@ export class TextInputModal extends Modal {
         submit();
       }
     });
-    const actions = this.contentEl.createDiv({ cls: 'sa-modal__actions' });
+    const actions = this.contentEl.createDiv({ cls: 'tephra-modal__actions' });
     button(actions, { label: t('common.cancel'), variant: 'secondary' }, () => this.close());
     button(actions, { label: this.confirmLabel, variant: 'primary' }, submit);
     window.setTimeout(() => input.select(), 0);

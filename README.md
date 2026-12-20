@@ -1,4 +1,4 @@
-# Scoped Agent
+# Tephra
 
 An AI agent for the Obsidian sidebar that **only sees the notes you share with it**. It reads, comments, suggests edits or edits directly, and everything it does stays visible in the note and can be undone.
 
@@ -6,7 +6,7 @@ Use a local model (llama.cpp, LM Studio, Ollama, …) or a cloud provider (Anthr
 
 ## Why
 
-Most AI plugins can read your whole vault. Scoped Agent starts from the other end: the agent has no tool to list, search or open arbitrary files. It knows only the notes you share, one by one or as a folder, and it has to ask before it opens a linked note. Isolation comes before convenience.
+Most AI plugins can read your whole vault. Tephra starts from the other end: the agent has no tool to list, search or open arbitrary files. It knows only the notes you share, one by one or as a folder, and it has to ask before it opens a linked note. Isolation comes before convenience.
 
 ## Features
 
@@ -48,17 +48,17 @@ The isolation happens in the plugin, not in the operating system: Obsidian plugi
 
 ## Installation
 
-Scoped Agent is not in Obsidian's community plugin directory yet.
+Tephra is not in Obsidian's community plugin directory yet.
 
-1. Download `scoped-agent-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-scoped-agent/releases/latest).
-2. Extract it into `<your vault>/.obsidian/plugins/`. This creates the folder `scoped-agent`.
-3. Enable **Scoped Agent** under *Settings → Community plugins*.
+1. Download `tephra-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-tephra/releases/latest).
+2. Extract it into `<your vault>/.obsidian/plugins/`. This creates the folder `tephra`.
+3. Enable **Tephra** under *Settings → Community plugins*.
 
 Requires Obsidian 1.11.4 or later, on desktop or mobile.
 
 ## Getting started
 
-1. In *Settings → Scoped Agent*, add a model profile. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers.
+1. In *Settings → Tephra*, add a model profile. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers.
 2. Open a note and click the robot icon in the ribbon (or run **Open agent chat** from the command palette).
 3. Send a message. The first time, the plugin asks whether the agent may see the note.
 

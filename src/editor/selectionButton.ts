@@ -61,13 +61,13 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
       arrow: false,
       create: (view) => {
         const dom = document.createElement('div');
-        dom.className = 'sa-ask-tooltip';
+        dom.className = 'tephra-ask-tooltip';
         const button = dom.createEl('button', {
-          cls: 'sa-ask-btn',
+          cls: 'tephra-ask-btn',
           attr: { type: 'button', 'aria-label': t('selection.aria'), title: t('selection.title') },
         });
-        setIcon(button.createSpan({ cls: 'sa-ask-btn__icon' }), 'bot');
-        button.createSpan({ cls: 'sa-ask-btn__label', text: t('selection.label') });
+        setIcon(button.createSpan({ cls: 'tephra-ask-btn__icon' }), 'bot');
+        button.createSpan({ cls: 'tephra-ask-btn__label', text: t('selection.label') });
         // Keep the editor selection and focus when the button is pressed.
         button.addEventListener('mousedown', (event) => event.preventDefault());
         button.addEventListener('click', (event) => {
@@ -111,7 +111,7 @@ export function selectionAskButton(options: SelectionButtonOptions): Extension {
 
       pointerDownHandler(event: PointerEvent): void {
         // Presses on the button itself must not count as a new selection gesture.
-        if (event.target instanceof Element && event.target.closest('.sa-ask-tooltip')) {
+        if (event.target instanceof Element && event.target.closest('.tephra-ask-tooltip')) {
           return;
         }
         this.pointerDown = true;

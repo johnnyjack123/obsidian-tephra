@@ -168,23 +168,23 @@ export function wireInternalLinks(ctx: Pick<MessageRenderContext, 'services' | '
 }
 
 function renderUser(ctx: MessageRenderContext, message: UserMessage): HTMLElement {
-  const el = createDiv({ cls: 'sa-msg sa-msg--user' });
+  const el = createDiv({ cls: 'tephra-msg tephra-msg--user' });
   if (message.references && message.references.length > 0) {
-    const list = el.createDiv({ cls: 'sa-msg__refs', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
+    const list = el.createDiv({ cls: 'tephra-msg__refs', attr: { role: 'list', 'aria-label': t('composer.refs.aria') } });
     for (const reference of message.references) {
-      const chip = list.createEl('button', { cls: 'sa-chip sa-chip--compact', attr: { type: 'button', role: 'listitem', title: t('common.showInNote') } });
-      icon(chip, 'text-quote', 'sa-chip__icon');
-      chip.createSpan({ cls: 'sa-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 60) }) });
+      const chip = list.createEl('button', { cls: 'tephra-chip tephra-chip--compact', attr: { type: 'button', role: 'listitem', title: t('common.showInNote') } });
+      icon(chip, 'text-quote', 'tephra-chip__icon');
+      chip.createSpan({ cls: 'tephra-chip__text', text: t('common.quoted', { text: shorten(reference.anchor.exact.replace(/\s+/g, ' ').trim(), 60) }) });
       if (reference.path !== ctx.session.originPath) {
-        chip.createSpan({ cls: 'sa-chip__meta', text: noteTitle(reference.path) });
+        chip.createSpan({ cls: 'tephra-chip__meta', text: noteTitle(reference.path) });
       }
       chip.addEventListener('click', () => {
         void ctx.services.bridge.reveal({ path: reference.path, anchor: reference.anchor });
       });
     }
   }
-  el.createDiv({ cls: 'sa-msg__bubble', text: message.text });
-  el.createDiv({ cls: 'sa-msg__time', text: formatTime(message.createdAt) });
+  el.createDiv({ cls: 'tephra-msg__bubble', text: message.text });
+  el.createDiv({ cls: 'tephra-msg__time', text: formatTime(message.createdAt) });
   return el;
 }
 
@@ -193,16 +193,16 @@ function renderAssistant(ctx: MessageRenderContext, message: AssistantMessage): 
   if (!message.text.trim() && research.length === 0) {
     return null;
   }
-  const el = createDiv({ cls: 'sa-msg sa-msg--assistant' });
+  const el = createDiv({ cls: 'tephra-msg tephra-msg--assistant' });
   if (research.length > 0) {
     renderResearch(el, research);
   }
   if (message.text.trim()) {
-    const header = el.createDiv({ cls: 'sa-msg__header' });
-    icon(header, 'bot', 'sa-msg__avatar');
-    header.createSpan({ cls: 'sa-msg__author', text: ctx.services.settings().agentName || t('common.agent') });
-    header.createSpan({ cls: 'sa-msg__time', text: formatTime(message.createdAt) });
-    const body = el.createDiv({ cls: 'sa-msg__body markdown-rendered' });
+    const header = el.createDiv({ cls: 'tephra-msg__header' });
+    icon(header, 'bot', 'tephra-msg__avatar');
+    header.createSpan({ cls: 'tephra-msg__author', text: ctx.services.settings().agentName || t('common.agent') });
+    header.createSpan({ cls: 'tephra-msg__time', text: formatTime(message.createdAt) });
+    const body = el.createDiv({ cls: 'tephra-msg__body markdown-rendered' });
     void renderChatMarkdown(ctx, message.text, body, ctx.component);
     wireInternalLinks(ctx, body);
     if (message.partialReads && message.partialReads.length > 0) {
@@ -218,11 +218,11 @@ function renderAssistant(ctx: MessageRenderContext, message: AssistantMessage): 
 
 /** Says under an answer which long notes the agent had read only in part. */
 function renderPartialReads(parent: HTMLElement, reads: PartialRead[]): void {
-  const box = parent.createDiv({ cls: 'sa-partial', attr: { role: 'note' } });
+  const box = parent.createDiv({ cls: 'tephra-partial', attr: { role: 'note' } });
   for (const read of reads) {
-    const row = box.createDiv({ cls: 'sa-partial__row' });
-    icon(row, 'book-open', 'sa-partial__icon');
-    const main = row.createDiv({ cls: 'sa-partial__main' });
+    const row = box.createDiv({ cls: 'tephra-partial__row' });
+    icon(row, 'book-open', 'tephra-partial__icon');
+    const main = row.createDiv({ cls: 'tephra-partial__main' });
     const title = noteTitle(read.path);
     let text: string;
     if (read.sections.length > 0) {
@@ -232,50 +232,50 @@ function renderPartialReads(parent: HTMLElement, reads: PartialRead[]): void {
     } else {
       text = t('partial.none', { title });
     }
-    main.createDiv({ cls: 'sa-partial__text', text });
+    main.createDiv({ cls: 'tephra-partial__text', text });
     if (read.sections.length > 0) {
       const shown = read.sections.slice(0, 4).map((section) => shorten(section, 40));
       const list = shown.join(', ') + (read.sections.length > shown.length ? ', …' : '');
-      main.createDiv({ cls: 'sa-partial__list', text: t('partial.list', { sections: list }), attr: { title: read.sections.join('\n') } });
+      main.createDiv({ cls: 'tephra-partial__list', text: t('partial.list', { sections: list }), attr: { title: read.sections.join('\n') } });
     }
   }
 }
 
 /** Divider where the conversation was compacted, with the summary to expand. */
 function renderSummary(ctx: MessageRenderContext, message: SummaryMessage): HTMLElement {
-  const el = createDiv({ cls: 'sa-summary', attr: { role: 'note' } });
-  const details = el.createEl('details', { cls: 'sa-summary__details' });
-  const head = details.createEl('summary', { cls: 'sa-summary__head' });
-  icon(head, 'fold-vertical', 'sa-summary__icon');
-  head.createSpan({ cls: 'sa-summary__title', text: t('summary.title') });
+  const el = createDiv({ cls: 'tephra-summary', attr: { role: 'note' } });
+  const details = el.createEl('details', { cls: 'tephra-summary__details' });
+  const head = details.createEl('summary', { cls: 'tephra-summary__head' });
+  icon(head, 'fold-vertical', 'tephra-summary__icon');
+  head.createSpan({ cls: 'tephra-summary__title', text: t('summary.title') });
   const meta =
     message.tokensBefore !== null ? t('summary.metaTokens', { count: message.replaced, tokens: formatTokens(message.tokensBefore) }) : t('summary.meta', { count: message.replaced });
-  head.createSpan({ cls: 'sa-summary__meta', text: `${meta} · ${t(`summary.trigger.${message.trigger}`)}` });
-  const content = details.createDiv({ cls: 'sa-summary__content' });
-  content.createDiv({ cls: 'sa-summary__hint', text: t('summary.hint') });
-  const body = content.createDiv({ cls: 'sa-summary__body markdown-rendered' });
+  head.createSpan({ cls: 'tephra-summary__meta', text: `${meta} · ${t(`summary.trigger.${message.trigger}`)}` });
+  const content = details.createDiv({ cls: 'tephra-summary__content' });
+  content.createDiv({ cls: 'tephra-summary__hint', text: t('summary.hint') });
+  const body = content.createDiv({ cls: 'tephra-summary__body markdown-rendered' });
   void renderChatMarkdown(ctx, message.text, body, ctx.component);
   wireInternalLinks(ctx, body);
   return el;
 }
 
 function renderResearch(parent: HTMLElement, items: ResearchItem[]): void {
-  const details = parent.createEl('details', { cls: 'sa-research' });
-  const summary = details.createEl('summary', { cls: 'sa-research__summary' });
-  icon(summary, 'globe', 'sa-research__icon');
+  const details = parent.createEl('details', { cls: 'tephra-research' });
+  const summary = details.createEl('summary', { cls: 'tephra-research__summary' });
+  icon(summary, 'globe', 'tephra-research__icon');
   const searches = items.filter((item) => item.kind === 'search').length;
   const pages = items.filter((item) => item.kind === 'fetch').length;
   summary.createSpan({ text: t('research.summary', { searches, pages }) });
-  const list = details.createDiv({ cls: 'sa-research__list' });
+  const list = details.createDiv({ cls: 'tephra-research__list' });
   for (const item of items) {
-    const row = list.createDiv({ cls: `sa-research__item${item.error ? ' is-error' : ''}` });
-    icon(row, item.kind === 'search' ? 'search' : 'file-text', 'sa-research__item-icon');
-    const main = row.createDiv({ cls: 'sa-research__main' });
+    const row = list.createDiv({ cls: `tephra-research__item${item.error ? ' is-error' : ''}` });
+    icon(row, item.kind === 'search' ? 'search' : 'file-text', 'tephra-research__item-icon');
+    const main = row.createDiv({ cls: 'tephra-research__main' });
     if (item.kind === 'search') {
-      main.createDiv({ cls: 'sa-research__query', text: t('common.quoted', { text: item.query ?? '' }) });
+      main.createDiv({ cls: 'tephra-research__query', text: t('common.quoted', { text: item.query ?? '' }) });
     }
     if (item.error) {
-      main.createDiv({ cls: 'sa-research__error', text: t('research.failed', { code: item.error }) });
+      main.createDiv({ cls: 'tephra-research__error', text: t('research.failed', { code: item.error }) });
     }
     renderLinks(main, item.kind === 'fetch' && item.results.length === 0 && item.url ? [{ title: item.url, url: item.url }] : item.results);
   }
@@ -291,7 +291,7 @@ export function renderLinks(parent: HTMLElement, links: WebLink[]): void {
   if (links.length === 0) {
     return;
   }
-  const list = parent.createEl('ul', { cls: 'sa-links' });
+  const list = parent.createEl('ul', { cls: 'tephra-links' });
   for (const link of links) {
     let url: URL;
     try {
@@ -302,14 +302,14 @@ export function renderLinks(parent: HTMLElement, links: WebLink[]): void {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
       continue;
     }
-    const item = list.createEl('li', { cls: 'sa-links__item' });
+    const item = list.createEl('li', { cls: 'tephra-links__item' });
     const anchor = item.createEl('a', {
-      cls: 'sa-links__link external-link',
+      cls: 'tephra-links__link external-link',
       text: shorten(link.title || link.url, 90),
       attr: { href: url.toString(), target: '_blank', rel: 'noopener noreferrer', title: url.toString() },
     });
     anchor.addEventListener('click', (event) => event.stopPropagation());
-    item.createSpan({ cls: 'sa-links__host', text: url.hostname.replace(/^www\./, '') });
+    item.createSpan({ cls: 'tephra-links__host', text: url.hostname.replace(/^www\./, '') });
   }
 }
 
@@ -333,14 +333,14 @@ function renderStats(parent: HTMLElement, calls: CallStats[], detailed: boolean)
   if (!detailed && providers.length === 0 && cost.priced === 0) {
     return;
   }
-  const details = parent.createEl(detailed ? 'details' : 'div', { cls: `sa-stats${detailed ? '' : ' is-plain'}` });
-  const line = details.createEl(detailed ? 'summary' : 'div', { cls: 'sa-stats__summary' });
+  const details = parent.createEl(detailed ? 'details' : 'div', { cls: `tephra-stats${detailed ? '' : ' is-plain'}` });
+  const line = details.createEl(detailed ? 'summary' : 'div', { cls: 'tephra-stats__summary' });
   if (detailed) {
     line.setAttr('aria-label', t('stats.aria'));
   }
   const part = (iconName: string, text: string, title: string): void => {
-    const span = line.createSpan({ cls: 'sa-stats__part', attr: { title } });
-    icon(span, iconName, 'sa-stats__icon');
+    const span = line.createSpan({ cls: 'tephra-stats__part', attr: { title } });
+    icon(span, iconName, 'tephra-stats__icon');
     span.createSpan({ text });
   };
   if (providers.length > 0) {
@@ -369,7 +369,7 @@ function renderStats(parent: HTMLElement, calls: CallStats[], detailed: boolean)
     part('clock', formatDuration(summary.durationMs), t('stats.durationTitle'));
   }
 
-  const table = details.createEl('table', { cls: 'sa-stats__table' });
+  const table = details.createEl('table', { cls: 'tephra-stats__table' });
   const head = table.createEl('thead').createEl('tr');
   const priced = cost.priced > 0;
   const columns = [t('stats.col.call'), t('stats.col.input'), t('stats.col.cached'), t('stats.col.output'), t('stats.col.prefill'), t('stats.col.speed'), t('stats.col.total')];
@@ -396,10 +396,10 @@ function renderStats(parent: HTMLElement, calls: CallStats[], detailed: boolean)
     }
   });
   if (calls.some((stats) => stats.prefillSource === 'ttft')) {
-    details.createDiv({ cls: 'sa-stats__note', text: t('stats.ttftNote') });
+    details.createDiv({ cls: 'tephra-stats__note', text: t('stats.ttftNote') });
   }
   if (calls.some((stats) => !stats.streamed)) {
-    details.createDiv({ cls: 'sa-stats__note', text: t('stats.bufferedNote') });
+    details.createDiv({ cls: 'tephra-stats__note', text: t('stats.bufferedNote') });
   }
 }
 
@@ -422,26 +422,26 @@ function toolState(ctx: MessageRenderContext, message: ToolMessage): string {
 }
 
 function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElement {
-  const wrapper = createDiv({ cls: `sa-activity-wrap${message.isError ? ' is-error' : ''}` });
-  const el = wrapper.createDiv({ cls: `sa-activity${message.isError ? ' is-error' : ''}` });
-  icon(el, message.icon || 'wrench', 'sa-activity__icon');
-  el.createSpan({ cls: 'sa-activity__text', text: message.summary });
+  const wrapper = createDiv({ cls: `tephra-activity-wrap${message.isError ? ' is-error' : ''}` });
+  const el = wrapper.createDiv({ cls: `tephra-activity${message.isError ? ' is-error' : ''}` });
+  icon(el, message.icon || 'wrench', 'tephra-activity__icon');
+  el.createSpan({ cls: 'tephra-activity__text', text: message.summary });
   const target = message.target;
   const owned = target?.annotationId ? ctx.services.annotations.find(target.annotationId) : null;
   if (owned && owned.annotation.kind === 'suggestion') {
     const batchId = owned.annotation.batchId;
     const status = ctx.services.annotations.batchStatus(batchId);
     if (status.pending > 0) {
-      const actions = el.createDiv({ cls: 'sa-activity__actions' });
+      const actions = el.createDiv({ cls: 'tephra-activity__actions' });
       const many = status.pending > 1;
-      button(actions, { icon: 'check', label: many ? t('activity.acceptAll', { count: status.pending }) : t('activity.accept'), variant: 'accept', cls: 'sa-btn--small' }, () => {
+      button(actions, { icon: 'check', label: many ? t('activity.acceptAll', { count: status.pending }) : t('activity.accept'), variant: 'accept', cls: 'tephra-btn--small' }, () => {
         void ctx.services.annotations.acceptBatch(batchId).then((result) => {
           if (result.held > 0) {
             noticeAccepted(result);
           }
         });
       });
-      button(actions, { icon: 'x', ariaLabel: many ? t('activity.rejectAll') : t('activity.reject'), title: many ? t('activity.rejectAll') : t('activity.reject'), variant: 'reject', cls: 'sa-btn--small' }, () => {
+      button(actions, { icon: 'x', ariaLabel: many ? t('activity.rejectAll') : t('activity.reject'), title: many ? t('activity.rejectAll') : t('activity.reject'), variant: 'reject', cls: 'tephra-btn--small' }, () => {
         ctx.services.annotations.rejectBatch(batchId);
       });
     } else if (status.accepted > 0 || status.rejected > 0) {
@@ -453,11 +453,11 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
   }
   if (message.name === 'create_flashcards' && !message.isError && ctx.openCards) {
     const openCards = ctx.openCards;
-    const actions = el.createDiv({ cls: 'sa-activity__actions' });
-    button(actions, { icon: 'graduation-cap', label: t('activity.study'), variant: 'secondary', cls: 'sa-btn--small' }, () => openCards());
+    const actions = el.createDiv({ cls: 'tephra-activity__actions' });
+    button(actions, { icon: 'graduation-cap', label: t('activity.study'), variant: 'secondary', cls: 'tephra-btn--small' }, () => openCards());
   }
   if (target) {
-    button(el, { icon: 'arrow-up-right', ariaLabel: t('common.showInNote'), variant: 'ghost', cls: 'sa-activity__jump', title: t('common.showInNote') }, () => {
+    button(el, { icon: 'arrow-up-right', ariaLabel: t('common.showInNote'), variant: 'ghost', cls: 'tephra-activity__jump', title: t('common.showInNote') }, () => {
       void ctx.services.bridge.reveal(target);
     });
   }
@@ -465,7 +465,7 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
     if (message.links.length === 1) {
       renderLinks(wrapper, message.links);
     } else {
-      const details = wrapper.createEl('details', { cls: 'sa-activity__links' });
+      const details = wrapper.createEl('details', { cls: 'tephra-activity__links' });
       details.createEl('summary', { text: t('activity.results', { count: message.links.length }) });
       renderLinks(details, message.links);
     }
@@ -474,9 +474,9 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
 }
 
 function renderEvent(message: EventMessage): HTMLElement {
-  const el = createDiv({ cls: `sa-notice sa-notice--${message.tone}`, attr: { role: message.tone === 'error' ? 'alert' : 'status' } });
-  icon(el, message.tone === 'error' ? 'circle-alert' : message.tone === 'warning' ? 'triangle-alert' : 'info', 'sa-notice__icon');
-  el.createSpan({ cls: 'sa-notice__text', text: message.text });
+  const el = createDiv({ cls: `tephra-notice tephra-notice--${message.tone}`, attr: { role: message.tone === 'error' ? 'alert' : 'status' } });
+  icon(el, message.tone === 'error' ? 'circle-alert' : message.tone === 'warning' ? 'triangle-alert' : 'info', 'tephra-notice__icon');
+  el.createSpan({ cls: 'tephra-notice__text', text: message.text });
   return el;
 }
 
@@ -508,72 +508,72 @@ function modeHint(session: Session): string {
 
 function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTMLElement {
   const pending = message.status === 'pending';
-  const el = createDiv({ cls: `sa-consent sa-consent--${message.kind}${pending ? ' is-pending' : ''}`, attr: { role: 'group' } });
-  const header = el.createDiv({ cls: 'sa-consent__header' });
+  const el = createDiv({ cls: `tephra-consent tephra-consent--${message.kind}${pending ? ' is-pending' : ''}`, attr: { role: 'group' } });
+  const header = el.createDiv({ cls: 'tephra-consent__header' });
   const decide = (status: ConsentStatus): void => ctx.services.runner.resolveConsent(ctx.session, message.id, status);
   const title = noteTitle(message.path);
 
   if (message.kind === 'origin') {
-    icon(header, 'shield-check', 'sa-consent__icon');
-    header.createSpan({ cls: 'sa-consent__title', text: t('consent.origin.title') });
-    const text = el.createDiv({ cls: 'sa-consent__text' });
+    icon(header, 'shield-check', 'tephra-consent__icon');
+    header.createSpan({ cls: 'tephra-consent__title', text: t('consent.origin.title') });
+    const text = el.createDiv({ cls: 'tephra-consent__text' });
     text.appendText(t('consent.origin.before'));
     text.createEl('strong', { text: title });
     text.appendText(t('consent.origin.after'));
-    el.createDiv({ cls: 'sa-consent__reason', text: modeHint(ctx.session) });
+    el.createDiv({ cls: 'tephra-consent__reason', text: modeHint(ctx.session) });
     if (pending) {
-      const actions = el.createDiv({ cls: 'sa-consent__actions' });
+      const actions = el.createDiv({ cls: 'tephra-consent__actions' });
       button(actions, { label: t('consent.share'), icon: 'shield-check', variant: 'primary' }, () => decide('granted'));
       button(actions, { label: t('common.cancel'), variant: 'ghost' }, () => decide('cancelled'));
     }
   } else if (message.kind === 'link') {
-    icon(header, 'link', 'sa-consent__icon');
-    header.createSpan({ cls: 'sa-consent__title', text: t('consent.link.title') });
-    const text = el.createDiv({ cls: 'sa-consent__text' });
+    icon(header, 'link', 'tephra-consent__icon');
+    header.createSpan({ cls: 'tephra-consent__title', text: t('consent.link.title') });
+    const text = el.createDiv({ cls: 'tephra-consent__text' });
     text.appendText(t('consent.link.before'));
     text.createEl('strong', { text: title });
     text.appendText(message.fromPath ? t('consent.link.from', { from: noteTitle(message.fromPath) }) : t('consent.link.after'));
     if (message.reason) {
-      el.createDiv({ cls: 'sa-consent__reason', text: message.reason });
+      el.createDiv({ cls: 'tephra-consent__reason', text: message.reason });
     }
-    el.createDiv({ cls: 'sa-consent__hint', text: modeHint(ctx.session) });
-    button(el, { label: t('consent.link.peek'), icon: 'file-search', variant: 'ghost', cls: 'sa-consent__peek' }, () => {
+    el.createDiv({ cls: 'tephra-consent__hint', text: modeHint(ctx.session) });
+    button(el, { label: t('consent.link.peek'), icon: 'file-search', variant: 'ghost', cls: 'tephra-consent__peek' }, () => {
       void ctx.services.app.workspace.openLinkText(message.path, '', 'tab');
     });
     if (pending) {
-      const actions = el.createDiv({ cls: 'sa-consent__actions' });
+      const actions = el.createDiv({ cls: 'tephra-consent__actions' });
       button(actions, { label: t('consent.share'), icon: 'shield-check', variant: 'primary' }, () => decide('granted'));
       button(actions, { label: t('consent.decline'), icon: 'x', variant: 'ghost' }, () => decide('denied'));
     }
   } else if (message.edit) {
     const edit = message.edit;
-    icon(header, 'triangle-alert', 'sa-consent__icon sa-consent__icon--warning');
-    header.createSpan({ cls: 'sa-consent__title', text: t('consent.risky.title') });
-    const text = el.createDiv({ cls: 'sa-consent__text' });
+    icon(header, 'triangle-alert', 'tephra-consent__icon tephra-consent__icon--warning');
+    header.createSpan({ cls: 'tephra-consent__title', text: t('consent.risky.title') });
+    const text = el.createDiv({ cls: 'tephra-consent__text' });
     text.appendText(t('consent.risky.before'));
     text.createEl('strong', { text: noteTitle(edit.path) });
     text.appendText(ctx.session.mode === 'propose' ? t('consent.risky.afterPropose') : t('consent.risky.afterEdit'));
-    const list = el.createEl('ul', { cls: 'sa-consent__reasons' });
+    const list = el.createEl('ul', { cls: 'tephra-consent__reasons' });
     for (const reason of edit.reasons) {
       list.createEl('li', { text: reason });
     }
     if (edit.summary) {
-      el.createDiv({ cls: 'sa-consent__reason', text: edit.summary });
+      el.createDiv({ cls: 'tephra-consent__reason', text: edit.summary });
     }
-    const details = el.createEl('details', { cls: 'sa-diff' });
+    const details = el.createEl('details', { cls: 'tephra-diff' });
     // Open while the decision is pending, so the text is seen before it is allowed.
     details.open = pending;
     details.createEl('summary', { text: t('consent.risky.hunks', { count: edit.hunks.length }) });
     for (const hunk of edit.hunks) {
-      const block = details.createDiv({ cls: 'sa-diff__hunk' });
+      const block = details.createDiv({ cls: 'tephra-diff__hunk' });
       if (hunk.oldText) {
         // The full text: the user must see everything they approve (the block scrolls).
-        block.createDiv({ cls: 'sa-diff__line sa-diff__line--delete', text: hunk.oldText });
+        block.createDiv({ cls: 'tephra-diff__line tephra-diff__line--delete', text: hunk.oldText });
       }
-      block.createDiv({ cls: 'sa-diff__line sa-diff__line--insert', text: hunk.newText ? hunk.newText : t('consent.risky.nothing') });
+      block.createDiv({ cls: 'tephra-diff__line tephra-diff__line--insert', text: hunk.newText ? hunk.newText : t('consent.risky.nothing') });
     }
     if (pending) {
-      const actions = el.createDiv({ cls: 'sa-consent__actions' });
+      const actions = el.createDiv({ cls: 'tephra-consent__actions' });
       button(actions, { label: t('consent.decline'), icon: 'x', variant: 'primary' }, () => decide('denied'));
       button(actions, { label: t('consent.risky.allow'), icon: 'check', variant: 'danger' }, () => decide('approved'));
     }
@@ -581,7 +581,7 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
 
   if (!pending) {
     const status = statusText(message);
-    const footer = el.createDiv({ cls: 'sa-consent__status' });
+    const footer = el.createDiv({ cls: 'tephra-consent__status' });
     icon(footer, status.icon);
     badge(footer, status.text, status.tone);
   }

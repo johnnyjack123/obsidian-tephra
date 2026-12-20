@@ -1,7 +1,7 @@
 import type { App } from 'obsidian';
 import type { AgentRunner } from '../agent/AgentRunner';
 import type { EditorBridge } from '../editor/EditorBridge';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
@@ -18,7 +18,7 @@ export interface PluginServices {
   /** The Obsidian app. */
   app: App;
   /** Returns the current settings. */
-  settings: () => ScopedAgentSettings;
+  settings: () => TephraSettings;
   /** Persists the settings and redraws editors. */
   saveSettings: () => Promise<void>;
   /** Session storage. */

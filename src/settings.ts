@@ -74,7 +74,7 @@ export interface WebSettings {
 }
 
 /** All plugin settings. */
-export interface ScopedAgentSettings {
+export interface TephraSettings {
   /** Configured endpoints. */
   profiles: ProviderProfile[];
   /** Profile used for new sessions. */
@@ -129,7 +129,7 @@ export interface ScopedAgentSettings {
   personalInstructions: string;
 }
 
-/** Maximum length of {@link ScopedAgentSettings.personalInstructions} in characters. */
+/** Maximum length of {@link TephraSettings.personalInstructions} in characters. */
 export const MAX_PERSONAL_INSTRUCTIONS = 4000;
 
 /**
@@ -240,7 +240,7 @@ export const DEFAULT_WEB: WebSettings = {
 };
 
 /** Default settings for a fresh install. */
-export const DEFAULT_SETTINGS: ScopedAgentSettings = {
+export const DEFAULT_SETTINGS: TephraSettings = {
   profiles: DEFAULT_PROFILES,
   defaultProfileId: 'llamacpp-local',
   defaultMode: 'propose',
@@ -277,8 +277,8 @@ export const DEFAULT_SETTINGS: ScopedAgentSettings = {
  * @param stored - Whatever `loadData()` returned.
  * @returns Complete, sanitized settings.
  */
-export function mergeSettings(stored: unknown): ScopedAgentSettings {
-  const data = (typeof stored === 'object' && stored !== null ? stored : {}) as Partial<ScopedAgentSettings>;
+export function mergeSettings(stored: unknown): TephraSettings {
+  const data = (typeof stored === 'object' && stored !== null ? stored : {}) as Partial<TephraSettings>;
   const profiles = Array.isArray(data.profiles) && data.profiles.length > 0 ? data.profiles.map(sanitizeProfile) : structuredClone(DEFAULT_PROFILES);
   const defaultProfileId = profiles.some((p) => p.id === data.defaultProfileId) ? (data.defaultProfileId as string) : profiles[0].id;
   const storedMode = (data.defaultMode as string | undefined) === 'permissive' ? 'edit' : data.defaultMode;

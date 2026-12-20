@@ -405,10 +405,10 @@ export class AgentRunner extends Events {
         return 'sent';
       }
       if (error instanceof LlmError) {
-        console.warn('[scoped-agent]', error.message, error.cause);
+        console.warn('[tephra]', error.message, error.cause);
         this.pushEvent(session, error.message, 'error');
       } else {
-        console.error('[scoped-agent] Run failed', error);
+        console.error('[tephra] Run failed', error);
         this.pushEvent(session, t('run.unexpected'), 'error');
       }
       return 'error';
@@ -471,7 +471,7 @@ export class AgentRunner extends Events {
         this.pushEvent(session, t('run.stopped'), 'info');
         return 'cancelled';
       }
-      console.error('[scoped-agent] Compaction failed', error);
+      console.error('[tephra] Compaction failed', error);
       this.pushEvent(session, error instanceof LlmError ? error.message : t('run.unexpected'), 'error');
       return 'error';
     } finally {
@@ -564,7 +564,7 @@ export class AgentRunner extends Events {
       if (!slim && error instanceof LlmError && error.code === 'context_overflow') {
         return this.compactNow(session, resolution, run, trigger, before, true);
       }
-      console.warn('[scoped-agent] Compaction failed', error);
+      console.warn('[tephra] Compaction failed', error);
       this.pushEvent(session, t('compact.failed', { detail: error instanceof LlmError ? error.message : String(error) }), 'warning');
       return false;
     } finally {

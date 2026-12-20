@@ -5,7 +5,7 @@ import type { AnnotationService, ReportedPosition } from '../services/Annotation
 import type { CursorService } from '../services/CursorService';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { ReferenceStore } from '../services/ReferenceStore';
-import type { ScopedAgentSettings } from '../settings';
+import type { TephraSettings } from '../settings';
 import { t } from '../i18n';
 import type { ChatTarget } from '../types';
 import { annotationLayerField, CURSOR_ID, flashEffect, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
@@ -42,7 +42,7 @@ export class EditorBridge {
     private readonly annotations: AnnotationService,
     private readonly cursor: CursorService,
     private readonly notes: NoteAccess,
-    private readonly settings: () => ScopedAgentSettings,
+    private readonly settings: () => TephraSettings,
     private readonly references: ReferenceStore,
   ) {}
 

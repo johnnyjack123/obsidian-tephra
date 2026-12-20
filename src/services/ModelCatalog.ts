@@ -80,7 +80,7 @@ export class ModelCatalog {
         }
       }
     } catch (error) {
-      console.warn('[scoped-agent] Could not read the models.dev cache', error);
+      console.warn('[tephra] Could not read the models.dev cache', error);
     }
     if (Date.now() - this.failedAt < RETRY_AFTER_MS) {
       return stale;
@@ -90,12 +90,12 @@ export class ModelCatalog {
       if (response.status === 200) {
         const catalog = compactCatalog(response.json);
         const file: CacheFile = { fetchedAt: Date.now(), version: CATALOG_VERSION, ...catalog };
-        await this.adapter.write(this.cachePath, JSON.stringify(file)).catch((error: unknown) => console.warn('[scoped-agent] Could not cache the models.dev catalog', error));
+        await this.adapter.write(this.cachePath, JSON.stringify(file)).catch((error: unknown) => console.warn('[tephra] Could not cache the models.dev catalog', error));
         return catalog;
       }
-      console.warn(`[scoped-agent] models.dev answered ${response.status}`);
+      console.warn(`[tephra] models.dev answered ${response.status}`);
     } catch (error) {
-      console.warn('[scoped-agent] Could not download the models.dev catalog', error);
+      console.warn('[tephra] Could not download the models.dev catalog', error);
     }
     this.failedAt = Date.now();
     return stale;

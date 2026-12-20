@@ -96,10 +96,10 @@ export class FlashcardService extends Events {
         } else if (deck) {
           this.decks.set(deck.path, deck);
         } else {
-          console.warn(`[scoped-agent] Ignoring invalid flashcard file ${file}`);
+          console.warn(`[tephra] Ignoring invalid flashcard file ${file}`);
         }
       } catch (error) {
-        console.warn(`[scoped-agent] Could not read flashcard file ${file}`, error);
+        console.warn(`[tephra] Could not read flashcard file ${file}`, error);
       }
     }
   }
@@ -327,7 +327,7 @@ export class FlashcardService extends Events {
         await this.adapter.remove(file);
       }
     } catch (error) {
-      console.error('[scoped-agent] Could not delete a flashcard deck', error);
+      console.error('[tephra] Could not delete a flashcard deck', error);
     }
   }
 
@@ -485,7 +485,7 @@ export class FlashcardService extends Events {
       }
       await this.adapter.write(this.fileFor(id), JSON.stringify(deck));
     } catch (error) {
-      console.error(`[scoped-agent] Could not save flashcard deck ${id}`, error);
+      console.error(`[tephra] Could not save flashcard deck ${id}`, error);
     }
   }
 

@@ -16,7 +16,7 @@ import {
 const INLINE_SUGGESTION_MAX = 120;
 
 function mark(cls: string, item: RenderItem): Decoration {
-  return Decoration.mark({ class: cls, attributes: { 'data-sa-id': item.id } });
+  return Decoration.mark({ class: cls, attributes: { 'data-tephra-id': item.id } });
 }
 
 function buildDecorations(state: EditorState, actions: EditorActions): DecorationSet {
@@ -33,7 +33,7 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
       case 'comment': {
         const expanded = options.commentsExpanded !== toggled.has(item.id);
         if (to > from) {
-          ranges.push(mark('sa-mark sa-mark--comment', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--comment', item).range(from, to));
         }
         ranges.push(Decoration.widget({ widget: new CommentMarkerWidget(item, options.agentName, expanded), side: 1 }).range(to));
         if (expanded) {
@@ -43,13 +43,13 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
       }
       case 'ping':
         if (to > from) {
-          ranges.push(mark('sa-mark sa-mark--ping', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--ping', item).range(from, to));
         }
         ranges.push(Decoration.widget({ widget: new PingWidget(item, options.agentName, actions), side: -1 }).range(from));
         break;
       case 'suggestion': {
         if (to > from) {
-          ranges.push(mark(`sa-mark sa-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item).range(from, to));
+          ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item).range(from, to));
         }
         const block = item.text.includes('\n') || item.text.length > INLINE_SUGGESTION_MAX;
         if (block) {
@@ -65,7 +65,7 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
         }
         const expanded = toggled.has(item.id);
         if (to > from) {
-          ranges.push(mark('sa-mark sa-mark--change', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--change', item).range(from, to));
         }
         ranges.push(Decoration.widget({ widget: new ChangeBadgeWidget(item, options.agentName, expanded), side: 1 }).range(to));
         if (expanded) {
@@ -75,13 +75,13 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
       }
       case 'cursor':
         if (to > from && !item.idle) {
-          ranges.push(mark('sa-mark sa-mark--spotlight', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--spotlight', item).range(from, to));
         }
         break;
       case 'reference':
         if (to > from) {
           ranges.push(
-            Decoration.mark({ class: 'sa-mark sa-mark--reference', attributes: { 'data-sa-id': item.id, title: t('reference.title') } }).range(from, to),
+            Decoration.mark({ class: 'tephra-mark tephra-mark--reference', attributes: { 'data-tephra-id': item.id, title: t('reference.title') } }).range(from, to),
           );
         }
         break;
@@ -93,7 +93,7 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
     const from = Math.min(flash.from, docLength);
     const to = Math.min(Math.max(flash.to, from), docLength);
     if (to > from) {
-      ranges.push(Decoration.mark({ class: 'sa-mark sa-mark--flash' }).range(from, to));
+      ranges.push(Decoration.mark({ class: 'tephra-mark tephra-mark--flash' }).range(from, to));
     }
   }
   return Decoration.set(ranges, true);
@@ -121,9 +121,9 @@ class AgentCaretMarker implements LayerMarker {
 
   draw(): HTMLElement {
     const el = document.createElement('div');
-    el.className = 'sa-agent-caret';
-    el.createDiv({ cls: 'sa-agent-caret__bar' });
-    el.createDiv({ cls: 'sa-agent-caret__label' });
+    el.className = 'tephra-agent-caret';
+    el.createDiv({ cls: 'tephra-agent-caret__bar' });
+    el.createDiv({ cls: 'tephra-agent-caret__label' });
     this.adjust(el);
     return el;
   }
@@ -149,11 +149,11 @@ class AgentCaretMarker implements LayerMarker {
 
   private adjust(el: HTMLElement): void {
     // Position via custom properties so the stylesheet can animate the move with a transform.
-    el.style.setProperty('--sa-caret-x', `${this.left}px`);
-    el.style.setProperty('--sa-caret-y', `${this.top}px`);
-    el.style.setProperty('--sa-caret-h', `${this.height}px`);
+    el.style.setProperty('--tephra-caret-x', `${this.left}px`);
+    el.style.setProperty('--tephra-caret-y', `${this.top}px`);
+    el.style.setProperty('--tephra-caret-h', `${this.height}px`);
     el.toggleClass('is-idle', this.idle);
-    const label = el.querySelector('.sa-agent-caret__label');
+    const label = el.querySelector('.tephra-agent-caret__label');
     if (label) {
       label.textContent = this.label;
     }
@@ -169,7 +169,7 @@ class AgentCaretMarker implements LayerMarker {
 export function agentCursorLayer(): Extension {
   return layer({
     above: true,
-    class: 'sa-cursor-layer',
+    class: 'tephra-cursor-layer',
     markers(view) {
       const state = view.state.field(annotationLayerField, false);
       const item = state?.items.find((i) => i.kind === 'cursor');

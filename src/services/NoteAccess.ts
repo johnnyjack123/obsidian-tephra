@@ -67,7 +67,7 @@ export class NoteAccess {
       try {
         listener(write);
       } catch (error) {
-        console.error('[scoped-agent] Write listener failed', error);
+        console.error('[tephra] Write listener failed', error);
       }
     }
   }
@@ -185,7 +185,7 @@ export class NoteAccess {
         return next;
       });
     } catch (error) {
-      console.error('[scoped-agent] Write failed', error);
+      console.error('[tephra] Write failed', error);
       return { ok: false, reason: 'failed' };
     }
     return outcome;

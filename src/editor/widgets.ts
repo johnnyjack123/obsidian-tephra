@@ -30,10 +30,10 @@ function currentRange(view: EditorView, id: string): { from: number; to: number 
 }
 
 function iconButton(parent: HTMLElement, icon: string, label: string, variant: string, onClick: () => void, disabled = false): HTMLButtonElement {
-  const button = parent.createEl('button', { cls: `sa-btn sa-btn--${variant}`, attr: { 'aria-label': label, type: 'button' } });
-  const iconEl = button.createSpan({ cls: 'sa-btn__icon' });
+  const button = parent.createEl('button', { cls: `tephra-btn tephra-btn--${variant}`, attr: { 'aria-label': label, type: 'button' } });
+  const iconEl = button.createSpan({ cls: 'tephra-btn__icon' });
   setIcon(iconEl, icon);
-  button.createSpan({ cls: 'sa-btn__label', text: label });
+  button.createSpan({ cls: 'tephra-btn__label', text: label });
   button.disabled = disabled;
   button.addEventListener('mousedown', (event) => event.preventDefault());
   button.addEventListener('click', (event) => {
@@ -47,7 +47,7 @@ function iconButton(parent: HTMLElement, icon: string, label: string, variant: s
 }
 
 function badge(parent: HTMLElement, text: string, variant = 'agent'): HTMLElement {
-  return parent.createSpan({ cls: `sa-badge sa-badge--${variant}`, text });
+  return parent.createSpan({ cls: `tephra-badge tephra-badge--${variant}`, text });
 }
 
 abstract class ItemWidget extends WidgetType {
@@ -90,11 +90,11 @@ export class CommentMarkerWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const el = createSpan({ cls: `sa-inline-marker sa-inline-marker--comment${this.expanded ? ' is-expanded' : ''}`, attr: { role: 'button', tabindex: '0', 'aria-expanded': String(this.expanded), 'aria-label': t('widget.commentBy', { label: this.item.label, agent: this.agentName }) } });
-    setIcon(el.createSpan({ cls: 'sa-inline-marker__icon' }), 'message-square');
-    el.createSpan({ cls: 'sa-inline-marker__label', text: this.item.label });
+    const el = createSpan({ cls: `tephra-inline-marker tephra-inline-marker--comment${this.expanded ? ' is-expanded' : ''}`, attr: { role: 'button', tabindex: '0', 'aria-expanded': String(this.expanded), 'aria-label': t('widget.commentBy', { label: this.item.label, agent: this.agentName }) } });
+    setIcon(el.createSpan({ cls: 'tephra-inline-marker__icon' }), 'message-square');
+    el.createSpan({ cls: 'tephra-inline-marker__label', text: this.item.label });
     if (!this.expanded) {
-      el.createSpan({ cls: 'sa-inline-marker__preview', text: shorten(this.item.text, 56) });
+      el.createSpan({ cls: 'tephra-inline-marker__preview', text: shorten(this.item.text, 56) });
     }
     const toggle = (): void => view.dispatch({ effects: toggleExpandedEffect.of(this.item.id) });
     el.addEventListener('mousedown', (event) => event.preventDefault());
@@ -116,17 +116,17 @@ export class CommentCardWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const card = createDiv({ cls: 'sa-card sa-card--comment', attr: { role: 'note', 'aria-label': t('widget.comment', { label: this.item.label }) } });
-    const header = card.createDiv({ cls: 'sa-card__header' });
-    setIcon(header.createSpan({ cls: 'sa-card__icon' }), 'message-square');
-    header.createSpan({ cls: 'sa-card__title', text: t('widget.cardComment', { agent: this.agentName }) });
+    const card = createDiv({ cls: 'tephra-card tephra-card--comment', attr: { role: 'note', 'aria-label': t('widget.comment', { label: this.item.label }) } });
+    const header = card.createDiv({ cls: 'tephra-card__header' });
+    setIcon(header.createSpan({ cls: 'tephra-card__icon' }), 'message-square');
+    header.createSpan({ cls: 'tephra-card__title', text: t('widget.cardComment', { agent: this.agentName }) });
     badge(header, this.item.label);
-    const close = header.createEl('button', { cls: 'sa-icon-btn', attr: { 'aria-label': t('widget.collapse'), type: 'button' } });
+    const close = header.createEl('button', { cls: 'tephra-icon-btn', attr: { 'aria-label': t('widget.collapse'), type: 'button' } });
     setIcon(close, 'chevron-up');
     close.addEventListener('mousedown', (event) => event.preventDefault());
     close.addEventListener('click', () => view.dispatch({ effects: toggleExpandedEffect.of(this.item.id) }));
-    card.createDiv({ cls: 'sa-card__body', text: this.item.text });
-    const actions = card.createDiv({ cls: 'sa-card__actions' });
+    card.createDiv({ cls: 'tephra-card__body', text: this.item.text });
+    const actions = card.createDiv({ cls: 'tephra-card__actions' });
     iconButton(actions, 'check', t('widget.resolve'), 'primary', () => this.actions.resolveComment(this.item.id));
     iconButton(actions, 'reply', t('widget.reply'), 'ghost', () => this.actions.replyToComment(this.item.id));
     iconButton(actions, 'trash-2', t('widget.delete'), 'ghost', () => this.actions.deleteComment(this.item.id));
@@ -141,11 +141,11 @@ export class PingWidget extends ItemWidget {
   }
 
   toDOM(): HTMLElement {
-    const el = createSpan({ cls: 'sa-ping', attr: { role: 'status', 'aria-label': t('widget.ping', { label: this.item.label, text: this.item.text }) } });
-    el.createSpan({ cls: 'sa-ping__dot' });
-    const bubble = el.createSpan({ cls: 'sa-ping__bubble' });
-    bubble.createSpan({ cls: 'sa-ping__text', text: this.item.text });
-    const close = bubble.createEl('button', { cls: 'sa-icon-btn sa-icon-btn--small', attr: { 'aria-label': t('widget.dismissPing'), type: 'button' } });
+    const el = createSpan({ cls: 'tephra-ping', attr: { role: 'status', 'aria-label': t('widget.ping', { label: this.item.label, text: this.item.text }) } });
+    el.createSpan({ cls: 'tephra-ping__dot' });
+    const bubble = el.createSpan({ cls: 'tephra-ping__bubble' });
+    bubble.createSpan({ cls: 'tephra-ping__text', text: this.item.text });
+    const close = bubble.createEl('button', { cls: 'tephra-icon-btn tephra-icon-btn--small', attr: { 'aria-label': t('widget.dismissPing'), type: 'button' } });
     setIcon(close, 'x');
     close.addEventListener('mousedown', (event) => event.preventDefault());
     close.addEventListener('click', (event) => {
@@ -172,13 +172,13 @@ export class SuggestionInlineWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const el = createSpan({ cls: `sa-suggestion${this.item.outdated ? ' is-outdated' : ''}`, attr: { 'aria-label': t('widget.suggestion', { label: this.item.label }) } });
+    const el = createSpan({ cls: `tephra-suggestion${this.item.outdated ? ' is-outdated' : ''}`, attr: { 'aria-label': t('widget.suggestion', { label: this.item.label }) } });
     if (this.item.text.length > 0) {
-      el.createSpan({ cls: 'sa-suggestion__new', text: this.item.text });
+      el.createSpan({ cls: 'tephra-suggestion__new', text: this.item.text });
     } else {
-      el.createSpan({ cls: 'sa-suggestion__hint', text: t('widget.deleteHint') });
+      el.createSpan({ cls: 'tephra-suggestion__hint', text: t('widget.deleteHint') });
     }
-    const controls = el.createSpan({ cls: 'sa-suggestion__controls' });
+    const controls = el.createSpan({ cls: 'tephra-suggestion__controls' });
     badge(controls, this.item.label);
     suggestionActions(controls, view, this.item, this.actions);
     return el;
@@ -192,17 +192,17 @@ export class SuggestionCardWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const card = createDiv({ cls: `sa-card sa-card--suggestion${this.item.outdated ? ' is-outdated' : ''}`, attr: { 'aria-label': t('widget.suggestion', { label: this.item.label }) } });
-    const header = card.createDiv({ cls: 'sa-card__header' });
-    setIcon(header.createSpan({ cls: 'sa-card__icon' }), 'git-pull-request-draft');
-    header.createSpan({ cls: 'sa-card__title', text: t('widget.cardSuggestion', { agent: this.agentName }) });
+    const card = createDiv({ cls: `tephra-card tephra-card--suggestion${this.item.outdated ? ' is-outdated' : ''}`, attr: { 'aria-label': t('widget.suggestion', { label: this.item.label }) } });
+    const header = card.createDiv({ cls: 'tephra-card__header' });
+    setIcon(header.createSpan({ cls: 'tephra-card__icon' }), 'git-pull-request-draft');
+    header.createSpan({ cls: 'tephra-card__title', text: t('widget.cardSuggestion', { agent: this.agentName }) });
     badge(header, this.item.label);
     if (this.item.note) {
-      card.createDiv({ cls: 'sa-card__meta', text: this.item.note });
+      card.createDiv({ cls: 'tephra-card__meta', text: this.item.note });
     }
-    const body = card.createDiv({ cls: 'sa-card__body sa-card__body--insert' });
+    const body = card.createDiv({ cls: 'tephra-card__body tephra-card__body--insert' });
     body.setText(this.item.text.length > 0 ? this.item.text : t('widget.removesText'));
-    const actions = card.createDiv({ cls: 'sa-card__actions' });
+    const actions = card.createDiv({ cls: 'tephra-card__actions' });
     suggestionActions(actions, view, this.item, this.actions);
     return card;
   }
@@ -220,9 +220,9 @@ export class ChangeBadgeWidget extends ItemWidget {
 
   toDOM(view: EditorView): HTMLElement {
     const deletion = this.item.secondary.length === 0;
-    const el = createSpan({ cls: `sa-inline-marker sa-inline-marker--change${this.expanded ? ' is-expanded' : ''}`, attr: { role: 'button', tabindex: '0', 'aria-expanded': String(this.expanded), 'aria-label': t('widget.changeBy', { label: this.item.label, agent: this.agentName }) } });
-    setIcon(el.createSpan({ cls: 'sa-inline-marker__icon' }), deletion ? 'eraser' : 'sparkles');
-    el.createSpan({ cls: 'sa-inline-marker__label', text: this.item.label });
+    const el = createSpan({ cls: `tephra-inline-marker tephra-inline-marker--change${this.expanded ? ' is-expanded' : ''}`, attr: { role: 'button', tabindex: '0', 'aria-expanded': String(this.expanded), 'aria-label': t('widget.changeBy', { label: this.item.label, agent: this.agentName }) } });
+    setIcon(el.createSpan({ cls: 'tephra-inline-marker__icon' }), deletion ? 'eraser' : 'sparkles');
+    el.createSpan({ cls: 'tephra-inline-marker__label', text: this.item.label });
     const toggle = (): void => view.dispatch({ effects: toggleExpandedEffect.of(this.item.id) });
     el.addEventListener('mousedown', (event) => event.preventDefault());
     el.addEventListener('click', toggle);
@@ -243,21 +243,21 @@ export class ChangeCardWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const card = createDiv({ cls: 'sa-card sa-card--change', attr: { 'aria-label': t('widget.change', { label: this.item.label }) } });
-    const header = card.createDiv({ cls: 'sa-card__header' });
-    setIcon(header.createSpan({ cls: 'sa-card__icon' }), 'sparkles');
-    header.createSpan({ cls: 'sa-card__title', text: t('widget.changedBy', { agent: this.agentName }) });
+    const card = createDiv({ cls: 'tephra-card tephra-card--change', attr: { 'aria-label': t('widget.change', { label: this.item.label }) } });
+    const header = card.createDiv({ cls: 'tephra-card__header' });
+    setIcon(header.createSpan({ cls: 'tephra-card__icon' }), 'sparkles');
+    header.createSpan({ cls: 'tephra-card__title', text: t('widget.changedBy', { agent: this.agentName }) });
     badge(header, this.item.label);
-    const close = header.createEl('button', { cls: 'sa-icon-btn', attr: { 'aria-label': t('widget.collapse'), type: 'button' } });
+    const close = header.createEl('button', { cls: 'tephra-icon-btn', attr: { 'aria-label': t('widget.collapse'), type: 'button' } });
     setIcon(close, 'chevron-up');
     close.addEventListener('mousedown', (event) => event.preventDefault());
     close.addEventListener('click', () => view.dispatch({ effects: toggleExpandedEffect.of(this.item.id) }));
     if (this.item.note) {
-      card.createDiv({ cls: 'sa-card__meta', text: this.item.note });
+      card.createDiv({ cls: 'tephra-card__meta', text: this.item.note });
     }
-    card.createDiv({ cls: 'sa-card__label', text: t('widget.before') });
-    card.createDiv({ cls: 'sa-card__body sa-card__body--delete', text: this.item.text.length > 0 ? this.item.text : t('widget.wasEmpty') });
-    const actions = card.createDiv({ cls: 'sa-card__actions' });
+    card.createDiv({ cls: 'tephra-card__label', text: t('widget.before') });
+    card.createDiv({ cls: 'tephra-card__body tephra-card__body--delete', text: this.item.text.length > 0 ? this.item.text : t('widget.wasEmpty') });
+    const actions = card.createDiv({ cls: 'tephra-card__actions' });
     const revert = iconButton(actions, 'undo-2', t('widget.revert'), 'reject', () => this.actions.revertChange(this.item.id, currentRange(view, this.item.id)), !this.item.revertible);
     if (!this.item.revertible) {
       revert.setAttr('title', t('widget.notRevertible'));

@@ -33,9 +33,9 @@ export interface ButtonOptions {
  */
 export function button(parent: HTMLElement, options: ButtonOptions, onClick: (event: MouseEvent) => void): HTMLButtonElement {
   const iconOnly = !options.label;
-  const classes = ['sa-btn', `sa-btn--${options.variant ?? 'secondary'}`];
+  const classes = ['tephra-btn', `tephra-btn--${options.variant ?? 'secondary'}`];
   if (iconOnly) {
-    classes.push('sa-btn--icon-only');
+    classes.push('tephra-btn--icon-only');
   }
   if (options.cls) {
     classes.push(options.cls);
@@ -45,10 +45,10 @@ export function button(parent: HTMLElement, options: ButtonOptions, onClick: (ev
     el.setAttr('title', options.title);
   }
   if (options.icon) {
-    setIcon(el.createSpan({ cls: 'sa-btn__icon' }), options.icon);
+    setIcon(el.createSpan({ cls: 'tephra-btn__icon' }), options.icon);
   }
   if (options.label) {
-    el.createSpan({ cls: 'sa-btn__label', text: options.label });
+    el.createSpan({ cls: 'tephra-btn__label', text: options.label });
   }
   el.disabled = options.disabled ?? false;
   el.addEventListener('click', (event) => {
@@ -68,7 +68,7 @@ export function button(parent: HTMLElement, options: ButtonOptions, onClick: (ev
  * @returns The icon wrapper.
  */
 export function icon(parent: HTMLElement, icon: string, cls = ''): HTMLElement {
-  const el = parent.createSpan({ cls: `sa-icon ${cls}`.trim(), attr: { 'aria-hidden': 'true' } });
+  const el = parent.createSpan({ cls: `tephra-icon ${cls}`.trim(), attr: { 'aria-hidden': 'true' } });
   setIcon(el, icon);
   return el;
 }
@@ -82,7 +82,7 @@ export function icon(parent: HTMLElement, icon: string, cls = ''): HTMLElement {
  * @returns The badge element.
  */
 export function badge(parent: HTMLElement, text: string, variant = 'neutral'): HTMLElement {
-  return parent.createSpan({ cls: `sa-badge sa-badge--${variant}`, text });
+  return parent.createSpan({ cls: `tephra-badge tephra-badge--${variant}`, text });
 }
 
 /**
