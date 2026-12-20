@@ -7,6 +7,7 @@ import { buildReferenceContext, type ReferenceSource } from '../core/references'
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { locale, t } from '../i18n';
 import { isAbortError, LlmError, type LlmProvider, type LlmResult, type StreamSink } from '../llm/types';
+import { asAgent } from '../security/FileGuard';
 import type { ModelCatalog } from '../services/ModelCatalog';
 import type { ModelLists } from '../services/ModelLists';
 import type { ProviderProfile } from '../settings';
@@ -248,7 +249,7 @@ export class AgentRunner extends Events {
       for (const reference of references) {
         // Only shared notes are read; for other notes just the selected text is used.
         const entry = scopeEntryFor(session, reference.path);
-        sources.push({ reference, handle: entry?.handle ?? null, doc: entry ? await this.ctx.notes.readContent(reference.path) : null });
+        sources.push({ reference, handle: entry?.handle ?? null, doc: entry ? await this.ctx.notes.readContent(reference.path, asAgent(session)) : null });
       }
       const selections = buildReferenceContext(sources);
       const userMessageId = newId('m');
@@ -617,7 +618,7 @@ export class AgentRunner extends Events {
       if (!scopeEntryFor(session, path)) {
         continue;
       }
-      const content = await this.ctx.notes.readContent(path);
+      const content = await this.ctx.notes.readContent(path, asAgent(session));
       if (content === null) {
         continue;
       }

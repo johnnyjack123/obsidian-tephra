@@ -3,6 +3,7 @@ import type { EditorView } from '@codemirror/view';
 import { MarkdownView, TFile, type App } from 'obsidian';
 import { applyHunks, type PlannedHunk } from '../core/editValidator';
 import { agentEditAnnotation } from '../editor/state';
+import { NoteGate, type NoteRequester } from '../security/FileGuard';
 
 /** Outcome of a write that is only performed if the note still has the expected content. */
 export type GuardedWriteResult = { ok: true; content: string } | { ok: false; reason: 'missing' | 'changed' | 'failed' };
@@ -33,16 +34,20 @@ export interface NoteWrite {
  * conditional on the note still containing exactly what the edit was planned
  * against, so a stale plan can never overwrite newer text.
  *
- * This class does not check permissions itself: callers that act on behalf of
- * the agent must go through the scope checks in the tool executor first.
+ * Every read and write passes the {@link NoteGate} first, which allows only
+ * notes shared with the asking chat. The scope checks in the tool executor
+ * stay in front of it; the gate holds even if one of them has a bug.
  */
 export class NoteAccess {
   private readonly writeListeners: Array<(write: NoteWrite) => void> = [];
+  private readonly gate: NoteGate;
 
   /**
    * @param app - The Obsidian app.
    */
-  constructor(private readonly app: App) {}
+  constructor(private readonly app: App) {
+    this.gate = new NoteGate(app);
+  }
 
   /**
    * Registers a listener that runs after every successful write, before the
@@ -73,7 +78,8 @@ export class NoteAccess {
   }
 
   /**
-   * Returns the Markdown file at a path.
+   * Returns the Markdown file at a path. Only looks the file up (to check that
+   * it exists or to open it); its content is read through the gate.
    *
    * @param path - Vault path.
    * @returns The file, or `null` if it does not exist or is not Markdown.
@@ -127,18 +133,17 @@ export class NoteAccess {
    * Reads the current text of a note, preferring an open editor's buffer.
    *
    * @param path - Vault path.
+   * @param requester - Who asks, for which chat.
    * @returns The text, or `null` if the note does not exist.
+   * @throws {GuardError} If the note is not shared with the chat.
    */
-  async readContent(path: string): Promise<string | null> {
+  async readContent(path: string, requester: NoteRequester): Promise<string | null> {
+    this.gate.check(path, requester);
     const cm = this.editorFor(path);
     if (cm) {
       return cm.state.doc.toString();
     }
-    const file = this.getFile(path);
-    if (!file) {
-      return null;
-    }
-    return this.app.vault.read(file);
+    return this.gate.read(path, requester);
   }
 
   /**
@@ -148,18 +153,21 @@ export class NoteAccess {
    * @param path - Vault path.
    * @param expected - The exact text the hunks were planned against.
    * @param hunks - Non-overlapping replacements with offsets into `expected`.
+   * @param requester - Who asks, for which chat.
    * @param origin - Who causes the write.
    * @returns The new content or why nothing was written.
+   * @throws {GuardError} If the note is not shared with the chat.
    */
-  async applyPlanned(path: string, expected: string, hunks: PlannedHunk[], origin: WriteOrigin = 'agent'): Promise<GuardedWriteResult> {
-    const result = await this.writePlanned(path, expected, hunks);
+  async applyPlanned(path: string, expected: string, hunks: PlannedHunk[], requester: NoteRequester, origin: WriteOrigin = 'agent'): Promise<GuardedWriteResult> {
+    this.gate.check(path, requester);
+    const result = await this.writePlanned(path, expected, hunks, requester);
     if (result.ok) {
       this.notifyWrite({ path, before: expected, after: result.content, hunks, origin });
     }
     return result;
   }
 
-  private async writePlanned(path: string, expected: string, hunks: PlannedHunk[]): Promise<GuardedWriteResult> {
+  private async writePlanned(path: string, expected: string, hunks: PlannedHunk[], requester: NoteRequester): Promise<GuardedWriteResult> {
     const cm = this.editorFor(path);
     if (cm) {
       if (cm.state.doc.toString() !== expected) {
@@ -169,13 +177,9 @@ export class NoteAccess {
       cm.dispatch({ changes, annotations: [agentEditAnnotation.of(true), Transaction.userEvent.of('input.agent')] });
       return { ok: true, content: cm.state.doc.toString() };
     }
-    const file = this.getFile(path);
-    if (!file) {
-      return { ok: false, reason: 'missing' };
-    }
     let outcome: GuardedWriteResult = { ok: false, reason: 'failed' };
     try {
-      await this.app.vault.process(file, (data) => {
+      const found = await this.gate.process(path, requester, (data) => {
         if (data !== expected) {
           outcome = { ok: false, reason: 'changed' };
           return data;
@@ -184,6 +188,9 @@ export class NoteAccess {
         outcome = { ok: true, content: next };
         return next;
       });
+      if (!found) {
+        return { ok: false, reason: 'missing' };
+      }
     } catch (error) {
       console.error('[tephra] Write failed', error);
       return { ok: false, reason: 'failed' };
@@ -200,17 +207,19 @@ export class NoteAccess {
    * @param to - End offset in the current text.
    * @param expectedText - Text that must currently be in `[from, to)`.
    * @param newText - Replacement.
+   * @param requester - Who asks, for which chat.
    * @param origin - Who causes the write.
    * @returns The new content or why nothing was written.
+   * @throws {GuardError} If the note is not shared with the chat.
    */
-  async replaceRange(path: string, from: number, to: number, expectedText: string, newText: string, origin: WriteOrigin): Promise<GuardedWriteResult> {
-    const current = await this.readContent(path);
+  async replaceRange(path: string, from: number, to: number, expectedText: string, newText: string, requester: NoteRequester, origin: WriteOrigin): Promise<GuardedWriteResult> {
+    const current = await this.readContent(path, requester);
     if (current === null) {
       return { ok: false, reason: 'missing' };
     }
     if (current.slice(from, to) !== expectedText) {
       return { ok: false, reason: 'changed' };
     }
-    return this.applyPlanned(path, current, [{ from, to, oldText: expectedText, newText }], origin);
+    return this.applyPlanned(path, current, [{ from, to, oldText: expectedText, newText }], requester, origin);
   }
 }

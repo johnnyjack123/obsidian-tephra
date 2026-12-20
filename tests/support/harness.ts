@@ -11,10 +11,14 @@ import { AgentUrlRegistry } from '../../src/services/AgentUrlRegistry';
 import { AnnotationService } from '../../src/services/AnnotationService';
 import { FlashcardService } from '../../src/services/FlashcardService';
 import { NoteAccess } from '../../src/services/NoteAccess';
+import { PluginFolder } from '../../src/security/FileGuard';
 import { SessionManager } from '../../src/services/SessionManager';
 import { DEFAULT_SETTINGS, type TephraSettings } from '../../src/settings';
 import { SessionStore } from '../../src/store/SessionStore';
 import type { ConsentMessage, ConsentStatus, Session, SessionMode, ToolCall } from '../../src/types';
+
+/** Vault path of the plugin folder in tests. */
+export const PLUGIN_DIR = '.obsidian/plugins/tephra';
 
 /** In-memory data adapter (plugin folder files). */
 export class MemoryAdapter {
@@ -79,6 +83,8 @@ export class MemoryVault {
   readonly docs = new Map<string, string>();
   /** Plugin folder storage. */
   readonly adapter = new MemoryAdapter();
+  /** The vault's config folder. */
+  readonly configDir = '.obsidian';
   /** Number of completed writes through `process`. */
   writes = 0;
 
@@ -175,6 +181,8 @@ export type RecordedConsent = Omit<ConsentMessage, 'id' | 'createdAt' | 'role' |
 /** Everything a test needs. */
 export interface Harness {
   vault: MemoryVault;
+  /** The plugin's own folder, confined by the guard. */
+  folder: PluginFolder;
   notes: NoteAccess;
   sessions: SessionManager;
   annotations: AnnotationService;
@@ -213,12 +221,13 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
   };
   const settings: TephraSettings = structuredClone(DEFAULT_SETTINGS);
   const notes = new NoteAccess(app as never);
-  const sessions = new SessionManager(new SessionStore(vault.adapter as never, 'plugin'));
+  const folder = PluginFolder.open(vault.adapter as never, PLUGIN_DIR);
+  const sessions = new SessionManager(new SessionStore(folder));
   await sessions.load();
-  const agentUrls = new AgentUrlRegistry(vault.adapter as never, 'plugin');
+  const agentUrls = new AgentUrlRegistry(folder);
   notes.onWrite((write) => agentUrls.recordWrite(write));
   const annotations = new AnnotationService(sessions, notes, () => settings);
-  const flashcards = new FlashcardService(vault.adapter as never, 'plugin', () => ({ ok: false, message: 'none' }) as never);
+  const flashcards = new FlashcardService(folder, () => ({ ok: false, message: 'none' }) as never);
   const origin = Object.keys(options.notes)[0];
   const session = sessions.create(origin, options.mode, null, options.web ?? false);
   grantAccess(session, origin, 'origin');
@@ -229,6 +238,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
   const fetched: string[] = [];
   const harness: Harness = {
     vault,
+    folder,
     notes,
     sessions,
     annotations,

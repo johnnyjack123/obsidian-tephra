@@ -1,5 +1,5 @@
-import { normalizePath, type DataAdapter } from 'obsidian';
 import { introducedUrls, normalizeUrl } from '../core/web';
+import type { PluginFolder } from '../security/FileGuard';
 import type { NoteWrite } from './NoteAccess';
 
 /** Upper bound of remembered addresses; the oldest are forgotten first. */
@@ -23,25 +23,22 @@ interface StoredRegistry {
  * secret to a foreign server. Stored in the plugin folder, not in the note.
  */
 export class AgentUrlRegistry {
-  private readonly file: string;
+  private readonly file = 'agent-urls.json';
   private urls = new Map<string, number>();
   private timer: number | null = null;
 
   /**
-   * @param adapter - The vault's data adapter.
-   * @param pluginDir - The plugin's folder.
+   * @param folder - The plugin's own folder, as the guard confines it.
    */
-  constructor(private readonly adapter: DataAdapter, pluginDir: string) {
-    this.file = normalizePath(`${pluginDir}/agent-urls.json`);
-  }
+  constructor(private readonly folder: PluginFolder) {}
 
   /** Loads the stored addresses; a missing or broken file starts empty. */
   async load(): Promise<void> {
     try {
-      if (!(await this.adapter.exists(this.file))) {
+      if (!(await this.folder.exists(this.file))) {
         return;
       }
-      const parsed = JSON.parse(await this.adapter.read(this.file)) as Partial<StoredRegistry>;
+      const parsed = JSON.parse(await this.folder.read(this.file)) as Partial<StoredRegistry>;
       if (parsed && parsed.schema === 1 && typeof parsed.urls === 'object' && parsed.urls !== null) {
         for (const [url, time] of Object.entries(parsed.urls)) {
           if (typeof time === 'number') {
@@ -116,7 +113,7 @@ export class AgentUrlRegistry {
   private async save(): Promise<void> {
     const data: StoredRegistry = { schema: 1, urls: Object.fromEntries(this.urls) };
     try {
-      await this.adapter.write(this.file, JSON.stringify(data));
+      await this.folder.write(this.file, JSON.stringify(data));
     } catch (error) {
       console.error('[tephra] Could not save the list of agent-written addresses', error);
     }

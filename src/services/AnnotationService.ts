@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import type { TephraSettings } from '../settings';
 import type { Annotation, ChangeAnnotation, CommentAnnotation, PingAnnotation, Session, SuggestionAnnotation } from '../types';
 import type { NoteAccess, NoteWrite } from './NoteAccess';
+import { asUser } from '../security/FileGuard';
 import type { SessionManager } from './SessionManager';
 
 /** An annotation together with the session that owns it. */
@@ -481,7 +482,7 @@ export class AnnotationService extends Events {
       return 'failed';
     }
     const { session, annotation } = owned;
-    const content = await this.notes.readContent(annotation.path);
+    const content = await this.notes.readContent(annotation.path, asUser(session));
     const range = content === null ? null : this.locate(content, annotation, annotation.oldText, hint);
     if (content === null || !range) {
       annotation.outdated = true;
@@ -493,7 +494,7 @@ export class AnnotationService extends Events {
     if (bulk && pluginCodeChanged(content, content.slice(0, range.from) + annotation.newText + content.slice(range.to))) {
       return 'held';
     }
-    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText, 'accept');
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText, asUser(session), 'accept');
     if (!result.ok) {
       new Notice(result.reason === 'changed' ? t('notice.suggestionChanged', { label: annotation.label }) : t('notice.suggestionWriteFailed', { label: annotation.label }));
       return 'failed';
@@ -643,13 +644,13 @@ export class AnnotationService extends Events {
       return false;
     }
     const { session, annotation } = owned;
-    const content = await this.notes.readContent(annotation.path);
+    const content = await this.notes.readContent(annotation.path, asUser(session));
     const range = content === null ? null : this.locate(content, annotation, annotation.newText, hint);
     if (!range) {
       new Notice(t('notice.revertOutdated', { label: annotation.label }));
       return false;
     }
-    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText, 'revert');
+    const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText, asUser(session), 'revert');
     if (!result.ok) {
       new Notice(t('notice.revertFailed', { label: annotation.label }));
       return false;

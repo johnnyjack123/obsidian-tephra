@@ -1,6 +1,5 @@
 import { Component, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import type { LiveTurn } from '../agent/AgentRunner';
-import { createAnchor } from '../core/anchor';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
 import { MAX_REFERENCES } from '../core/references';
 import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, unshareFolder } from '../core/folders';
@@ -1607,13 +1606,8 @@ export class ChatView extends ItemView {
   private async currentReferences(references: PassageReference[]): Promise<PassageReference[]> {
     const result: PassageReference[] = [];
     for (const reference of references) {
-      const range = this.services.bridge.referenceRange(reference.path, reference.id);
-      const doc = range ? await this.services.notes.readContent(reference.path) : null;
-      if (range && doc !== null && range.to > range.from && range.to <= doc.length) {
-        result.push({ ...reference, anchor: createAnchor(doc, range.from, range.to) });
-      } else {
-        result.push(reference);
-      }
+      const anchor = this.services.bridge.referenceAnchor(reference.path, reference.id);
+      result.push(anchor ? { ...reference, anchor } : reference);
     }
     return result;
   }

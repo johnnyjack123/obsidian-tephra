@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DataAdapter } from 'obsidian';
 import { ORPHAN_RETENTION_MS, type CardInput } from '../src/core/flashcards';
+import { PluginFolder } from '../src/security/FileGuard';
 import { FlashcardService } from '../src/services/FlashcardService';
 import { MemoryAdapter } from './support/harness';
 
@@ -10,7 +11,7 @@ const DIR = '.obsidian/plugins/tephra';
 const card: CardInput = { kind: 'basic', front: 'Was ist X?', back: 'X ist Y.', points: [], source: null };
 
 function service(adapter: MemoryAdapter): FlashcardService {
-  return new FlashcardService(adapter as unknown as DataAdapter, DIR, () => ({ ok: false, message: 'none' }) as never);
+  return new FlashcardService(PluginFolder.open(adapter as unknown as DataAdapter, DIR), () => ({ ok: false, message: 'none' }) as never);
 }
 
 test('a deleted note keeps its deck aside; restoring the note brings the cards back, also after a restart', async () => {

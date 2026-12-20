@@ -17,6 +17,7 @@ import { FlashcardService } from './services/FlashcardService';
 import { ModelCatalog } from './services/ModelCatalog';
 import { ModelLists } from './services/ModelLists';
 import { NoteAccess } from './services/NoteAccess';
+import { openPluginFolder } from './security/FileGuard';
 import type { PluginServices } from './services/PluginServices';
 import { ReferenceStore } from './services/ReferenceStore';
 import { SessionManager } from './services/SessionManager';
@@ -57,25 +58,25 @@ export default class TephraPlugin extends Plugin {
     this.config = mergeSettings(await this.loadData());
     this.endpoints = new EndpointApprovals(this.app);
     this.endpoints.load(this.config.profiles);
-    const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
-    this.sessions = new SessionManager(new SessionStore(this.app.vault.adapter, pluginDir));
+    const folder = openPluginFolder(this.app, this.manifest);
+    this.sessions = new SessionManager(new SessionStore(folder));
     await this.sessions.load();
     this.notes = new NoteAccess(this.app);
-    this.agentUrls = new AgentUrlRegistry(this.app.vault.adapter, pluginDir);
+    this.agentUrls = new AgentUrlRegistry(folder);
     await this.agentUrls.load();
     this.register(this.notes.onWrite((write) => this.agentUrls.recordWrite(write)));
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
     this.web = new WebResearch(this.app, () => this.config);
-    this.catalog = new ModelCatalog(this.app.vault.adapter, `${pluginDir}/models-dev.json`, () => this.config.modelsDev);
+    this.catalog = new ModelCatalog(folder, 'models-dev.json', () => this.config.modelsDev);
     this.modelLists = new ModelLists((profile) => {
       if (!this.endpoints.isApproved(profile)) {
         throw new Error(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
       }
       return createProvider(this.app, profile, false);
     });
-    this.flashcards = new FlashcardService(this.app.vault.adapter, pluginDir, (session) => this.resolveProvider(session));
+    this.flashcards = new FlashcardService(folder, (session) => this.resolveProvider(session));
     await this.flashcards.load();
     this.bridge = new EditorBridge(this.app, this.annotations, this.cursor, this.notes, () => this.config, this.references);
     this.runner = new AgentRunner({

@@ -14,6 +14,7 @@ import type { AnnotationService } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
 import type { FlashcardService } from '../services/FlashcardService';
 import type { NoteAccess } from '../services/NoteAccess';
+import { asAgent } from '../security/FileGuard';
 import type { SessionManager } from '../services/SessionManager';
 import { WebError, type WebResearch } from '../services/WebResearch';
 import { EMPTY_NOTE_HINT } from './prompt';
@@ -370,7 +371,7 @@ export class ToolExecutor {
     if (isOutcome(entry)) {
       return entry;
     }
-    const content = await this.ctx.notes.readContent(entry.path);
+    const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
       return this.missing(entry);
     }
@@ -488,7 +489,7 @@ export class ToolExecutor {
     }
     const title = this.title(entry.path);
     const query = typeof args.query === 'string' ? args.query.trim() : '';
-    const content = await this.ctx.notes.readContent(entry.path);
+    const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
       return this.missing(entry);
     }
@@ -648,7 +649,7 @@ export class ToolExecutor {
     if (isOutcome(entry)) {
       return entry;
     }
-    const content = await this.ctx.notes.readContent(entry.path);
+    const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
       return this.missing(entry);
     }
@@ -739,7 +740,7 @@ export class ToolExecutor {
       return fail('edits must be an array of {old_text, new_text} objects.', t('tool.edit.invalid'));
     }
     const summary = typeof args.summary === 'string' ? shorten(args.summary, 300) : '';
-    const content = await this.ctx.notes.readContent(entry.path);
+    const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
       return this.missing(entry);
     }
@@ -786,7 +787,7 @@ export class ToolExecutor {
         );
       }
       // The user may have typed while the card was open: plan again on the current text.
-      const current = await this.ctx.notes.readContent(entry.path);
+      const current = await this.ctx.notes.readContent(entry.path, asAgent(session));
       if (current === null) {
         return this.missing(entry);
       }
@@ -813,7 +814,7 @@ export class ToolExecutor {
       );
     }
 
-    const written = await this.ctx.notes.applyPlanned(entry.path, planned, plan.hunks);
+    const written = await this.ctx.notes.applyPlanned(entry.path, planned, plan.hunks, asAgent(session));
     if (!written.ok) {
       return fail(
         written.reason === 'changed' ? 'The note changed before the edit could be applied (the user is probably typing). Call read_note and try again.' : 'The edit could not be written.',
@@ -1012,7 +1013,7 @@ export class ToolExecutor {
       }
     }
     for (const entry of session.scope) {
-      const content = await this.ctx.notes.readContent(entry.path);
+      const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
       if (content) {
         urls.push(...notAgentMade(urlCandidates(content)));
       }

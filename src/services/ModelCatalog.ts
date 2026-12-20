@@ -1,6 +1,7 @@
-import { requestUrl, type DataAdapter } from 'obsidian';
+import { requestUrl } from 'obsidian';
 import { CATALOG_VERSION, compactCatalog, lookupModel, MODELS_DEV_URL, type CatalogMatch, type CompactCatalog } from '../core/modelCatalog';
 import { isLocalUrl } from '../core/web';
+import type { PluginFolder } from '../security/FileGuard';
 import type { ProviderProfile } from '../settings';
 
 /** How long the downloaded catalog is used before it is fetched again. */
@@ -27,12 +28,12 @@ export class ModelCatalog {
   private failedAt = 0;
 
   /**
-   * @param adapter - Vault adapter for the cache file.
-   * @param cachePath - Path of the cache file inside the vault's config folder.
+   * @param folder - The plugin's own folder, as the guard confines it.
+   * @param cachePath - Path of the cache file inside the plugin folder.
    * @param enabled - Whether lookups are allowed (setting).
    */
   constructor(
-    private readonly adapter: DataAdapter,
+    private readonly folder: PluginFolder,
     private readonly cachePath: string,
     private readonly enabled: () => boolean,
   ) {}
@@ -68,8 +69,8 @@ export class ModelCatalog {
   private async read(): Promise<CompactCatalog | null> {
     let stale: CompactCatalog | null = null;
     try {
-      if (await this.adapter.exists(this.cachePath)) {
-        const cached = JSON.parse(await this.adapter.read(this.cachePath)) as Partial<CacheFile>;
+      if (await this.folder.exists(this.cachePath)) {
+        const cached = JSON.parse(await this.folder.read(this.cachePath)) as Partial<CacheFile>;
         if (typeof cached.fetchedAt === 'number' && typeof cached.providers === 'object' && cached.providers !== null) {
           const catalog: CompactCatalog = { providers: cached.providers };
           // Caches written before prices were kept are replaced right away.
@@ -90,7 +91,7 @@ export class ModelCatalog {
       if (response.status === 200) {
         const catalog = compactCatalog(response.json);
         const file: CacheFile = { fetchedAt: Date.now(), version: CATALOG_VERSION, ...catalog };
-        await this.adapter.write(this.cachePath, JSON.stringify(file)).catch((error: unknown) => console.warn('[tephra] Could not cache the models.dev catalog', error));
+        await this.folder.write(this.cachePath, JSON.stringify(file)).catch((error: unknown) => console.warn('[tephra] Could not cache the models.dev catalog', error));
         return catalog;
       }
       console.warn(`[tephra] models.dev answered ${response.status}`);

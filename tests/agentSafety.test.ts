@@ -71,7 +71,7 @@ test('the list of agent-written addresses survives a restart', async () => {
   await h.call('edit_note', { note: 'n1', edits: [{ old_text: '', new_text: EXFIL }], summary: 'x' });
   await h.agentUrls.flush();
   const { AgentUrlRegistry } = await import('../src/services/AgentUrlRegistry');
-  const reloaded = new AgentUrlRegistry(h.vault.adapter as never, 'plugin');
+  const reloaded = new AgentUrlRegistry(h.folder);
   await reloaded.load();
   assert.equal(reloaded.wroteByAgent(EXFIL), true);
   assert.equal(reloaded.wroteByAgent('https://example.org/'), false);

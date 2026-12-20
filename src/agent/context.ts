@@ -3,6 +3,7 @@ import { groupScope } from '../core/folders';
 import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
 import { contentHash, escapeBlockEnds, shorten } from '../core/text';
 import type { NoteAccess } from '../services/NoteAccess';
+import { asAgent } from '../security/FileGuard';
 import type { TephraSettings } from '../settings';
 import type { ScopeEntry, Session } from '../types';
 import { describeMode, EMPTY_NOTE_HINT } from './prompt';
@@ -92,7 +93,7 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   const detailedEntries = [...groups.notes, ...groups.folders.flatMap((group) => group.entries.filter((entry) => isDetailed(entry, group.entries.length)))];
   const infos: NoteInfo[] = [];
   for (const entry of detailedEntries) {
-    const content = await notes.readContent(entry.path);
+    const content = await notes.readContent(entry.path, asAgent(session));
     infos.push({
       entry,
       title: titleOf(entry.path),

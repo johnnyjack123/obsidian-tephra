@@ -1,13 +1,13 @@
 import { EditorView } from '@codemirror/view';
 import { MarkdownView, Notice, type App, type WorkspaceLeaf } from 'obsidian';
-import { resolveAnchor } from '../core/anchor';
+import { createAnchor, resolveAnchor } from '../core/anchor';
 import type { AnnotationService, ReportedPosition } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
 import type { NoteAccess } from '../services/NoteAccess';
 import type { ReferenceStore } from '../services/ReferenceStore';
 import type { TephraSettings } from '../settings';
 import { t } from '../i18n';
-import type { ChatTarget } from '../types';
+import type { ChatTarget, TextAnchor } from '../types';
 import { annotationLayerField, CURSOR_ID, flashEffect, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
 
 interface ViewEntry {
@@ -237,20 +237,23 @@ export class EditorBridge {
   }
 
   /**
-   * Returns the current range of a pending passage in an open editor.
+   * Anchors a pending passage to the text the user sees in the editor where
+   * it was selected, so it follows typing inside it. Reads only that open
+   * editor, never the file: the passage may come from a note that is not
+   * shared with the agent.
    *
    * @param path - Note path.
    * @param id - Passage id.
-   * @returns The range as drawn in the editor, or `null` if the note is not open.
+   * @returns The anchor, or `null` if the note is not open or the passage is empty.
    */
-  referenceRange(path: string, id: string): { from: number; to: number } | null {
+  referenceAnchor(path: string, id: string): TextAnchor | null {
     for (const [view, entry] of this.views) {
       if (entry.path !== path) {
         continue;
       }
       const item = view.state.field(annotationLayerField, false)?.items.find((candidate) => candidate.id === id);
-      if (item) {
-        return { from: item.from, to: item.to };
+      if (item && item.to > item.from && item.to <= view.state.doc.length) {
+        return createAnchor(view.state.doc.toString(), item.from, item.to);
       }
     }
     return null;
