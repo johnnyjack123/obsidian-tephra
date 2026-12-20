@@ -223,7 +223,7 @@ export class WebResearch {
       }
     });
     if (results.length === 0 && /anomaly|captcha|unusual traffic/i.test(response.text)) {
-      throw new WebError('DuckDuckGo blocked the automated search. Tell the user to configure another search provider.', t('web.error.ddg'));
+      throw new WebError('DuckDuckGo blocked automated searches for now. Do not retry right away; tell the user, who can try again later or choose another search provider.', t('web.error.ddg'));
     }
     return results;
   }

@@ -400,7 +400,7 @@ export const en = {
   'web.error.type': 'Not a web page or text',
   'web.error.empty': 'Page has no readable text',
   'web.error.network': 'Network error',
-  'web.error.ddg': 'DuckDuckGo blocked the search; choose another provider in the settings',
+  'web.error.ddg': 'DuckDuckGo blocked the search for now (protection against automated requests). Try again later or choose another provider in the settings',
   'web.error.searxng': 'SearXNG returned HTTP {status}',
   'web.error.provider': '{name} returned HTTP {status}',
 

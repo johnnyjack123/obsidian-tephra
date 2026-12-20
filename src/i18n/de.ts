@@ -399,7 +399,7 @@ export const de: Messages = {
   'web.error.type': 'Keine Webseite und kein Text',
   'web.error.empty': 'Seite enthält keinen lesbaren Text',
   'web.error.network': 'Netzwerkfehler',
-  'web.error.ddg': 'DuckDuckGo hat die Suche blockiert; wähle in den Einstellungen einen anderen Anbieter',
+  'web.error.ddg': 'DuckDuckGo hat die Suche vorübergehend blockiert (Schutz vor automatisierten Anfragen). Versuch es später noch einmal oder wähle in den Einstellungen einen anderen Anbieter',
   'web.error.searxng': 'SearXNG antwortete mit HTTP {status}',
   'web.error.provider': '{name} antwortete mit HTTP {status}',
 
