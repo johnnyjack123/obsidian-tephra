@@ -26,7 +26,8 @@ Most AI plugins can read your whole vault. Tephra starts from the other end: the
 **Working on notes**
 
 - **A chat per note.** Each chat belongs to the note it started from and follows you as you switch notes. Pin it to keep it on one note.
-- **Three modes.** *Feedback* only reads and comments. *Suggest* shows edits as inline suggestions you accept or reject. *Edit* applies changes as undoable editor actions and highlights them until you keep or revert them.
+- **Three modes.** *Feedback* only reads and comments. *Suggest* shows each edit in the text, the old text struck through next to the new one, and you accept or reject it on its card. A preview shows the note as if the edit were applied, without changing the file. *Edit* applies changes as undoable editor actions and highlights them until you keep or revert them.
+- **Cards beside the note.** Comments, suggestions and changes appear as cards in a column next to the text, each joined to its passage by a thin line. Without room for the column, a small marker next to the line opens the card below it.
 - **Comments, pings and a cursor.** Comments are anchored to the text without being written into the file. The agent's own cursor shows where it is reading or working.
 - **Ask about a passage.** Select text and press *Ask* to attach it to your next message.
 - **Long notes.** The agent first gets the outline of a long note and then reads only the sections it needs. It can also search a shared note, like Ctrl+F.

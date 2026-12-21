@@ -1,81 +1,101 @@
 import type { EditorState, Extension, Range } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
 import { t } from '../i18n';
-import { annotationLayerField, setItemsEffect, type RenderItem } from './state';
-import {
-  ChangeBadgeWidget,
-  ChangeCardWidget,
-  CommentCardWidget,
-  CommentMarkerWidget,
-  PingWidget,
-  SuggestionCardWidget,
-  SuggestionInlineWidget,
-  type EditorActions,
-} from './widgets';
+import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
+import { CardWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
 
-const INLINE_SUGGESTION_MAX = 120;
-
-function mark(cls: string, item: RenderItem): Decoration {
-  return Decoration.mark({ class: cls, attributes: { 'data-tephra-id': item.id } });
+function mark(cls: string, item: RenderItem, active: boolean): Decoration {
+  return Decoration.mark({ class: active ? `${cls} is-active` : cls, attributes: { 'data-tephra-id': item.id } });
 }
 
-function buildDecorations(state: EditorState, actions: EditorActions): DecorationSet {
+/**
+ * Shows a suggestion as if it were applied. Only decorations change: the
+ * note keeps its text until the suggestion is accepted. Whole lines get the
+ * rendered Markdown, text inside a line is shown as it would read.
+ */
+function pushPreview(ranges: Array<Range<Decoration>>, state: EditorState, layerState: AnnotationLayerState, item: RenderItem, from: number, to: number, actions: EditorActions): void {
+  const agentName = layerState.options.agentName;
+  const path = layerState.path ?? '';
+  const fromLine = state.doc.lineAt(from);
+  const toLine = state.doc.lineAt(to);
+  if (to > from && from === fromLine.from && to === toLine.to) {
+    ranges.push(Decoration.replace({ widget: new PreviewBlockWidget(item, agentName, path, actions), block: true }).range(from, to));
+  } else if (to > from) {
+    ranges.push(Decoration.replace({ widget: new PreviewTextWidget(item, agentName) }).range(from, to));
+  } else if (item.text.includes('\n') && (from === fromLine.from || from === fromLine.to)) {
+    // New lines at a line boundary: shown as a block before or after that line.
+    const side = from === fromLine.to ? 1 : -1;
+    ranges.push(Decoration.widget({ widget: new PreviewBlockWidget(item, agentName, path, actions), block: true, side }).range(from));
+  } else {
+    ranges.push(Decoration.widget({ widget: new PreviewTextWidget(item, agentName), side: 1 }).range(from));
+  }
+}
+
+/**
+ * Builds the decorations of all annotation items: marks on their passages,
+ * the proposed text of suggestions, previews, pings, and the cards opened
+ * below their line when there is no margin column.
+ *
+ * @param state - Editor state.
+ * @param actions - Callbacks for the widgets' buttons.
+ * @returns The decorations.
+ */
+export function buildDecorations(state: EditorState, actions: EditorActions): DecorationSet {
   const layerState = state.field(annotationLayerField);
-  const { options, toggled } = layerState;
+  const { options } = layerState;
   const docLength = state.doc.length;
+  const active = activeItemId(state);
   const ranges: Array<Range<Decoration>> = [];
+
+  const pushCard = (item: RenderItem, lineEnd: number): void => {
+    if (layerState.layout === 'inline' && isExpanded(layerState, item)) {
+      ranges.push(Decoration.widget({ widget: new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item)), side: 2, block: true }).range(lineEnd));
+    }
+  };
 
   for (const item of layerState.items) {
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
     const lineEnd = state.doc.lineAt(to).to;
+    const isActive = item.id === active;
     switch (item.kind) {
-      case 'comment': {
-        const expanded = options.commentsExpanded !== toggled.has(item.id);
+      case 'comment':
         if (to > from) {
-          ranges.push(mark('tephra-mark tephra-mark--comment', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--comment', item, isActive).range(from, to));
         }
-        ranges.push(Decoration.widget({ widget: new CommentMarkerWidget(item, options.agentName, expanded), side: 1 }).range(to));
-        if (expanded) {
-          ranges.push(Decoration.widget({ widget: new CommentCardWidget(item, options.agentName, actions), side: 2, block: true }).range(lineEnd));
-        }
+        pushCard(item, lineEnd);
         break;
-      }
       case 'ping':
         if (to > from) {
-          ranges.push(mark('tephra-mark tephra-mark--ping', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--ping', item, false).range(from, to));
         }
         ranges.push(Decoration.widget({ widget: new PingWidget(item, options.agentName, actions), side: -1 }).range(from));
         break;
-      case 'suggestion': {
-        if (to > from) {
-          ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item).range(from, to));
-        }
-        const block = item.text.includes('\n') || item.text.length > INLINE_SUGGESTION_MAX;
-        if (block) {
-          ranges.push(Decoration.widget({ widget: new SuggestionCardWidget(item, options.agentName, actions), side: 2, block: true }).range(lineEnd));
+      case 'suggestion':
+        if (isPreviewing(layerState, item)) {
+          pushPreview(ranges, state, layerState, item, from, to, actions);
         } else {
-          ranges.push(Decoration.widget({ widget: new SuggestionInlineWidget(item, options.agentName, actions), side: 1 }).range(to));
+          if (to > from) {
+            ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(from, to));
+          }
+          if (item.text.length > 0) {
+            ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive), side: 1 }).range(to));
+          }
         }
+        pushCard(item, lineEnd);
         break;
-      }
-      case 'change': {
+      case 'change':
         if (!options.showChanges) {
           break;
         }
-        const expanded = toggled.has(item.id);
         if (to > from) {
-          ranges.push(mark('tephra-mark tephra-mark--change', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--change', item, isActive).range(from, to));
         }
-        ranges.push(Decoration.widget({ widget: new ChangeBadgeWidget(item, options.agentName, expanded), side: 1 }).range(to));
-        if (expanded) {
-          ranges.push(Decoration.widget({ widget: new ChangeCardWidget(item, options.agentName, actions), side: 2, block: true }).range(lineEnd));
-        }
+        pushCard(item, lineEnd);
         break;
-      }
       case 'cursor':
         if (to > from && !item.idle) {
-          ranges.push(mark('tephra-mark tephra-mark--spotlight', item).range(from, to));
+          ranges.push(mark('tephra-mark tephra-mark--spotlight', item, false).range(from, to));
         }
         break;
       case 'reference':
@@ -107,7 +127,7 @@ function buildDecorations(state: EditorState, actions: EditorActions): Decoratio
  * @returns The CodeMirror extension.
  */
 export function annotationDecorations(actions: EditorActions): Extension {
-  return EditorView.decorations.compute([annotationLayerField], (state) => buildDecorations(state, actions));
+  return EditorView.decorations.compute([annotationLayerField, 'selection'], (state) => buildDecorations(state, actions));
 }
 
 class AgentCaretMarker implements LayerMarker {

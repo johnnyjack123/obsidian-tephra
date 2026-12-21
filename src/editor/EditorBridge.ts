@@ -8,7 +8,7 @@ import type { ReferenceStore } from '../services/ReferenceStore';
 import type { TephraSettings } from '../settings';
 import { t } from '../i18n';
 import type { ChatTarget, TextAnchor } from '../types';
-import { annotationLayerField, CURSOR_ID, flashEffect, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
+import { annotationLayerField, CURSOR_ID, flashEffect, hasCard, isExpanded, setItemsEffect, toggleExpandedEffect, type RenderItem } from './state';
 
 interface ViewEntry {
   path: string | null;
@@ -284,7 +284,8 @@ export class EditorBridge {
 
   /**
    * Opens the note of a chat target, scrolls to the passage and flashes it.
-   * Expired pings are shown again; collapsed comments are expanded.
+   * Expired pings are shown again; collapsed comments are expanded, and
+   * without a margin column the cards of suggestions and changes open too.
    *
    * @param target - Where to go.
    */
@@ -343,10 +344,11 @@ export class EditorBridge {
       return;
     }
     const effects = [EditorView.scrollIntoView(range.from, { y: 'center' }), flashEffect.of({ from: range.from, to: Math.max(range.to, range.from) })];
-    const owned = target.annotationId ? this.annotations.find(target.annotationId) : null;
     const layerState = cm.state.field(annotationLayerField);
-    if (owned?.annotation.kind === 'comment' && !(layerState.options.commentsExpanded !== layerState.toggled.has(owned.annotation.id))) {
-      effects.push(toggleExpandedEffect.of(owned.annotation.id));
+    const item = target.annotationId ? layerState.items.find((candidate) => candidate.id === target.annotationId) : undefined;
+    // In the margin column only a comment's card opens further; without it every card opens below its line.
+    if (item && hasCard(item, layerState.options) && !isExpanded(layerState, item) && (item.kind === 'comment' || layerState.layout === 'inline')) {
+      effects.push(toggleExpandedEffect.of(item.id));
     }
     cm.dispatch({ effects });
     window.setTimeout(() => {

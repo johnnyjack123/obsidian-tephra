@@ -1,4 +1,4 @@
-import { getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, TFolder, Vault, type Editor } from 'obsidian';
+import { Component, getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFile, TFolder, Vault, type Editor } from 'obsidian';
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
 import { createAnchor } from './core/anchor';
 import { changesRecents, rememberModel, splitModelName } from './core/models';
@@ -28,6 +28,7 @@ import type { Session } from './types';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/ChatView';
 import { TephraSettingTab } from './ui/SettingsTab';
 import { noticeAccepted } from './ui/dom';
+import { renderSafeMarkdown } from './ui/messageViews';
 
 /**
  * Tephra: a sidebar AI agent that only sees the notes the user
@@ -373,6 +374,12 @@ export default class TephraPlugin extends Plugin {
         void this.replyToComment(id);
       },
       dismissPing: (id) => this.annotations.dismissPing(id),
+      renderMarkdown: (markdown, el, sourcePath) => {
+        const component = new Component();
+        component.load();
+        void renderSafeMarkdown(this.app, markdown, el, sourcePath, component);
+        return component;
+      },
     };
   }
 

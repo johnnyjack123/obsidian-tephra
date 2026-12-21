@@ -259,7 +259,7 @@ export class TephraSettingTab extends PluginSettingTab {
   private displayGroup(): SettingDefinitionItem<ControlKey> {
     const items: Item[] = [
       { name: t('settings.showChanges'), control: { type: 'toggle', key: 'showChanges' } },
-      { name: t('settings.commentsExpanded'), control: { type: 'toggle', key: 'commentsExpanded' } },
+      { name: t('settings.commentsExpanded'), desc: t('settings.commentsExpanded.description'), control: { type: 'toggle', key: 'commentsExpanded' } },
       {
         name: t('settings.pingSeconds'),
         control: { type: 'slider', key: 'pingSeconds', min: 10, max: 600, step: 10, defaultValue: DEFAULT_SETTINGS.pingSeconds },

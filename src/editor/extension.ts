@@ -3,6 +3,7 @@ import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from '
 import { editorInfoField } from 'obsidian';
 import { agentCursorLayer, annotationDecorations } from './decorations';
 import type { EditorBridge } from './EditorBridge';
+import { marginCards } from './margin';
 import { selectionAskButton, type SelectionButtonOptions } from './selectionButton';
 import { annotationLayerField } from './state';
 import type { EditorActions } from './widgets';
@@ -19,11 +20,11 @@ export function pathOf(view: EditorView): string | null {
 }
 
 /**
- * Builds the editor extension: the annotation state, decorations, the agent
- * cursor layer, the "Ask" button at selections and a plugin that keeps each
- * editor registered with the bridge (including when Obsidian reuses an
- * editor for a different note). Which other chats can read a note is shown
- * in the chat sidebar only, not in the note.
+ * Builds the editor extension: the annotation state, decorations, the cards
+ * beside the text, the agent cursor layer, the "Ask" button at selections
+ * and a plugin that keeps each editor registered with the bridge (including
+ * when Obsidian reuses an editor for a different note). Which other chats
+ * can read a note is shown in the chat sidebar only, not in the note.
  *
  * @param bridge - The editor bridge.
  * @param actions - Callbacks for widget buttons.
@@ -60,5 +61,5 @@ export function buildEditorExtension(bridge: EditorBridge, actions: EditorAction
       }
     },
   );
-  return [annotationLayerField, annotationDecorations(actions), agentCursorLayer(), selectionAskButton(selection), sync];
+  return [annotationLayerField, annotationDecorations(actions), ...marginCards(actions), agentCursorLayer(), selectionAskButton(selection), sync];
 }

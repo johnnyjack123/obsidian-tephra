@@ -120,6 +120,12 @@ body {
   --tephra-ping-start-scale: 0.4;
   --tephra-z-cursor: 2;
   --tephra-preview-lines: 2;
+  /* Margin column beside the note: width, space to the text, lines shown of a closed comment. */
+  --tephra-margin-width: 272px;
+  --tephra-margin-gap: var(--size-4-6);
+  --tephra-margin-marker: var(--size-4-5);
+  --tephra-comment-lines: 3;
+  --tephra-z-margin: 3;
   /* Flashcards: depth of the flip, tilt while swiping, size of the card. */
   --tephra-perspective: 1200px;
   --tephra-swipe-tilt: 12deg;
@@ -172,7 +178,7 @@ body.is-mobile {
 .tephra-btn:focus-visible,
 .tephra-icon-btn:focus-visible,
 .tephra-tab:focus-visible,
-.tephra-inline-marker:focus-visible,
+.tephra-margin-marker:focus-visible,
 .tephra-row__link:focus-visible,
 .tephra-chip__main:focus-visible,
 .tephra-chip--compact:focus-visible,
@@ -295,6 +301,12 @@ body.is-mobile {
   height: var(--tephra-hit-small);
 }
 
+/* A toggle that is on, e.g. the preview of a suggestion. */
+.tephra-icon-btn.is-active {
+  background: var(--tephra-agent-tint);
+  color: var(--tephra-agent);
+}
+
 .tephra-badge {
   display: inline-flex;
   align-items: center;
@@ -368,6 +380,19 @@ body.is-mobile {
   border-bottom: var(--tephra-mark-line) dotted var(--tephra-insert-line);
 }
 
+/* The passage whose card is pointed at or holds the cursor. */
+.tephra-mark--comment.is-active {
+  background: var(--tephra-agent-strong);
+}
+
+.tephra-mark--suggestion-old.is-active {
+  background: var(--tephra-delete-bg-hover);
+}
+
+.tephra-mark--change.is-active {
+  background: var(--tephra-insert-bg-hover);
+}
+
 .tephra-mark--spotlight {
   background: var(--tephra-agent-tint);
   box-shadow: 0 0 0 var(--tephra-space-hair) var(--tephra-agent-soft);
@@ -398,59 +423,6 @@ body.is-mobile {
 /* ==========================================================================
    Editor: inline widgets
    ========================================================================== */
-
-.tephra-inline-marker {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--tephra-space-1);
-  margin: 0 var(--tephra-space-hair);
-  padding: 0 var(--tephra-space-1-5);
-  border-radius: var(--tephra-radius-pill);
-  background: var(--tephra-agent-soft);
-  color: var(--tephra-agent-text);
-  font-family: var(--font-interface);
-  font-size: var(--tephra-font-xs);
-  font-weight: var(--tephra-weight-strong);
-  line-height: var(--tephra-line-body);
-  vertical-align: baseline;
-  cursor: pointer;
-  user-select: none;
-  max-width: 100%;
-  transition: background-color var(--tephra-duration-in) var(--tephra-ease);
-  --icon-size: var(--tephra-icon-xs);
-}
-
-.tephra-inline-marker:hover,
-.tephra-inline-marker.is-expanded {
-  background: var(--tephra-agent-strong);
-}
-
-.tephra-inline-marker--change {
-  background: var(--tephra-insert-bg);
-}
-
-.tephra-inline-marker--change:hover,
-.tephra-inline-marker--change.is-expanded {
-  background: var(--tephra-insert-bg-hover);
-}
-
-.tephra-inline-marker__icon {
-  display: inline-flex;
-}
-
-.tephra-inline-marker__preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: var(--tephra-preview-max);
-  font-weight: normal;
-  color: var(--tephra-text-muted);
-}
-
-body.is-mobile .tephra-inline-marker {
-  /* Larger touch target without changing the visual pill size much. */
-  padding: var(--tephra-space-1) var(--tephra-space-2);
-}
 
 /* Ping */
 .tephra-ping {
@@ -514,18 +486,9 @@ body.is-mobile .tephra-inline-marker {
   max-width: var(--tephra-preview-max);
 }
 
-/* Inline suggestion */
-.tephra-suggestion {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--tephra-space-1);
-  margin-left: var(--tephra-space-hair);
-  vertical-align: baseline;
-}
-
-.tephra-suggestion__new {
-  padding: 0 var(--tephra-space-1);
+/* Proposed text of a suggestion, right after the text it replaces */
+.tephra-suggestion-text {
+  padding: 0 var(--tephra-space-hair);
   border-radius: var(--tephra-radius-s);
   background: var(--tephra-insert-bg);
   border-bottom: var(--tephra-mark-line) solid var(--tephra-insert-line);
@@ -533,28 +496,54 @@ body.is-mobile .tephra-inline-marker {
   white-space: pre-wrap;
 }
 
-.tephra-suggestion__hint {
-  font-family: var(--font-interface);
-  font-size: var(--tephra-font-xs);
-  color: var(--tephra-text-muted);
-  font-style: italic;
-}
-
-.tephra-suggestion__controls {
-  display: inline-flex;
-  gap: var(--tephra-space-hair);
-  font-family: var(--font-interface);
-}
-
-.tephra-suggestion__controls .tephra-btn {
-  min-height: var(--tephra-hit-small);
-  padding: 0 var(--tephra-space-1-5);
-  font-size: var(--tephra-font-xs);
-}
-
-.tephra-suggestion.is-outdated .tephra-suggestion__new {
+.tephra-suggestion-text.is-outdated {
   opacity: var(--tephra-opacity-outdated);
   border-bottom-style: dashed;
+}
+
+.tephra-suggestion-text.is-active {
+  background: var(--tephra-insert-bg-hover);
+}
+
+/* Preview: a suggestion shown as if applied (the note itself is unchanged) */
+.tephra-preview {
+  background: var(--tephra-insert-bg);
+  border-radius: var(--tephra-radius-s);
+  white-space: pre-wrap;
+}
+
+.tephra-preview--removal {
+  display: inline-block;
+  width: var(--tephra-caret-width);
+  height: 1em;
+  margin: 0 var(--tephra-space-hair);
+  vertical-align: text-bottom;
+  background: var(--tephra-delete-line);
+}
+
+.tephra-preview-block {
+  margin: var(--tephra-space-1) 0;
+  padding: 0 var(--tephra-space-2);
+  border-left: var(--tephra-mark-line) solid var(--tephra-insert-line);
+  border-radius: var(--tephra-radius-s);
+  background: var(--tephra-insert-bg);
+}
+
+.tephra-preview-block__content > :first-child {
+  margin-top: 0;
+}
+
+.tephra-preview-block__content > :last-child {
+  margin-bottom: 0;
+}
+
+.tephra-preview-block--removal {
+  padding: var(--tephra-space-hair) var(--tephra-space-2);
+  border-left-color: var(--tephra-delete-line);
+  background: var(--tephra-delete-bg);
+  color: var(--tephra-text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--tephra-font-xs);
 }
 
 /* Block cards (comments, long suggestions, changes) */
@@ -654,6 +643,164 @@ body.is-mobile .tephra-inline-marker {
 .tephra-card__actions .tephra-btn {
   min-height: var(--tephra-hit-small);
   font-size: var(--tephra-font-xs);
+}
+
+.tephra-card__actions .tephra-btn--icon-only {
+  width: var(--tephra-hit-small);
+}
+
+.tephra-card__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--tephra-preview-lines);
+  line-clamp: var(--tephra-preview-lines);
+  color: var(--tephra-text-muted);
+  font-size: var(--tephra-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.tephra-card__body.is-clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--tephra-comment-lines);
+  line-clamp: var(--tephra-comment-lines);
+}
+
+/* ==========================================================================
+   Editor: margin column beside the note
+   ========================================================================== */
+
+/* The text column makes room for the cards on the right. */
+.view-content > .markdown-source-view.mod-cm6 > .cm-editor.tephra-margin-layout > .cm-scroller {
+  padding-right: calc(var(--tephra-margin-inset) + var(--tephra-margin-width) + var(--tephra-margin-gap));
+}
+
+.tephra-margin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: var(--tephra-z-margin);
+}
+
+.tephra-margin.is-margin {
+  left: auto;
+  right: var(--tephra-margin-inset);
+  width: var(--tephra-margin-width);
+}
+
+.tephra-card--margin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  transform: translateY(var(--tephra-margin-y));
+  box-shadow: none;
+  cursor: default;
+  /* Fades in only: the transform places the card. */
+  animation-name: tephra-fade-in;
+  transition:
+    transform var(--tephra-duration-move) var(--tephra-ease),
+    box-shadow var(--tephra-duration-in) var(--tephra-ease),
+    border-color var(--tephra-duration-in) var(--tephra-ease);
+}
+
+.tephra-card--margin.is-active {
+  border-color: var(--tephra-border-strong);
+  box-shadow: var(--tephra-elevation);
+}
+
+.tephra-margin-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: var(--tephra-z-margin);
+}
+
+.tephra-margin-link {
+  fill: none;
+  stroke: var(--tephra-agent-line);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: var(--tephra-opacity-idle);
+  transition: opacity var(--tephra-duration-in) var(--tephra-ease);
+}
+
+.tephra-margin-link.is-active {
+  stroke: var(--tephra-agent);
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+  opacity: 1;
+}
+
+/* Without room for the column: a small marker beside the line opens the card below it. */
+.tephra-margin-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tephra-margin-marker);
+  height: var(--tephra-margin-marker);
+  padding: 0;
+  border: none;
+  border-radius: var(--tephra-radius-pill);
+  background: var(--tephra-agent-soft);
+  color: var(--tephra-agent-text);
+  box-shadow: none;
+  cursor: pointer;
+  transform: translate(var(--tephra-margin-x), var(--tephra-margin-y));
+  transition: background-color var(--tephra-duration-in) var(--tephra-ease);
+  --icon-size: var(--tephra-icon-xs);
+}
+
+/* A larger touch target than the visible dot. */
+.tephra-margin-marker::before {
+  content: '';
+  position: absolute;
+  inset: calc((var(--tephra-margin-marker) - var(--tephra-hit-small)) / 2);
+}
+
+.tephra-margin-marker:hover,
+.tephra-margin-marker.is-expanded,
+.tephra-margin-marker.is-active {
+  background: var(--tephra-agent-strong);
+}
+
+.tephra-margin-marker--suggestion,
+.tephra-margin-marker--change {
+  background: var(--tephra-insert-bg);
+}
+
+.tephra-margin-marker--suggestion:hover,
+.tephra-margin-marker--suggestion.is-expanded,
+.tephra-margin-marker--suggestion.is-active,
+.tephra-margin-marker--change:hover,
+.tephra-margin-marker--change.is-expanded,
+.tephra-margin-marker--change.is-active {
+  background: var(--tephra-insert-bg-hover);
+}
+
+.tephra-margin-marker.is-outdated {
+  opacity: var(--tephra-opacity-outdated);
+}
+
+@keyframes tephra-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes tephra-pop-in {
@@ -3025,7 +3172,9 @@ body.is-mobile .tephra-context__text {
   .tephra-agent-caret,
   .tephra-agent-caret__label,
   .tephra-btn,
-  .tephra-inline-marker,
+  .tephra-margin-marker,
+  .tephra-card--margin,
+  .tephra-margin-link,
   .tephra-mark--comment,
   .tephra-mark--spotlight,
   .tephra-composer__card,
