@@ -74,13 +74,13 @@ Tephra connects only to what you set up or switch on. There is no telemetry, no 
 2. Select **Browse**, search for **Tephra** and select **Install**.
 3. Select **Enable**.
 
-Requires Obsidian 1.11.4 or later, on desktop or mobile. Obsidian then offers new versions under *Settings → Community plugins → Check for updates*.
+Requires Obsidian 1.13 or later, on desktop or mobile. On older versions Obsidian installs Tephra 1.0.1, the last release that supports them. Obsidian then offers new versions under *Settings → Community plugins → Check for updates*.
 
 To install by hand instead, download `tephra-<version>.zip` from the [latest release](https://github.com/johnnyjack123/obsidian-tephra/releases/latest), extract it into `<your vault>/.obsidian/plugins/` (this creates the folder `tephra`) and enable **Tephra** under *Settings → Community plugins*.
 
 ## Getting started
 
-1. In *Settings → Tephra*, add a model profile. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers.
+1. In *Settings → Tephra*, add a model profile with the **+** next to *Models*. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers. Select a profile to edit it.
 2. Open a note and click the robot icon in the ribbon (or run **Open agent chat** from the command palette).
 3. Send a message. The first time, the plugin asks whether the agent may see the note.
 

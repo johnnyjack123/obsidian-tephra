@@ -132,6 +132,32 @@ export interface TephraSettings {
 /** Maximum length of {@link TephraSettings.personalInstructions} in characters. */
 export const MAX_PERSONAL_INSTRUCTIONS = 4000;
 
+/** Smallest and largest value of a numeric setting. */
+export interface SettingRange {
+  /** Smallest allowed value. */
+  min: number;
+  /** Largest allowed value. */
+  max: number;
+}
+
+/**
+ * Ranges of the numeric settings. Stored values outside are clamped on load,
+ * and the settings tab refuses them.
+ */
+export const SETTING_RANGES = {
+  maxSteps: { min: 1, max: 40 },
+  maxNoteChars: { min: 2000, max: 500_000 },
+  /** 0 is allowed as well: it always sends whole notes. */
+  outlineThreshold: { min: 2000, max: 1_000_000 },
+  compactAt: { min: 50, max: 95 },
+  pingSeconds: { min: 5, max: 3600 },
+  /** In percent of a note; stored as a fraction in {@link GuardSettings.maxDeletionRatio}. */
+  deletionPercent: { min: 5, max: 100 },
+  maxDeletedChars: { min: 0, max: 1_000_000 },
+  webMaxResults: { min: 1, max: 10 },
+  webMaxPageChars: { min: 2000, max: 60_000 },
+} as const satisfies Record<string, SettingRange>;
+
 /**
  * Lists the effort levels a profile kind supports, lowest first (without `default`).
  *
@@ -289,13 +315,13 @@ export function mergeSettings(stored: unknown): TephraSettings {
     defaultProfileId,
     defaultMode: isMode(storedMode) ? storedMode : DEFAULT_SETTINGS.defaultMode,
     guard: { ...DEFAULT_SETTINGS.guard, ...(data.guard ?? {}) },
-    maxSteps: clampNumber(data.maxSteps, 1, 40, DEFAULT_SETTINGS.maxSteps),
-    maxNoteChars: clampNumber(data.maxNoteChars, 2000, 500000, DEFAULT_SETTINGS.maxNoteChars),
-    outlineThreshold: data.outlineThreshold === 0 ? 0 : clampNumber(data.outlineThreshold, 2000, 1_000_000, DEFAULT_SETTINGS.outlineThreshold),
+    maxSteps: clampToRange(data.maxSteps, SETTING_RANGES.maxSteps, DEFAULT_SETTINGS.maxSteps),
+    maxNoteChars: clampToRange(data.maxNoteChars, SETTING_RANGES.maxNoteChars, DEFAULT_SETTINGS.maxNoteChars),
+    outlineThreshold: data.outlineThreshold === 0 ? 0 : clampToRange(data.outlineThreshold, SETTING_RANGES.outlineThreshold, DEFAULT_SETTINGS.outlineThreshold),
     autoCompact: typeof data.autoCompact === 'boolean' ? data.autoCompact : DEFAULT_SETTINGS.autoCompact,
-    compactAt: clampNumber(data.compactAt, 50, 95, DEFAULT_SETTINGS.compactAt),
+    compactAt: clampToRange(data.compactAt, SETTING_RANGES.compactAt, DEFAULT_SETTINGS.compactAt),
     modelsDev: typeof data.modelsDev === 'boolean' ? data.modelsDev : DEFAULT_SETTINGS.modelsDev,
-    pingSeconds: clampNumber(data.pingSeconds, 5, 3600, DEFAULT_SETTINGS.pingSeconds),
+    pingSeconds: clampToRange(data.pingSeconds, SETTING_RANGES.pingSeconds, DEFAULT_SETTINGS.pingSeconds),
     selectionButton: typeof data.selectionButton === 'boolean' ? data.selectionButton : DEFAULT_SETTINGS.selectionButton,
     streaming: typeof data.streaming === 'boolean' ? data.streaming : DEFAULT_SETTINGS.streaming,
     showStats: typeof data.showStats === 'boolean' ? data.showStats : DEFAULT_SETTINGS.showStats,
@@ -347,14 +373,18 @@ function sanitizeWeb(raw: Partial<WebSettings> | undefined): WebSettings {
     provider: providers.includes(value.provider as SearchProvider) ? (value.provider as SearchProvider) : DEFAULT_WEB.provider,
     searxngUrl: typeof value.searxngUrl === 'string' ? value.searxngUrl : DEFAULT_WEB.searxngUrl,
     apiKeySecret: typeof value.apiKeySecret === 'string' ? value.apiKeySecret : '',
-    maxResults: clampNumber(value.maxResults, 1, 10, DEFAULT_WEB.maxResults),
-    maxPageChars: clampNumber(value.maxPageChars, 2000, 60000, DEFAULT_WEB.maxPageChars),
+    maxResults: clampToRange(value.maxResults, SETTING_RANGES.webMaxResults, DEFAULT_WEB.maxResults),
+    maxPageChars: clampToRange(value.maxPageChars, SETTING_RANGES.webMaxPageChars, DEFAULT_WEB.maxPageChars),
     enabledByDefault: value.enabledByDefault === true,
   };
 }
 
 function isMode(value: unknown): value is SessionMode {
   return value === 'feedback' || value === 'propose' || value === 'edit';
+}
+
+function clampToRange(value: unknown, range: SettingRange, fallback: number): number {
+  return clampNumber(value, range.min, range.max, fallback);
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

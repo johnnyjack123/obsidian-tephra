@@ -2762,7 +2762,6 @@ body.is-mobile .tephra-context__text {
   display: flex;
   flex-direction: column;
   gap: var(--tephra-space-2);
-  margin-bottom: var(--tephra-space-4);
 }
 
 .tephra-connected__filter {
@@ -2774,10 +2773,6 @@ body.is-mobile .tephra-context__text {
   color: var(--tephra-text-muted);
   font-size: var(--tephra-font-xs);
   font-variant-numeric: tabular-nums;
-}
-
-.tephra-connected__empty {
-  margin-bottom: var(--tephra-space-4);
 }
 
 .tephra-connected__list {
@@ -2858,48 +2853,32 @@ body.is-mobile .tephra-context__text {
   padding: var(--tephra-space-1-5) var(--tephra-space-2);
 }
 
-.tephra-settings-profile {
-  margin: var(--tephra-space-2) 0;
-  padding: var(--tephra-space-1) var(--tephra-space-3);
-  border: var(--tephra-border);
-  border-radius: var(--tephra-radius-m);
-}
-
-.tephra-settings-profile > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--tephra-space-2);
-  min-height: var(--tephra-hit);
-  cursor: pointer;
-}
-
-.tephra-settings-profile__name {
-  font-weight: var(--tephra-weight-strong);
-}
-
 .tephra-settings .mod-warning {
   color: var(--tephra-warning-fg);
 }
 
-/* Obsidian before 1.13 shows no slider value; the settings add one (showSliderValues). */
-.tephra-settings .tephra-slider-value {
-  margin-inline-start: var(--tephra-space-2);
-  color: var(--tephra-text-muted);
-  font-size: var(--tephra-font-s);
-  font-variant-numeric: tabular-nums;
+/* An intro row: the group's explanation, without a name of its own. */
+.tephra-settings .tephra-setting-intro .setting-item-name:empty {
+  display: none;
 }
 
-/* The instructions field spans the full width below its label. */
-.tephra-settings .tephra-setting-instructions {
+/* The instructions field and the connected notes span the full width below their label. */
+.tephra-settings .tephra-setting-wide {
   flex-wrap: wrap;
   gap: var(--tephra-space-2);
 }
 
-.tephra-settings .tephra-setting-instructions .setting-item-control {
+.tephra-settings .tephra-setting-wide .setting-item-control {
+  flex: 1 1 100%;
+  justify-content: stretch;
+}
+
+.tephra-settings .tephra-setting-wide .tephra-connected,
+.tephra-settings .tephra-setting-wide .tephra-connected__empty {
   flex: 1 1 100%;
 }
 
-.tephra-settings .tephra-setting-instructions textarea {
+.tephra-settings .tephra-setting-wide textarea {
   width: 100%;
   min-height: var(--tephra-instructions-min-height);
   resize: vertical;

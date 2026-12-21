@@ -193,7 +193,7 @@ Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/tephra/sessions/`, eine 
 
 Lernkarten liegen in `.obsidian/plugins/tephra/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
 
-Welche Notizen mit dem Agenten verbunden sind, zeigt *Einstellungen → Verbundene Notizen*: jede Notiz mit eigenem Chat oder mit einer Freigabe in einem Chat, dazu die Zahl der Chats und Lernsets. Ein Klick öffnet die Notiz.
+Welche Notizen mit dem Agenten verbunden sind, zeigt *Einstellungen → Daten → Verbundene Notizen*: jede Notiz mit eigenem Chat oder mit einer Freigabe in einem Chat, dazu die Zahl der Chats und Lernsets. Ein Klick öffnet die Notiz.
 
 Adressen, die der Agent in Notizen geschrieben hat, liegen in `.obsidian/plugins/tephra/agent-urls.json` (höchstens 5.000).
 
@@ -226,6 +226,8 @@ Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsid
 Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
 
 ## Anbieter einrichten
+
+Ein Profil legst du in *Einstellungen → Tephra* über das **+** neben *Modelle* an und wählst dabei eine Vorlage. Ein Klick auf das Profil öffnet seine Einstellungen; dort machst du es auch zum Standard oder löschst es.
 
 | Anbieter | Schnittstelle | Basis-URL | Hinweise |
 |---|---|---|---|

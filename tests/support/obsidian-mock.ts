@@ -124,6 +124,75 @@ export class Modal {}
 /** Placeholder for UI classes some modules extend. */
 export class ItemView {}
 
+/** An element stand-in that records the classes added to it. */
+class StubElement {
+  /** Classes added so far. */
+  readonly classes = new Set<string>();
+
+  /**
+   * Adds classes.
+   *
+   * @param names - Class names.
+   */
+  addClass(...names: string[]): void {
+    for (const name of names) {
+      this.classes.add(name);
+    }
+  }
+}
+
+/** Settings tab base: counts `update()` calls; Obsidian's rendering is not run in tests. */
+export class PluginSettingTab {
+  /** The tab's element. */
+  readonly containerEl = new StubElement();
+  /** How often `update()` was called. */
+  updates = 0;
+
+  /**
+   * @param app - The app.
+   * @param plugin - The plugin.
+   */
+  constructor(
+    readonly app: unknown,
+    readonly plugin: unknown,
+  ) {}
+
+  /** Counts the call. */
+  update(): void {
+    this.updates++;
+  }
+}
+
+/** Settings sub-page base. */
+export class SettingPage {
+  /** The page's content element. */
+  readonly containerEl = new StubElement();
+}
+
+/** Placeholder for UI classes some modules use. */
+export class SettingGroup {}
+
+/** Placeholder for UI classes some modules extend. */
+export class FuzzySuggestModal {}
+
+/** Placeholder for UI classes some modules use. */
+export class Menu {}
+
+/** Placeholder for UI classes some modules use. */
+export class SecretComponent {}
+
+/**
+ * Calls through at once instead of waiting.
+ *
+ * @param callback - The function to debounce.
+ * @returns A function that calls `callback` immediately.
+ */
+export function debounce<T extends unknown[]>(callback: (...args: T) => unknown): (...args: T) => void {
+  return (...args) => {
+    callback(...args);
+  };
+}
+
 /**
  * Strips heading and block parts from a link.
  *

@@ -1,15 +1,24 @@
-import { Notice, PluginSettingTab, requireApiVersion, SecretComponent, Setting, type App, type ButtonComponent, type Plugin } from 'obsidian';
-import { detectContextWindow } from '../agent/AgentRunner';
+import {
+  Menu,
+  Notice,
+  PluginSettingTab,
+  SecretComponent,
+  type App,
+  type Plugin,
+  type Setting,
+  type SettingDefinitionItem,
+  type SettingDefinitionList,
+  type SettingGroupItem,
+} from 'obsidian';
 import { connectedNotes, filterConnectedNotes, type ConnectedNote } from '../core/connectedNotes';
 import { newId } from '../core/session';
-import { formatNumber, t, tCount, type MessageKey } from '../i18n';
-import { createProvider } from '../llm/factory';
-import { isInsecureRemote } from '../llm/http';
+import { formatNumber, t, tCount } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
-import { DEFAULT_PROFILES, effectiveEffort, effortLevels, MAX_PERSONAL_INSTRUCTIONS, STRATA_PROFILE, type EffortSetting, type ProviderKind, type ProviderProfile, type SearchProvider, type ToolMode } from '../settings';
-import type { SessionMode } from '../types';
+import { DEFAULT_PROFILES, DEFAULT_SETTINGS, DEFAULT_WEB, MAX_PERSONAL_INSTRUCTIONS, SETTING_RANGES, STRATA_PROFILE, type ProviderProfile, type WebSettings } from '../settings';
 import { icon } from './dom';
 import { ConfirmModal } from './modals';
+import { ProfilePage } from './ProfilePage';
+import { controlBinding, outlineThresholdError, profileSummary, profileTitles, type ControlKey } from './settingsData';
 
 const PRESETS: Array<{ id: string; label: () => string; make: () => Omit<ProviderProfile, 'id'> }> = [
   { id: 'strata', label: () => t('settings.preset.strata'), make: () => ({ ...STRATA_PROFILE }) },
@@ -28,45 +37,16 @@ const CONNECTED_FILTER_FROM = 8;
 /** Rows shown at most; the filter finds the rest. */
 const CONNECTED_MAX_ROWS = 100;
 
-const EFFORT_KEYS: Record<EffortSetting, MessageKey> = {
-  default: 'settings.profile.effort.default',
-  none: 'effort.none',
-  low: 'effort.low',
-  medium: 'effort.medium',
-  high: 'effort.high',
-  xhigh: 'effort.xhigh',
-  max: 'effort.max',
-};
+/** A setting row of this tab, with its control key checked against the bindings. */
+type Item = SettingGroupItem<ControlKey>;
 
 /**
- * Styles a button the way the deprecated `setWarning()` did: as a destructive
- * call to action from Obsidian 1.13 on, with the `mod-warning` class before.
+ * The plugin's settings tab, built from setting definitions so that Obsidian
+ * renders it and finds its settings in the settings search. Values are read
+ * when a row is rendered, so changes made elsewhere (a command, another
+ * window) show up; the profile list is rebuilt with `update()` whenever a
+ * profile is added, changed or deleted.
  */
-function warningButton(button: ButtonComponent): ButtonComponent {
-  if (requireApiVersion('1.13.0')) {
-    return button.setDestructive().setCta();
-  }
-  button.buttonEl.addClass('mod-warning');
-  return button;
-}
-
-/**
- * Shows each slider's value beside it on Obsidian before 1.13, as the
- * deprecated `setDynamicTooltip()` did on hover; from 1.13 on Obsidian shows
- * the value itself.
- */
-function showSliderValues(containerEl: HTMLElement): void {
-  if (requireApiVersion('1.13.0')) {
-    return;
-  }
-  containerEl.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((input) => {
-    const label = createSpan({ cls: 'tephra-slider-value', text: input.value });
-    input.after(label);
-    input.addEventListener('input', () => label.setText(input.value));
-  });
-}
-
-/** The plugin's settings tab. */
 export class TephraSettingTab extends PluginSettingTab {
   /**
    * @param app - The Obsidian app.
@@ -75,303 +55,326 @@ export class TephraSettingTab extends PluginSettingTab {
    */
   constructor(app: App, plugin: Plugin, private readonly services: PluginServices) {
     super(app, plugin);
+    this.containerEl.addClass('tephra-settings');
   }
 
-  /** Renders all settings. */
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    containerEl.addClass('tephra-settings');
-    const settings = this.services.settings();
-    const save = async (): Promise<void> => {
-      await this.services.saveSettings();
-    };
+  /**
+   * Describes every setting of the tab. Obsidian calls this when the tab is
+   * added and on `update()`.
+   *
+   * @returns The groups of the tab, top to bottom.
+   */
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [this.modelsList(), this.chatGroup(), this.webGroup(), this.safetyGroup(), this.displayGroup(), this.dataGroup()];
+  }
 
-    // Models
-    new Setting(containerEl).setName(t('settings.models')).setHeading();
-    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.models.description') });
+  /**
+   * Reads the value of a declarative control from the plugin settings.
+   *
+   * @param key - A key of the control bindings.
+   * @returns The current value, or `undefined` for an unknown key.
+   */
+  getControlValue(key: string): unknown {
+    return controlBinding(key)?.read(this.services.settings());
+  }
 
-    for (const profile of settings.profiles) {
-      this.renderProfile(containerEl, profile, save);
+  /**
+   * Stores the value of a declarative control and saves the settings;
+   * values of the wrong type or out of range are ignored.
+   *
+   * @param key - A key of the control bindings.
+   * @param value - The value the user chose.
+   */
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (!controlBinding(key)?.write(this.services.settings(), value)) {
+      return;
     }
+    if (key === 'modelsDev') {
+      this.services.runner.resetContextWindows();
+    }
+    await this.services.saveSettings();
+  }
 
-    let presetId = PRESETS[0].id;
-    new Setting(containerEl)
-      .setName(t('settings.addProfile'))
-      .addDropdown((dropdown) => {
-        for (const preset of PRESETS) {
-          dropdown.addOption(preset.id, preset.label());
-        }
-        dropdown.setValue(presetId).onChange((value) => {
-          presetId = value;
-        });
-      })
-      .addButton((buttonComponent) =>
-        buttonComponent.setButtonText(t('settings.add')).onClick(async () => {
-          const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
-          const created = { ...preset.make(), id: newId('profile'), apiKeySecret: '' };
-          settings.profiles.push(created);
-          this.services.endpoints.approve(created);
-          await save();
-          this.display();
-        }),
-      );
+  private modelsList(): SettingDefinitionList<ControlKey> {
+    const settings = this.services.settings();
+    const titles = profileTitles(settings.profiles);
+    const host = {
+      refreshList: () => this.update(),
+      closeDeleted: () => this.closeDeletedProfile(),
+    };
+    return {
+      type: 'list',
+      heading: t('settings.models'),
+      addItem: { name: t('settings.addProfile'), action: (el) => this.choosePreset(el) },
+      items: settings.profiles.map((profile) => ({
+        type: 'page',
+        // Keeps the page while the profile is renamed (Obsidian 1.14+); older versions find it by its unique title.
+        id: profile.id,
+        name: titles.get(profile.id) ?? profile.name,
+        desc: profileSummary(profile, profile.id === settings.defaultProfileId, this.services.endpoints.isApproved(profile)),
+        page: () => new ProfilePage(this.app, this.services, profile.id, host),
+      })),
+    };
+  }
 
-    // Chat
-    new Setting(containerEl).setName(t('settings.chat')).setHeading();
-    new Setting(containerEl)
-      .setName(t('settings.instructions'))
-      .setDesc(t('settings.instructions.description', { max: formatNumber(MAX_PERSONAL_INSTRUCTIONS) }))
-      .setClass('tephra-setting-instructions')
-      .addTextArea((area) => {
-        area.inputEl.rows = 6;
-        area.inputEl.maxLength = MAX_PERSONAL_INSTRUCTIONS;
-        area
-          .setPlaceholder(t('settings.instructions.placeholder'))
-          .setValue(settings.personalInstructions)
-          .onChange(async (value) => {
-            settings.personalInstructions = value.slice(0, MAX_PERSONAL_INSTRUCTIONS);
-            await save();
-          });
-      });
-    new Setting(containerEl)
-      .setName(t('settings.defaultMode'))
-      .setDesc(t('settings.defaultMode.description'))
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOptions({ feedback: t('mode.feedback'), propose: t('mode.propose'), edit: t('mode.edit') })
-          .setValue(settings.defaultMode)
-          .onChange(async (value) => {
-            settings.defaultMode = value as SessionMode;
-            await save();
-          }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.streaming'))
-      .setDesc(t('settings.streaming.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.streaming).onChange(async (value) => {
-          settings.streaming = value;
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.stats'))
-      .setDesc(t('settings.stats.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.showStats).onChange(async (value) => {
-          settings.showStats = value;
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.maxSteps'))
-      .setDesc(t('settings.maxSteps.description'))
-      .addSlider((slider) =>
-        slider
-          .setLimits(1, 40, 1)
-          .setValue(settings.maxSteps)
-          .onChange(async (value) => {
-            settings.maxSteps = value;
-            await save();
-          }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.autoAttach'))
-      .setDesc(t('settings.autoAttach.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.autoAttachOrigin).onChange(async (value) => {
-          settings.autoAttachOrigin = value;
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.maxNoteChars'))
-      .setDesc(t('settings.maxNoteChars.description'))
-      .addText((text) =>
-        text.setValue(String(settings.maxNoteChars)).onChange(async (value) => {
-          const parsed = Number.parseInt(value, 10);
-          if (Number.isFinite(parsed) && parsed >= 2000) {
-            settings.maxNoteChars = parsed;
-            await save();
-          }
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.outlineThreshold'))
-      .setDesc(t('settings.outlineThreshold.description'))
-      .addText((text) =>
-        text.setValue(String(settings.outlineThreshold)).onChange(async (value) => {
-          const parsed = Number.parseInt(value, 10);
-          if (parsed === 0 || (Number.isFinite(parsed) && parsed >= 2000)) {
-            settings.outlineThreshold = parsed;
-            await save();
-          }
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.modelsDev'))
-      .setDesc(t('settings.modelsDev.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.modelsDev).onChange(async (value) => {
-          settings.modelsDev = value;
-          this.services.runner.resetContextWindows();
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.autoCompact'))
-      .setDesc(t('settings.autoCompact.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.autoCompact).onChange(async (value) => {
-          settings.autoCompact = value;
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.compactAt'))
-      .setDesc(t('settings.compactAt.description'))
-      .addSlider((slider) =>
-        slider
-          .setLimits(50, 95, 5)
-          .setValue(settings.compactAt)
-          .onChange(async (value) => {
-            settings.compactAt = value;
-            await save();
-          }),
-      );
+  private chatGroup(): SettingDefinitionItem<ControlKey> {
+    const items: Item[] = [
+      {
+        name: t('settings.instructions'),
+        desc: t('settings.instructions.description', { max: formatNumber(MAX_PERSONAL_INSTRUCTIONS) }),
+        render: (setting) => this.renderInstructions(setting),
+      },
+      {
+        name: t('settings.defaultMode'),
+        desc: t('settings.defaultMode.description'),
+        control: { type: 'dropdown', key: 'defaultMode', options: { feedback: t('mode.feedback'), propose: t('mode.propose'), edit: t('mode.edit') } },
+      },
+      { name: t('settings.streaming'), desc: t('settings.streaming.description'), control: { type: 'toggle', key: 'streaming' } },
+      { name: t('settings.stats'), desc: t('settings.stats.description'), control: { type: 'toggle', key: 'showStats' } },
+      {
+        name: t('settings.maxSteps'),
+        desc: t('settings.maxSteps.description'),
+        control: { type: 'slider', key: 'maxSteps', ...SETTING_RANGES.maxSteps, step: 1, defaultValue: DEFAULT_SETTINGS.maxSteps },
+      },
+      { name: t('settings.autoAttach'), desc: t('settings.autoAttach.description'), control: { type: 'toggle', key: 'autoAttachOrigin' } },
+      {
+        name: t('settings.maxNoteChars'),
+        desc: t('settings.maxNoteChars.description'),
+        control: { type: 'number', key: 'maxNoteChars', ...SETTING_RANGES.maxNoteChars, step: 1, defaultValue: DEFAULT_SETTINGS.maxNoteChars },
+      },
+      {
+        name: t('settings.outlineThreshold'),
+        desc: t('settings.outlineThreshold.description'),
+        control: {
+          type: 'number',
+          key: 'outlineThreshold',
+          min: 0,
+          max: SETTING_RANGES.outlineThreshold.max,
+          step: 1,
+          defaultValue: DEFAULT_SETTINGS.outlineThreshold,
+          validate: outlineThresholdError,
+        },
+      },
+      { name: t('settings.modelsDev'), desc: t('settings.modelsDev.description'), control: { type: 'toggle', key: 'modelsDev' } },
+      { name: t('settings.autoCompact'), desc: t('settings.autoCompact.description'), control: { type: 'toggle', key: 'autoCompact' } },
+      {
+        name: t('settings.compactAt'),
+        desc: t('settings.compactAt.description'),
+        control: {
+          type: 'slider',
+          key: 'compactAt',
+          ...SETTING_RANGES.compactAt,
+          step: 5,
+          defaultValue: DEFAULT_SETTINGS.compactAt,
+          disabled: () => !this.services.settings().autoCompact,
+        },
+      },
+    ];
+    return { type: 'group', heading: t('settings.chat'), items };
+  }
 
-    this.renderWeb(containerEl, save);
+  private webGroup(): SettingDefinitionItem<ControlKey> {
+    const web = (): WebSettings => this.services.settings().web;
+    const items: Item[] = [
+      {
+        name: '',
+        desc: t('settings.web.description'),
+        searchable: false,
+        render: (setting) => {
+          setting.settingEl.addClass('tephra-setting-intro');
+        },
+      },
+      {
+        name: t('settings.web.provider'),
+        desc: t('settings.web.provider.description'),
+        control: {
+          type: 'dropdown',
+          key: 'web.provider',
+          options: {
+            duckduckgo: t('settings.web.provider.duckduckgo'),
+            searxng: t('settings.web.provider.searxng'),
+            brave: 'Brave Search API',
+            tavily: 'Tavily',
+            none: t('settings.web.provider.none'),
+          },
+        },
+      },
+      {
+        name: t('settings.web.searxng'),
+        desc: t('settings.web.searxng.description'),
+        visible: () => web().provider === 'searxng',
+        control: { type: 'text', key: 'web.searxngUrl', placeholder: DEFAULT_WEB.searxngUrl },
+      },
+      {
+        name: t('settings.web.key'),
+        desc: t('settings.web.key.description'),
+        visible: () => web().provider === 'brave' || web().provider === 'tavily',
+        render: (setting) => {
+          setting.addComponent((el) =>
+            new SecretComponent(this.app, el).setValue(web().apiKeySecret).onChange(async (value) => {
+              web().apiKeySecret = value ?? '';
+              await this.services.saveSettings();
+            }),
+          );
+        },
+      },
+      {
+        name: t('settings.web.maxResults'),
+        control: { type: 'slider', key: 'web.maxResults', ...SETTING_RANGES.webMaxResults, step: 1, defaultValue: DEFAULT_WEB.maxResults },
+      },
+      {
+        name: t('settings.web.maxPageChars'),
+        desc: t('settings.web.maxPageChars.description'),
+        control: { type: 'number', key: 'web.maxPageChars', ...SETTING_RANGES.webMaxPageChars, step: 1, defaultValue: DEFAULT_WEB.maxPageChars },
+      },
+      { name: t('settings.web.default'), desc: t('settings.web.default.description'), control: { type: 'toggle', key: 'web.enabledByDefault' } },
+    ];
+    return { type: 'group', heading: t('settings.web'), items };
+  }
 
-    // Safety
-    new Setting(containerEl).setName(t('settings.security')).setHeading();
-    new Setting(containerEl)
-      .setName(t('settings.deletionRatio'))
-      .setDesc(t('settings.deletionRatio.description'))
-      .addSlider((slider) =>
-        slider
-          .setLimits(5, 100, 5)
-          .setValue(Math.round(settings.guard.maxDeletionRatio * 100))
-          .onChange(async (value) => {
-            settings.guard.maxDeletionRatio = value / 100;
-            await save();
-          }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.deletedChars'))
-      .setDesc(t('settings.deletedChars.description'))
-      .addText((text) =>
-        text.setValue(String(settings.guard.maxDeletedChars)).onChange(async (value) => {
-          const parsed = Number.parseInt(value, 10);
-          if (Number.isFinite(parsed) && parsed >= 0) {
-            settings.guard.maxDeletedChars = parsed;
-            await save();
-          }
-        }),
-      );
-    new Setting(containerEl).setName(t('settings.confirmFrontmatter')).addToggle((toggle) =>
-      toggle.setValue(settings.guard.confirmFrontmatter).onChange(async (value) => {
-        settings.guard.confirmFrontmatter = value;
-        await save();
-      }),
-    );
-    new Setting(containerEl).setName(t('settings.confirmLinks')).addToggle((toggle) =>
-      toggle.setValue(settings.guard.confirmLinkRemoval).onChange(async (value) => {
-        settings.guard.confirmLinkRemoval = value;
-        await save();
-      }),
-    );
+  private safetyGroup(): SettingDefinitionItem<ControlKey> {
+    const items: Item[] = [
+      {
+        name: t('settings.deletionRatio'),
+        desc: t('settings.deletionRatio.description'),
+        control: {
+          type: 'slider',
+          key: 'guard.deletionPercent',
+          ...SETTING_RANGES.deletionPercent,
+          step: 5,
+          defaultValue: Math.round(DEFAULT_SETTINGS.guard.maxDeletionRatio * 100),
+        },
+      },
+      {
+        name: t('settings.deletedChars'),
+        desc: t('settings.deletedChars.description'),
+        control: { type: 'number', key: 'guard.maxDeletedChars', ...SETTING_RANGES.maxDeletedChars, step: 1, defaultValue: DEFAULT_SETTINGS.guard.maxDeletedChars },
+      },
+      { name: t('settings.confirmFrontmatter'), control: { type: 'toggle', key: 'guard.confirmFrontmatter' } },
+      { name: t('settings.confirmLinks'), control: { type: 'toggle', key: 'guard.confirmLinkRemoval' } },
+    ];
+    return { type: 'group', heading: t('settings.security'), items };
+  }
 
-    // Display
-    new Setting(containerEl).setName(t('settings.display')).setHeading();
-    new Setting(containerEl).setName(t('settings.showChanges')).addToggle((toggle) =>
-      toggle.setValue(settings.showChanges).onChange(async (value) => {
-        settings.showChanges = value;
-        await save();
-      }),
-    );
-    new Setting(containerEl).setName(t('settings.commentsExpanded')).addToggle((toggle) =>
-      toggle.setValue(settings.commentsExpanded).onChange(async (value) => {
-        settings.commentsExpanded = value;
-        await save();
-      }),
-    );
-    new Setting(containerEl).setName(t('settings.pingSeconds')).addSlider((slider) =>
-      slider
-        .setLimits(10, 600, 10)
-        .setValue(settings.pingSeconds)
+  private displayGroup(): SettingDefinitionItem<ControlKey> {
+    const items: Item[] = [
+      { name: t('settings.showChanges'), control: { type: 'toggle', key: 'showChanges' } },
+      { name: t('settings.commentsExpanded'), control: { type: 'toggle', key: 'commentsExpanded' } },
+      {
+        name: t('settings.pingSeconds'),
+        control: { type: 'slider', key: 'pingSeconds', min: 10, max: 600, step: 10, defaultValue: DEFAULT_SETTINGS.pingSeconds },
+      },
+      {
+        name: t('settings.agentName'),
+        desc: t('settings.agentName.description'),
+        control: { type: 'text', key: 'agentName', placeholder: t('common.agent') },
+      },
+      { name: t('settings.followAgent'), desc: t('settings.followAgent.description'), control: { type: 'toggle', key: 'followAgent' } },
+      { name: t('settings.selectionButton'), desc: t('settings.selectionButton.description'), control: { type: 'toggle', key: 'selectionButton' } },
+    ];
+    return { type: 'group', heading: t('settings.display'), items };
+  }
+
+  private dataGroup(): SettingDefinitionItem<ControlKey> {
+    const items: Item[] = [
+      {
+        name: t('settings.connected'),
+        desc: t('settings.connected.description'),
+        render: (setting) => {
+          setting.settingEl.addClass('tephra-setting-wide');
+          this.renderConnectedNotes(setting.controlEl);
+        },
+      },
+      {
+        name: t('settings.cleanup'),
+        render: (setting) => {
+          setting.addButton((buttonComponent) =>
+            buttonComponent.setButtonText(t('settings.cleanup.button')).onClick(async () => {
+              const orphans = this.services.sessions.all().filter((session) => !this.services.notes.getFile(session.originPath));
+              for (const session of orphans) {
+                await this.services.sessions.delete(session.id);
+              }
+              new Notice(t('settings.cleanup.done', { count: orphans.length }));
+            }),
+          );
+        },
+      },
+      {
+        name: t('settings.deleteAll'),
+        desc: t('settings.deleteAll.description'),
+        render: (setting) => {
+          setting.addButton((buttonComponent) =>
+            buttonComponent
+              .setDestructive()
+              .setCta()
+              .setButtonText(t('settings.deleteAll.button'))
+              .onClick(() => {
+                new ConfirmModal(this.app, t('settings.deleteAll.confirmTitle'), t('settings.deleteAll.confirmText'), t('settings.deleteAll.button'), () => {
+                  void (async () => {
+                    for (const session of this.services.sessions.all()) {
+                      this.services.runner.stop(session.id);
+                      await this.services.sessions.delete(session.id);
+                    }
+                    this.services.bridge.refreshAll();
+                    new Notice(t('settings.deleteAll.done'));
+                  })();
+                }).open();
+              }),
+          );
+        },
+      },
+    ];
+    return { type: 'group', heading: t('settings.data'), items };
+  }
+
+  /** A text area as wide as the row, limited to the maximum length. */
+  private renderInstructions(setting: Setting): void {
+    setting.settingEl.addClass('tephra-setting-wide');
+    setting.addTextArea((area) => {
+      area.inputEl.rows = 6;
+      area.inputEl.maxLength = MAX_PERSONAL_INSTRUCTIONS;
+      area
+        .setPlaceholder(t('settings.instructions.placeholder'))
+        .setValue(this.services.settings().personalInstructions)
         .onChange(async (value) => {
-          settings.pingSeconds = value;
-          await save();
-        }),
-    );
-    new Setting(containerEl)
-      .setName(t('settings.agentName'))
-      .setDesc(t('settings.agentName.description'))
-      .addText((text) =>
-        text.setValue(settings.agentName).onChange(async (value) => {
-          settings.agentName = value.trim().slice(0, 30) || t('common.agent');
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.followAgent'))
-      .setDesc(t('settings.followAgent.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.followAgent).onChange(async (value) => {
-          settings.followAgent = value;
-          await save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.selectionButton'))
-      .setDesc(t('settings.selectionButton.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(settings.selectionButton).onChange(async (value) => {
-          settings.selectionButton = value;
-          await save();
-        }),
-      );
+          this.services.settings().personalInstructions = value.slice(0, MAX_PERSONAL_INSTRUCTIONS);
+          await this.services.saveSettings();
+        });
+    });
+  }
 
-    this.renderConnectedNotes(containerEl);
-
-    // Data
-    new Setting(containerEl).setName(t('settings.data')).setHeading();
-    new Setting(containerEl).setName(t('settings.cleanup')).addButton((buttonComponent) =>
-      buttonComponent.setButtonText(t('settings.cleanup.button')).onClick(async () => {
-        const orphans = this.services.sessions.all().filter((session) => !this.services.notes.getFile(session.originPath));
-        for (const session of orphans) {
-          await this.services.sessions.delete(session.id);
-        }
-        new Notice(t('settings.cleanup.done', { count: orphans.length }));
-      }),
-    );
-    new Setting(containerEl)
-      .setName(t('settings.deleteAll'))
-      .setDesc(t('settings.deleteAll.description'))
-      .addButton((buttonComponent) =>
-        warningButton(buttonComponent)
-          .setButtonText(t('settings.deleteAll.button'))
-          .onClick(() => {
-            new ConfirmModal(this.app, t('settings.deleteAll.confirmTitle'), t('settings.deleteAll.confirmText'), t('settings.deleteAll.button'), () => {
-              void (async () => {
-                for (const session of this.services.sessions.all()) {
-                  this.services.runner.stop(session.id);
-                  await this.services.sessions.delete(session.id);
-                }
-                this.services.bridge.refreshAll();
-                new Notice(t('settings.deleteAll.done'));
-              })();
-            }).open();
-          }),
+  /** Offers the profile presets in a menu below the add button. */
+  private choosePreset(anchor: HTMLElement): void {
+    const menu = new Menu();
+    for (const preset of PRESETS) {
+      menu.addItem((item) =>
+        item.setTitle(preset.label()).onClick(() => {
+          void this.addProfile(preset.make());
+        }),
       );
-    showSliderValues(containerEl);
+    }
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, anchor.ownerDocument);
+  }
+
+  private async addProfile(preset: Omit<ProviderProfile, 'id'>): Promise<void> {
+    const created: ProviderProfile = { ...preset, id: newId('profile'), apiKeySecret: '' };
+    this.services.settings().profiles.push(created);
+    // Created on this device: requests may go there.
+    this.services.endpoints.approve(created);
+    await this.services.saveSettings();
+    this.update();
+  }
+
+  /** Rebuilds the list and leaves the page of a profile that was just deleted. */
+  private closeDeletedProfile(): void {
+    this.update();
+    // The settings window has no public API to leave a page; without it the page says that the profile is gone.
+    (this.app as unknown as { setting?: { closePage?: () => void } }).setting?.closePage?.();
   }
 
   /** Lists the notes that have a chat or are shared in one; a click opens the note. */
   private renderConnectedNotes(containerEl: HTMLElement): void {
-    new Setting(containerEl).setName(t('settings.connected')).setHeading();
-    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.connected.description') });
     const notes = connectedNotes(this.services.sessions.all());
     if (notes.length === 0) {
       containerEl.createDiv({ cls: 'tephra-connected__empty', text: t('settings.connected.empty') });
@@ -441,325 +444,5 @@ export class TephraSettingTab extends PluginSettingTab {
       (this.app as unknown as { setting?: { close?: () => void } }).setting?.close?.();
       void this.app.workspace.getLeaf(false).openFile(file);
     });
-  }
-
-  private renderWeb(containerEl: HTMLElement, save: () => Promise<void>): void {
-    const web = this.services.settings().web;
-    new Setting(containerEl).setName(t('settings.web')).setHeading();
-    containerEl.createEl('p', { cls: 'setting-item-description', text: t('settings.web.description') });
-    new Setting(containerEl)
-      .setName(t('settings.web.provider'))
-      .setDesc(t('settings.web.provider.description'))
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOptions({
-            duckduckgo: t('settings.web.provider.duckduckgo'),
-            searxng: t('settings.web.provider.searxng'),
-            brave: 'Brave Search API',
-            tavily: 'Tavily',
-            none: t('settings.web.provider.none'),
-          })
-          .setValue(web.provider)
-          .onChange(async (value) => {
-            web.provider = value as SearchProvider;
-            await save();
-            this.display();
-          }),
-      );
-    if (web.provider === 'searxng') {
-      new Setting(containerEl)
-        .setName(t('settings.web.searxng'))
-        .setDesc(t('settings.web.searxng.description'))
-        .addText((text) =>
-          text
-            .setPlaceholder('http://127.0.0.1:8888')
-            .setValue(web.searxngUrl)
-            .onChange(async (value) => {
-              web.searxngUrl = value.trim();
-              await save();
-            }),
-        );
-    }
-    if (web.provider === 'brave' || web.provider === 'tavily') {
-      new Setting(containerEl)
-        .setName(t('settings.web.key'))
-        .setDesc(t('settings.web.key.description'))
-        .addComponent((el) =>
-          new SecretComponent(this.app, el).setValue(web.apiKeySecret).onChange(async (value) => {
-            web.apiKeySecret = value ?? '';
-            await save();
-          }),
-        );
-    }
-    new Setting(containerEl).setName(t('settings.web.maxResults')).addSlider((slider) =>
-      slider
-        .setLimits(1, 10, 1)
-        .setValue(web.maxResults)
-        .onChange(async (value) => {
-          web.maxResults = value;
-          await save();
-        }),
-    );
-    new Setting(containerEl)
-      .setName(t('settings.web.maxPageChars'))
-      .setDesc(t('settings.web.maxPageChars.description'))
-      .addText((text) =>
-        text.setValue(String(web.maxPageChars)).onChange(async (value) => {
-          const parsed = Number.parseInt(value, 10);
-          if (Number.isFinite(parsed) && parsed >= 1000) {
-            web.maxPageChars = Math.min(parsed, 100_000);
-            await save();
-          }
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t('settings.web.default'))
-      .setDesc(t('settings.web.default.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(web.enabledByDefault).onChange(async (value) => {
-          web.enabledByDefault = value;
-          await save();
-        }),
-      );
-  }
-
-  private renderProfile(containerEl: HTMLElement, profile: ProviderProfile, save: () => Promise<void>): void {
-    const settings = this.services.settings();
-    const isDefault = settings.defaultProfileId === profile.id;
-    const card = containerEl.createEl('details', { cls: 'tephra-settings-profile' });
-    const summary = card.createEl('summary');
-    summary.createSpan({ cls: 'tephra-settings-profile__name', text: profile.name });
-    summary.createSpan({ cls: 'tephra-badge tephra-badge--neutral', text: profile.kind === 'anthropic' ? 'Anthropic' : t('settings.profile.openai') });
-    if (isDefault) {
-      summary.createSpan({ cls: 'tephra-badge tephra-badge--agent', text: t('settings.profile.default') });
-    }
-
-    if (!this.services.endpoints.isApproved(profile)) {
-      // Changed outside the settings of this device: show where requests would go before anything is sent.
-      new Setting(card)
-        .setName(t('settings.profile.unapproved.title'))
-        .setDesc(t('settings.profile.unapproved', { url: profile.baseUrl || '—' }))
-        .setClass('mod-warning')
-        .addButton((buttonComponent) =>
-          warningButton(buttonComponent)
-            .setButtonText(t('settings.profile.approve'))
-            .onClick(() => {
-              this.services.endpoints.approve(profile);
-              this.display();
-            }),
-        );
-    }
-    new Setting(card).setName(t('settings.profile.name')).addText((text) =>
-      text.setValue(profile.name).onChange(async (value) => {
-        profile.name = value.trim() || t('settings.profile.fallbackName');
-        await save();
-      }),
-    );
-    new Setting(card).setName(t('settings.profile.kind')).addDropdown((dropdown) =>
-      dropdown
-        .addOptions({ 'openai-compatible': t('settings.profile.kind.openai'), anthropic: t('settings.profile.kind.anthropic') })
-        .setValue(profile.kind)
-        .onChange(async (value) => {
-          profile.kind = value as ProviderKind;
-          this.services.endpoints.approve(profile);
-          await save();
-          this.display();
-        }),
-    );
-    const urlSetting = new Setting(card)
-      .setName(t('settings.profile.url'))
-      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.url.anthropic') : t('settings.profile.url.openai'))
-      .addText((text) =>
-        text.setValue(profile.baseUrl).onChange(async (value) => {
-          profile.baseUrl = value.trim();
-          // Typed on this device: requests may go there.
-          this.services.endpoints.approve(profile);
-          urlSetting.descEl.toggleClass('mod-warning', isInsecureRemote(profile.baseUrl));
-          this.services.runner.resetContextWindows();
-          await save();
-        }),
-      );
-    if (isInsecureRemote(profile.baseUrl)) {
-      urlSetting.descEl.addClass('mod-warning');
-      urlSetting.setDesc(t('settings.profile.url.insecure'));
-    }
-    new Setting(card)
-      .setName(t('settings.profile.model'))
-      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.model.anthropic') : t('settings.profile.model.openai'))
-      .addText((text) =>
-        text.setValue(profile.model).onChange(async (value) => {
-          profile.model = value.trim();
-          await save();
-        }),
-      );
-    new Setting(card)
-      .setName(t('settings.profile.key'))
-      .setDesc(t('settings.profile.key.description'))
-      .addComponent((el) =>
-        new SecretComponent(this.app, el).setValue(profile.apiKeySecret).onChange(async (value) => {
-          profile.apiKeySecret = value ?? '';
-          this.services.endpoints.approve(profile);
-          await save();
-        }),
-      );
-    new Setting(card).setName(t('settings.profile.maxTokens')).addText((text) =>
-      text.setValue(String(profile.maxTokens)).onChange(async (value) => {
-        const parsed = Number.parseInt(value, 10);
-        if (Number.isFinite(parsed) && parsed >= 256) {
-          profile.maxTokens = Math.min(parsed, 128000);
-          await save();
-        }
-      }),
-    );
-    const contextSetting = new Setting(card)
-      .setName(t('settings.profile.context'))
-      .setDesc(t('settings.profile.context.description'))
-      .addText((text) =>
-        text
-          .setPlaceholder(t('settings.profile.context.auto'))
-          .setValue(profile.contextWindow > 0 ? String(profile.contextWindow) : '')
-          .onChange(async (value) => {
-            const parsed = Number.parseInt(value.replace(/[.\s_,]/g, ''), 10);
-            profile.contextWindow = Number.isFinite(parsed) && parsed >= 512 ? parsed : 0;
-            this.services.runner.resetContextWindows();
-            await save();
-          }),
-      )
-      .addExtraButton((extra) =>
-        extra
-          .setIcon('scan-search')
-          .setTooltip(t('settings.profile.context.detect'))
-          .onClick(async () => {
-            if (!this.services.endpoints.isApproved(profile)) {
-              new Notice(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
-              return;
-            }
-            const detected = await detectContextWindow(createProvider(this.app, profile, false), profile, this.services.catalog);
-            const message = !detected
-              ? t('settings.profile.context.unknown')
-              : detected.source === 'models.dev'
-                ? t('settings.profile.context.detectedCatalog', { size: formatNumber(detected.size) })
-                : t('settings.profile.context.detected', { size: formatNumber(detected.size) });
-            new Notice(message);
-            contextSetting.setDesc(`${t('settings.profile.context.description')} ${message}`);
-          }),
-      );
-    new Setting(card)
-      .setName(t('settings.profile.prune'))
-      .setDesc(t('settings.profile.prune.description'))
-      .addToggle((toggle) =>
-        toggle.setValue(profile.pruneOldNotes).onChange(async (value) => {
-          profile.pruneOldNotes = value;
-          await save();
-        }),
-      );
-
-    new Setting(card)
-      .setName(t('settings.profile.effort'))
-      .setDesc(profile.kind === 'anthropic' ? t('settings.profile.effort.description') : t('settings.profile.effort.descriptionOpenai'))
-      .addDropdown((dropdown) => {
-        dropdown.addOption('default', t('settings.profile.effort.default'));
-        for (const level of effortLevels(profile.kind)) {
-          dropdown.addOption(level, t(EFFORT_KEYS[level]));
-        }
-        dropdown.setValue(effectiveEffort(profile.kind, profile.effort)).onChange(async (value) => {
-          profile.effort = value as EffortSetting;
-          await save();
-        });
-      });
-
-    if (profile.kind === 'openai-compatible') {
-      new Setting(card)
-        .setName(t('settings.profile.temperature'))
-        .setDesc(t('settings.profile.temperature.description'))
-        .addText((text) =>
-          text.setValue(profile.temperature === null ? '' : String(profile.temperature)).onChange(async (value) => {
-            const trimmed = value.trim().replace(',', '.');
-            const parsed = Number.parseFloat(trimmed);
-            profile.temperature = trimmed === '' || !Number.isFinite(parsed) ? null : Math.min(2, Math.max(0, parsed));
-            await save();
-          }),
-        );
-      new Setting(card)
-        .setName(t('settings.profile.tools'))
-        .setDesc(t('settings.profile.tools.description'))
-        .addDropdown((dropdown) =>
-          dropdown
-            .addOptions({ native: t('settings.profile.tools.native'), json: t('settings.profile.tools.json') })
-            .setValue(profile.toolMode)
-            .onChange(async (value) => {
-              profile.toolMode = value as ToolMode;
-              await save();
-            }),
-        );
-    } else {
-      new Setting(card)
-        .setName(t('settings.profile.fallback'))
-        .setDesc(t('settings.profile.fallback.description'))
-        .addToggle((toggle) =>
-          toggle.setValue(profile.refusalFallback).onChange(async (value) => {
-            profile.refusalFallback = value;
-            await save();
-          }),
-        );
-      new Setting(card)
-        .setName(t('settings.profile.nativeWeb'))
-        .setDesc(t('settings.profile.nativeWeb.description'))
-        .addToggle((toggle) =>
-          toggle.setValue(profile.nativeWebSearch).onChange(async (value) => {
-            profile.nativeWebSearch = value;
-            await save();
-          }),
-        );
-    }
-
-    const actions = new Setting(card);
-    if (!isDefault) {
-      actions.addButton((buttonComponent) =>
-        buttonComponent.setButtonText(t('settings.profile.makeDefault')).onClick(async () => {
-          settings.defaultProfileId = profile.id;
-          await save();
-          this.display();
-        }),
-      );
-    }
-    actions.addButton((buttonComponent) =>
-      buttonComponent.setButtonText(t('settings.profile.test')).onClick(async () => {
-        if (!this.services.endpoints.isApproved(profile)) {
-          new Notice(t('provider.unapproved', { name: profile.name, url: profile.baseUrl }));
-          return;
-        }
-        buttonComponent.setDisabled(true);
-        try {
-          const provider = createProvider(this.app, profile, false);
-          const result = await provider.complete({
-            system: 'You are a connection test. Reply with the single word OK.',
-            history: [{ id: 'test', createdAt: Date.now(), role: 'user', text: 'Connection test', context: '', embeddedPaths: [] }],
-            tools: [],
-            epoch: 0,
-            handles: {},
-          });
-          new Notice(t('settings.profile.test.ok', { name: profile.name, reply: result.text.slice(0, 60) || t('settings.profile.test.empty') }));
-        } catch (error) {
-          new Notice(error instanceof Error ? error.message : t('settings.profile.test.failed'), 8000);
-        } finally {
-          buttonComponent.setDisabled(false);
-        }
-      }),
-    );
-    if (settings.profiles.length > 1) {
-      actions.addButton((buttonComponent) =>
-        warningButton(buttonComponent)
-          .setButtonText(t('settings.profile.delete'))
-          .onClick(async () => {
-            settings.profiles = settings.profiles.filter((p) => p.id !== profile.id);
-            if (settings.defaultProfileId === profile.id) {
-              settings.defaultProfileId = settings.profiles[0].id;
-            }
-            await save();
-            this.display();
-          }),
-      );
-    }
   }
 }
