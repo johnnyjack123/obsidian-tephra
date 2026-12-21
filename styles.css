@@ -361,8 +361,6 @@ body.is-mobile {
 .tephra-mark--suggestion-old {
   background: var(--tephra-delete-bg);
   text-decoration: line-through;
-  text-decoration-color: var(--tephra-delete-line);
-  text-decoration-thickness: var(--tephra-mark-line);
 }
 
 .tephra-mark--change {
@@ -643,7 +641,6 @@ body.is-mobile .tephra-inline-marker {
 .tephra-card__body--delete {
   background: var(--tephra-delete-bg);
   text-decoration: line-through;
-  text-decoration-color: var(--tephra-delete-line);
 }
 
 .tephra-card__actions {
