@@ -2,6 +2,7 @@ import { Events, Notice, type EventRef } from 'obsidian';
 import { createAnchor, locateStrict, mapRangeThroughHunks, resolveAnchor } from '../core/anchor';
 import { pluginCodeChanged } from '../core/codeBlocks';
 import type { PlannedHunk } from '../core/editValidator';
+import { sameTableText } from '../core/realign';
 import { newId, nextLabel } from '../core/session';
 import type { RenderItem } from '../editor/state';
 import { t } from '../i18n';
@@ -239,6 +240,11 @@ export class AnnotationService extends Events {
           item.text = annotation.text;
           break;
         case 'suggestion': {
+          if (sameTableText(current, annotation.oldText)) {
+            // Obsidian padded the table's columns; the suggestion now replaces the padded row.
+            annotation.oldText = current;
+            dirty.add(session);
+          }
           item.text = annotation.newText;
           item.secondary = annotation.oldText;
           item.note = annotation.reason;
@@ -252,6 +258,10 @@ export class AnnotationService extends Events {
           break;
         }
         case 'change':
+          if (sameTableText(current, annotation.newText)) {
+            annotation.newText = current;
+            dirty.add(session);
+          }
           item.text = annotation.oldText;
           item.secondary = annotation.newText;
           item.note = annotation.reason;
@@ -287,6 +297,10 @@ export class AnnotationService extends Events {
       }
       const { annotation } = owned;
       if (annotation.anchor.start === position.from && annotation.anchor.end === position.to && doc.slice(position.from, position.to) === annotation.anchor.exact) {
+        continue;
+      }
+      // A passage whose text is gone keeps its last anchor: an empty one could never be found again.
+      if (position.from === position.to && annotation.anchor.exact.length > 0) {
         continue;
       }
       annotation.anchor = createAnchor(doc, position.from, position.to);

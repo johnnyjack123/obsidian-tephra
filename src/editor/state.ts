@@ -1,4 +1,5 @@
-import { Annotation, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension } from '@codemirror/state';
+import { Annotation, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { realignPassage } from '../core/realign';
 import type { AnnotationKind } from '../types';
 
 /** Marks transactions that the plugin itself dispatched for an agent edit. */
@@ -130,9 +131,10 @@ export const annotationLayerField = StateField.define<AnnotationLayerState>({
       const replacedAll = isWholeDocReplacement(tr.startState.doc.length, tr.changes);
       next = {
         ...next,
-        items: next.items.map((item) => mapItem(item, tr.changes)),
+        items: next.items.map((item) => mapItem(item, tr)),
         flash: next.flash ? { from: tr.changes.mapPos(next.flash.from, 1), to: tr.changes.mapPos(next.flash.to, -1) } : null,
         needsReanchor: next.needsReanchor || replacedAll,
+        previewing: endTouchedPreviews(next, tr),
       };
     }
     for (const effect of tr.effects) {
@@ -265,14 +267,59 @@ export function itemAtCursor(state: EditorState): string | null {
   return best?.id ?? null;
 }
 
-function mapItem(item: RenderItem, changes: ChangeDesc): RenderItem {
+function mapItem(item: RenderItem, tr: Transaction): RenderItem {
+  const changes = tr.changes;
   // Insertions at the edges stay outside the annotated range.
   const from = changes.mapPos(item.from, 1);
   const to = Math.max(from, changes.mapPos(item.to, -1));
   if (from === item.from && to === item.to) {
     return item;
   }
+  if (item.to > item.from && to === from) {
+    // The whole passage was replaced; find it again if the replacement only reformats it.
+    const moved = followCovered(item, tr);
+    if (moved) {
+      return { ...item, ...moved };
+    }
+  }
   return { ...item, from, to };
+}
+
+/**
+ * Follows a passage through a change that replaced all of it, such as
+ * Obsidian padding a table: if the replacement only reformats the text, the
+ * passage is found in it again instead of shrinking to nothing.
+ */
+function followCovered(item: RenderItem, tr: Transaction): { from: number; to: number } | null {
+  let found: { from: number; to: number } | null = null;
+  tr.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
+    if (found || fromA > item.from || toA < item.to) {
+      return;
+    }
+    const before = tr.startState.doc.sliceString(fromA, toA);
+    const range = realignPassage(before, inserted.toString(), item.from - fromA, item.to - fromA);
+    if (range && range.to > range.from) {
+      found = { from: fromB + range.from, to: fromB + range.to };
+    }
+  });
+  return found;
+}
+
+/**
+ * Ends the preview of suggestions whose text the user edits: the edit lands
+ * in the note's text, which the preview hides.
+ */
+function endTouchedPreviews(layer: AnnotationLayerState, tr: Transaction): ReadonlySet<string> {
+  if (layer.previewing.size === 0 || tr.annotation(agentEditAnnotation)) {
+    return layer.previewing;
+  }
+  const kept = new Set(layer.previewing);
+  for (const item of layer.items) {
+    if (kept.has(item.id) && tr.changes.touchesRange(item.from, item.to) !== false) {
+      kept.delete(item.id);
+    }
+  }
+  return kept.size === layer.previewing.size ? layer.previewing : kept;
 }
 
 function isWholeDocReplacement(oldLength: number, changes: ChangeDesc): boolean {

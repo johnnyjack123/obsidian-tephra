@@ -1,6 +1,7 @@
-import type { EditorState, Extension, Range } from '@codemirror/state';
+import { Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
 import { t } from '../i18n';
+import { NoteBlocks, previewMarkdown } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
 import { CardWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
 
@@ -8,27 +9,68 @@ function mark(cls: string, item: RenderItem, active: boolean): Decoration {
   return Decoration.mark({ class: active ? `${cls} is-active` : cls, attributes: { 'data-tephra-id': item.id } });
 }
 
+interface BlockPreview {
+  from: number;
+  to: number;
+  items: RenderItem[];
+}
+
 /**
- * Shows a suggestion as if it were applied. Only decorations change: the
- * note keeps its text until the suggestion is accepted. Whole lines get the
- * rendered Markdown, text inside a line is shown as it would read.
+ * Shows the previewed suggestions as if they were applied. Only decorations
+ * change: the note keeps its text until a suggestion is accepted. Text
+ * inside a line of plain text is replaced in place; everything else is
+ * shown as the rendered lines it would become, widened to the whole table,
+ * quote or fenced block, and merged where previews meet.
+ *
+ * @returns The block previews, so cards can be placed below them.
  */
-function pushPreview(ranges: Array<Range<Decoration>>, state: EditorState, layerState: AnnotationLayerState, item: RenderItem, from: number, to: number, actions: EditorActions): void {
+function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, layerState: AnnotationLayerState, blocks: NoteBlocks, actions: EditorActions): BlockPreview[] {
   const agentName = layerState.options.agentName;
   const path = layerState.path ?? '';
-  const fromLine = state.doc.lineAt(from);
-  const toLine = state.doc.lineAt(to);
-  if (to > from && from === fromLine.from && to === toLine.to) {
-    ranges.push(Decoration.replace({ widget: new PreviewBlockWidget(item, agentName, path, actions), block: true }).range(from, to));
-  } else if (to > from) {
-    ranges.push(Decoration.replace({ widget: new PreviewTextWidget(item, agentName) }).range(from, to));
-  } else if (item.text.includes('\n') && (from === fromLine.from || from === fromLine.to)) {
-    // New lines at a line boundary: shown as a block before or after that line.
-    const side = from === fromLine.to ? 1 : -1;
-    ranges.push(Decoration.widget({ widget: new PreviewBlockWidget(item, agentName, path, actions), block: true, side }).range(from));
-  } else {
-    ranges.push(Decoration.widget({ widget: new PreviewTextWidget(item, agentName), side: 1 }).range(from));
+  const docLength = state.doc.length;
+  const inline: Array<{ item: RenderItem; from: number; to: number }> = [];
+  const groups: BlockPreview[] = [];
+  for (const item of layerState.items) {
+    if (!isPreviewing(layerState, item)) {
+      continue;
+    }
+    const from = Math.min(item.from, docLength);
+    const to = Math.min(Math.max(item.to, from), docLength);
+    const region = blocks.previewRegion(from, to, item.text);
+    if (region.kind === 'inline') {
+      inline.push({ item, from, to });
+      continue;
+    }
+    let group: BlockPreview = { from: region.from, to: region.to, items: [item] };
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const other = groups[i];
+      if (other.from <= group.to && other.to >= group.from) {
+        group = { from: Math.min(other.from, group.from), to: Math.max(other.to, group.to), items: [...other.items, ...group.items] };
+        groups.splice(i, 1);
+      }
+    }
+    groups.push(group);
   }
+  for (const { item, from, to } of inline) {
+    const group = groups.find((candidate) => candidate.from <= from && candidate.to >= to);
+    if (group) {
+      group.items.push(item);
+    } else if (to > from) {
+      ranges.push(Decoration.replace({ widget: new PreviewTextWidget(item, agentName) }).range(from, to));
+    } else {
+      ranges.push(Decoration.widget({ widget: new PreviewTextWidget(item, agentName), side: 1 }).range(from));
+    }
+  }
+  for (const group of groups) {
+    const replacements = group.items.map((item) => ({ from: Math.min(item.from, docLength), to: Math.min(Math.max(item.to, item.from), docLength), text: item.text }));
+    const widget = new PreviewBlockWidget(group.items[0], agentName, path, previewMarkdown(state.doc, group.from, group.to, replacements), actions);
+    if (group.to > group.from) {
+      ranges.push(Decoration.replace({ widget, block: true }).range(group.from, group.to));
+    } else {
+      ranges.push(Decoration.widget({ widget, block: true, side: 1 }).range(group.from));
+    }
+  }
+  return groups;
 }
 
 /**
@@ -46,24 +88,33 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
   const docLength = state.doc.length;
   const active = activeItemId(state);
   const ranges: Array<Range<Decoration>> = [];
+  const blocks = new NoteBlocks(state.doc);
+  const previews = pushPreviews(ranges, state, layerState, blocks, actions);
 
-  const pushCard = (item: RenderItem, lineEnd: number): void => {
-    if (layerState.layout === 'inline' && isExpanded(layerState, item)) {
-      ranges.push(Decoration.widget({ widget: new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item)), side: 2, block: true }).range(lineEnd));
+  const pushCard = (item: RenderItem, to: number): void => {
+    if (layerState.layout !== 'inline' || !isExpanded(layerState, item)) {
+      return;
     }
+    // Below the whole table, callout or preview: inside it the card would be hidden.
+    let at = blocks.blockEnd(to);
+    for (const preview of previews) {
+      if (preview.from <= to && preview.to >= to) {
+        at = Math.max(at, preview.to);
+      }
+    }
+    ranges.push(Decoration.widget({ widget: new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item)), side: 2, block: true }).range(at));
   };
 
   for (const item of layerState.items) {
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
-    const lineEnd = state.doc.lineAt(to).to;
     const isActive = item.id === active;
     switch (item.kind) {
       case 'comment':
         if (to > from) {
           ranges.push(mark('tephra-mark tephra-mark--comment', item, isActive).range(from, to));
         }
-        pushCard(item, lineEnd);
+        pushCard(item, to);
         break;
       case 'ping':
         if (to > from) {
@@ -72,9 +123,8 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         ranges.push(Decoration.widget({ widget: new PingWidget(item, options.agentName, actions), side: -1 }).range(from));
         break;
       case 'suggestion':
-        if (isPreviewing(layerState, item)) {
-          pushPreview(ranges, state, layerState, item, from, to, actions);
-        } else {
+        // Previews were drawn above.
+        if (!isPreviewing(layerState, item)) {
           if (to > from) {
             ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(from, to));
           }
@@ -82,7 +132,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
             ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive), side: 1 }).range(to));
           }
         }
-        pushCard(item, lineEnd);
+        pushCard(item, to);
         break;
       case 'change':
         if (!options.showChanges) {
@@ -91,7 +141,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         if (to > from) {
           ranges.push(mark('tephra-mark tephra-mark--change', item, isActive).range(from, to));
         }
-        pushCard(item, lineEnd);
+        pushCard(item, to);
         break;
       case 'cursor':
         if (to > from && !item.idle) {
@@ -121,13 +171,15 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
 
 /**
  * Provides the decorations (marks, inline widgets and block cards) for all
- * annotation items. Computed from state so block widgets are allowed.
+ * annotation items. Computed from state so block widgets are allowed, and
+ * with the highest precedence so a preview covers the table or callout
+ * Obsidian draws in the same place.
  *
  * @param actions - Callbacks for the widgets' buttons.
  * @returns The CodeMirror extension.
  */
 export function annotationDecorations(actions: EditorActions): Extension {
-  return EditorView.decorations.compute([annotationLayerField, 'selection'], (state) => buildDecorations(state, actions));
+  return Prec.highest(EditorView.decorations.compute([annotationLayerField, 'selection'], (state) => buildDecorations(state, actions)));
 }
 
 class AgentCaretMarker implements LayerMarker {

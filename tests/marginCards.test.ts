@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Text } from '@codemirror/state';
+import { realignPassage, sameTableText } from '../src/core/realign';
 import { buildDecorations } from '../src/editor/decorations';
 import { chooseLayout, stackEntries, type LayoutInput } from '../src/editor/marginLayout';
+import { NoteBlocks, previewMarkdown } from '../src/editor/previewRegion';
 import {
   activeItemId,
+  agentEditAnnotation,
   annotationLayerField,
   isExpanded,
   isPreviewing,
@@ -231,14 +234,131 @@ test('a preview of whole lines is a block with the rendered text', () => {
   assert.equal(preview.block, true);
 });
 
-test('new lines added at the end of a note are previewed as a block after the last line', () => {
+test('new lines added at the end of a note are previewed together with the last line', () => {
   const doc = 'Erste Zeile';
   const suggestion = item({ id: 's1', kind: 'suggestion', from: doc.length, to: doc.length, text: '\n\nNeuer Absatz', secondary: '' });
   let state = stateWith(doc, [suggestion]);
   state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
   const preview = decorationsOf(state).find((d) => d.widget instanceof PreviewBlockWidget);
   assert.ok(preview);
-  assert.equal(preview.from, doc.length);
+  assert.equal(preview.from, 0);
+  assert.equal(preview.to, doc.length);
+  assert.equal((preview.widget as PreviewBlockWidget).markdown, 'Erste Zeile\n\nNeuer Absatz');
+});
+
+// ---------------------------------------------------------------------------
+// Blocks Obsidian draws itself (tables, callouts, code)
+// ---------------------------------------------------------------------------
+
+const TABLE_NOTE = ['## Arten', '', '| Art | Ziel |', '| --- | --- |', '| deskriptiv | beschreiben |', '| narrativ | erzählen |', '', '> [!tip] Hinweis', '> Ein Satz im Callout.', '', 'Ende'].join('\n');
+
+test('a suggestion in a table is previewed as the whole table with the change applied', () => {
+  const from = TABLE_NOTE.indexOf('| Art | Ziel |');
+  const to = from + '| Art | Ziel |'.length;
+  const suggestion = item({ id: 's1', kind: 'suggestion', from, to, text: '| Art | Ziel / Zweck |', secondary: '| Art | Ziel |' });
+  let state = stateWith(TABLE_NOTE, [suggestion]);
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  const preview = decorationsOf(state).find((d) => d.widget instanceof PreviewBlockWidget);
+  assert.ok(preview);
+  assert.equal(preview.from, from, 'starts at the table');
+  assert.equal(preview.to, TABLE_NOTE.indexOf('\n\n> [!tip]'), 'ends with the table');
+  assert.equal((preview.widget as PreviewBlockWidget).markdown, '| Art | Ziel / Zweck |\n| --- | --- |\n| deskriptiv | beschreiben |\n| narrativ | erzählen |');
+});
+
+test('two previews in the same table are shown together', () => {
+  const first = TABLE_NOTE.indexOf('deskriptiv');
+  const second = TABLE_NOTE.indexOf('erzählen');
+  const items = [
+    item({ id: 's1', kind: 'suggestion', from: first, to: first + 'deskriptiv'.length, text: 'beschreibend', secondary: 'deskriptiv' }),
+    item({ id: 's2', kind: 'suggestion', from: second, to: second + 'erzählen'.length, text: 'berichten', secondary: 'erzählen' }),
+  ];
+  let state = stateWith(TABLE_NOTE, items);
+  state = state.update({ effects: [togglePreviewEffect.of('s1'), togglePreviewEffect.of('s2')] }).state;
+  const previews = decorationsOf(state).filter((d) => d.widget instanceof PreviewBlockWidget || d.widget instanceof PreviewTextWidget);
+  assert.equal(previews.length, 1);
+  const markdown = (previews[0].widget as PreviewBlockWidget).markdown;
+  assert.ok(markdown.includes('| beschreibend | beschreiben |') && markdown.includes('| narrativ | berichten |'));
+});
+
+test('a suggestion inside a callout is previewed as the whole callout', () => {
+  const from = TABLE_NOTE.indexOf('Ein Satz');
+  const suggestion = item({ id: 's1', kind: 'suggestion', from, to: from + 'Ein Satz'.length, text: 'Ein besserer Satz', secondary: 'Ein Satz' });
+  let state = stateWith(TABLE_NOTE, [suggestion]);
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  const preview = decorationsOf(state).find((d) => d.widget instanceof PreviewBlockWidget);
+  assert.ok(preview);
+  assert.equal((preview.widget as PreviewBlockWidget).markdown, '> [!tip] Hinweis\n> Ein besserer Satz im Callout.');
+});
+
+test('without a margin column the card of a table passage opens below the table', () => {
+  const from = TABLE_NOTE.indexOf('deskriptiv');
+  const comment = item({ id: 'c1', kind: 'comment', from, to: from + 'deskriptiv'.length, text: 'Hinweis' });
+  let state = stateWith(TABLE_NOTE, [comment], 'inline');
+  state = state.update({ effects: toggleExpandedEffect.of('c1') }).state;
+  const card = decorationsOf(state).find((d) => d.widget instanceof CardWidget);
+  assert.ok(card);
+  assert.equal(card.from, TABLE_NOTE.indexOf('\n\n> [!tip]'), 'inside the table Obsidian draws, the card would be hidden');
+});
+
+test('preview regions: in place inside plain text, rendered for markup, lines and blocks', () => {
+  const doc = Text.of(['Ein Satz mit Wort.', '', '```js', 'const a = 1;', '', 'const b = 2;', '```', '', '  - eingerückt']);
+  const blocks = new NoteBlocks(doc);
+  const at = (needle: string): number => doc.toString().indexOf(needle);
+  assert.deepEqual(blocks.previewRegion(at('Wort'), at('Wort') + 4, 'Begriff'), { kind: 'inline', from: at('Wort'), to: at('Wort') + 4 });
+  assert.equal(blocks.previewRegion(at('Wort'), at('Wort') + 4, '**Begriff**').kind, 'block', 'markup is shown rendered');
+  const code = blocks.previewRegion(at('b = 2'), at('b = 2') + 5, 'b = 3');
+  assert.deepEqual(code, { kind: 'block', from: at('```js'), to: at('```\n\n  -') + 3 }, 'the whole fenced block, blank line inside included');
+  const nested = blocks.previewRegion(at('eingerückt'), at('eingerückt') + 10, 'neu\n  - zwei');
+  assert.equal(nested.kind, 'block');
+  assert.equal(previewMarkdown(doc, nested.from, nested.to, [{ from: at('eingerückt'), to: at('eingerückt') + 10, text: 'neu\n  - zwei' }]), '- neu\n- zwei', 'shared indentation removed');
+  assert.equal(blocks.inTable(at('Wort')), false);
+});
+
+test('a passage keeps its text when Obsidian pads the table around it', () => {
+  const doc = '| Art | Ziel |\n| --- | --- |\n| deskriptiv | „ist“ |';
+  const padded = '| Art        | Ziel  |\n| ---------- | ----- |\n| deskriptiv | „ist“ |';
+  const header = item({ id: 's1', kind: 'suggestion', from: 0, to: '| Art | Ziel |'.length, text: '| Art | Zweck |', secondary: '| Art | Ziel |' });
+  const word = item({ id: 'c1', kind: 'comment', from: doc.indexOf('ist'), to: doc.indexOf('ist') + 3, text: 'zu schwach' });
+  let state = stateWith(doc, [header, word]);
+  // Obsidian replaces the whole table in one change.
+  state = state.update({ changes: { from: 0, to: doc.length, insert: padded } }).state;
+  const items = state.field(annotationLayerField).items;
+  const moved = (id: string): string => {
+    const found = items.find((candidate) => candidate.id === id);
+    assert.ok(found);
+    return padded.slice(found.from, found.to);
+  };
+  assert.equal(moved('s1'), '| Art        | Ziel  |');
+  assert.equal(moved('c1'), 'ist');
+});
+
+test('a passage whose text is really replaced still shrinks, so it is not drawn at a wrong place', () => {
+  const doc = 'alter Text hier';
+  const comment = item({ id: 'c1', kind: 'comment', from: 6, to: 10, text: 'Hinweis' });
+  let state = stateWith(doc, [comment]);
+  state = state.update({ changes: { from: 0, to: doc.length, insert: 'ganz anderer Inhalt' } }).state;
+  const moved = state.field(annotationLayerField).items[0];
+  assert.equal(moved.from, moved.to);
+});
+
+test('typing in a previewed passage ends its preview; agent edits do not', () => {
+  const doc = 'Der alte Satz.';
+  const suggestion = item({ id: 's1', kind: 'suggestion', from: 4, to: 8, text: 'neue', secondary: 'alte' });
+  let state = stateWith(doc, [suggestion]);
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  state = state.update({ changes: { from: 0, insert: 'X' }, annotations: agentEditAnnotation.of(true) }).state;
+  assert.equal(state.field(annotationLayerField).previewing.size, 1, 'an edit elsewhere keeps it');
+  state = state.update({ changes: { from: 7, insert: 'y' } }).state;
+  assert.equal(state.field(annotationLayerField).previewing.size, 0, 'the user sees the text they edit');
+});
+
+test('table rows that differ only in padding count as the same text', () => {
+  assert.equal(sameTableText('| Art | Ziel |', '| Art          | Ziel        |'), true);
+  assert.equal(sameTableText('| --- | --- |', '| ------------ | ----------- |'), true);
+  assert.equal(sameTableText('| Art | Ziel |', '| Art | Zweck |'), false);
+  assert.equal(sameTableText('kein  Tisch', 'kein Tisch'), false, 'only table rows');
+  assert.deepEqual(realignPassage('| a | b |', '| a   | b   |', 4, 5), { from: 6, to: 7 });
+  assert.equal(realignPassage('| a | b |', '| a | c |', 0, 3), null);
 });
 
 test('an outdated suggestion is not previewed even if the preview was on', () => {

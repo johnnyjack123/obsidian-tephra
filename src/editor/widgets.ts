@@ -1,7 +1,8 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
 import { setIcon, type Component } from 'obsidian';
 import { shorten } from '../core/text';
-import { annotationLayerField, toggleExpandedEffect, togglePreviewEffect, type CardLayout, type RenderItem } from './state';
+import { NoteBlocks } from './previewRegion';
+import { annotationLayerField, isPreviewing, toggleExpandedEffect, togglePreviewEffect, type CardLayout, type RenderItem } from './state';
 import { t } from '../i18n';
 import { windowOf } from '../ui/dom';
 
@@ -165,6 +166,51 @@ function suggestionActions(parent: HTMLElement, view: EditorView, item: RenderIt
   iconButton(parent, 'x', t('widget.reject'), 'reject', () => actions.rejectSuggestion(item.id));
 }
 
+const PREVIEW_BUTTON = 'tephra-card__preview';
+
+/**
+ * Updates the preview button of a suggestion card in place, so the card
+ * keeps its place in the margin column while the preview is switched.
+ *
+ * @param card - A suggestion card.
+ * @param previewing - Whether the suggestion is shown as if applied.
+ */
+export function syncPreviewButton(card: HTMLElement, previewing: boolean): void {
+  const button = card.querySelector<HTMLElement>(`.${PREVIEW_BUTTON}`);
+  if (!button || button.getAttribute('aria-pressed') === String(previewing)) {
+    return;
+  }
+  setIcon(button, previewing ? 'eye-off' : 'eye');
+  button.setAttr('aria-label', previewing ? t('widget.previewEnd') : t('widget.preview'));
+  button.setAttr('aria-pressed', String(previewing));
+  button.toggleClass('is-active', previewing);
+}
+
+/**
+ * Switches the preview of a suggestion. A cursor inside the text the preview
+ * hides moves behind it first, so typing never lands in hidden text.
+ */
+function togglePreview(view: EditorView, id: string): void {
+  const layer = view.state.field(annotationLayerField);
+  const item = layer.items.find((candidate) => candidate.id === id);
+  if (!item) {
+    return;
+  }
+  const head = view.state.selection.main.head;
+  let selection: { anchor: number } | undefined;
+  if (!isPreviewing(layer, item)) {
+    const docLength = view.state.doc.length;
+    const from = Math.min(item.from, docLength);
+    const to = Math.min(Math.max(item.to, from), docLength);
+    const region = new NoteBlocks(view.state.doc).previewRegion(from, to, item.text);
+    const hidden = region.kind === 'inline' ? { from, to } : region;
+    if (head > hidden.from && head < hidden.to) {
+      selection = { anchor: hidden.to };
+    }
+  }
+  view.dispatch({ effects: togglePreviewEffect.of(id), selection });
+}
+
 /**
  * Suggestion card with the agent's reason (or a short description without
  * one), the preview toggle and accept and reject buttons.
@@ -173,11 +219,9 @@ function buildSuggestionCard(view: EditorView, item: RenderItem, agentName: stri
   const card = createDiv({ cls: `tephra-card tephra-card--suggestion${item.outdated ? ' is-outdated' : ''}`, attr: { role: 'group', 'aria-label': t('widget.suggestion', { label: item.label }) } });
   const header = cardHeader(card, 'git-pull-request-draft', t('widget.cardSuggestion', { agent: agentName }), item.label);
   if (!item.outdated) {
-    const preview = headerButton(header, options.previewing ? 'eye-off' : 'eye', options.previewing ? t('widget.previewEnd') : t('widget.preview'), () =>
-      view.dispatch({ effects: togglePreviewEffect.of(item.id) }),
-    );
-    preview.setAttr('aria-pressed', String(options.previewing));
-    preview.toggleClass('is-active', options.previewing);
+    const preview = headerButton(header, 'eye', t('widget.preview'), () => togglePreview(view, item.id));
+    preview.addClass(PREVIEW_BUTTON);
+    syncPreviewButton(card, options.previewing);
   }
   if (options.placement === 'inline') {
     headerButton(header, 'chevron-up', t('widget.collapse'), () => toggle(view, item.id), true);
@@ -350,14 +394,32 @@ export class PreviewTextWidget extends ItemWidget {
 
 const renderedPreviews = new WeakMap<HTMLElement, Component>();
 
-/** A suggestion that replaces or adds whole lines, shown as if it were applied, with its Markdown rendered. */
+/**
+ * Lines changed by one or more suggestions, shown as if they were applied,
+ * with their Markdown rendered: a whole table, callout or code block when
+ * the suggestion is inside one.
+ */
 export class PreviewBlockWidget extends ItemWidget {
-  constructor(item: RenderItem, agentName: string, private readonly sourcePath: string, private readonly actions: EditorActions) {
+  /**
+   * @param item - The (first) previewed suggestion.
+   * @param agentName - Name of the agent.
+   * @param sourcePath - Note that links resolve against.
+   * @param markdown - The lines as they would read.
+   * @param actions - Provides the Markdown renderer.
+   */
+  constructor(
+    item: RenderItem,
+    agentName: string,
+    private readonly sourcePath: string,
+    /** The lines as they would read once the suggestions are applied. */
+    readonly markdown: string,
+    private readonly actions: EditorActions,
+  ) {
     super(item, agentName);
   }
 
   protected extraEq(other: ItemWidget): boolean {
-    return other instanceof PreviewBlockWidget && other.sourcePath === this.sourcePath;
+    return other instanceof PreviewBlockWidget && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
   }
 
   ignoreEvent(event: Event): boolean {
@@ -365,12 +427,12 @@ export class PreviewBlockWidget extends ItemWidget {
   }
 
   toDOM(): HTMLElement {
-    if (this.item.text.trim().length === 0) {
+    if (this.markdown.trim().length === 0) {
       return createDiv({ cls: 'tephra-preview-block tephra-preview-block--removal', text: t('widget.previewRemoved'), attr: { 'data-tephra-id': this.item.id } });
     }
     const el = createDiv({ cls: 'tephra-preview-block', attr: { 'data-tephra-id': this.item.id, 'aria-label': t('widget.previewOf', { label: this.item.label }) } });
     const content = el.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' });
-    renderedPreviews.set(el, this.actions.renderMarkdown(this.item.text, content, this.sourcePath));
+    renderedPreviews.set(el, this.actions.renderMarkdown(this.markdown, content, this.sourcePath));
     // Links in the preview are not followed: the text is not in the note yet.
     el.addEventListener('click', (event) => {
       const target = event.target;

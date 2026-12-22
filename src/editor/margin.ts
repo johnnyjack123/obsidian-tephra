@@ -1,10 +1,11 @@
 import type { Extension } from '@codemirror/state';
-import { EditorView, ViewPlugin, type PluginValue, type ViewUpdate } from '@codemirror/view';
+import { BlockType, EditorView, ViewPlugin, type BlockInfo, type PluginValue, type ViewUpdate } from '@codemirror/view';
 import { Platform } from 'obsidian';
 import { windowOf } from '../ui/dom';
 import { chooseLayout, stackEntries } from './marginLayout';
+import { NoteBlocks } from './previewRegion';
 import { activeItemId, annotationLayerField, hasCard, isExpanded, isPreviewing, itemAtCursor, setActiveEffect, setLayoutEffect, type CardLayout, type RenderItem } from './state';
-import { buildCard, buildMarker, type EditorActions } from './widgets';
+import { buildCard, buildMarker, PreviewBlockWidget, syncPreviewButton, type EditorActions } from './widgets';
 
 /** Narrowest text column that still gets a margin column beside it, in pixels. */
 const MIN_TEXT_WIDTH = 440;
@@ -26,21 +27,35 @@ interface Measured {
   height: number;
   /** End of the passage, where the connector starts; `null` outside the drawn part of the note. */
   end: { x: number; y: number } | null;
+  /** The table, callout or diagram that hides the passage, if any. */
+  host: { top: number; height: number } | null;
 }
 
 interface Measurement {
   wanted: CardLayout;
   inset: number;
   entries: Measured[];
+  textLeft: number;
   textRight: number;
   marginLeft: number;
   markerLeft: number;
   gap: number;
 }
 
+/**
+ * Tells whether a line block is a widget another extension draws in place of
+ * the text (Obsidian's tables, callouts, diagrams and embeds), as opposed to
+ * text lines or a preview of this plugin.
+ */
+function isForeignBlock(block: BlockInfo): boolean {
+  return block.type === BlockType.WidgetRange && block.widget !== null && !(block.widget instanceof PreviewBlockWidget);
+}
+
 class MarginView implements PluginValue {
   private readonly column: HTMLElement;
   private readonly links: SVGSVGElement;
+  /** Frame around a block that hides the active passage. */
+  private readonly outline: HTMLElement;
   private readonly entries = new Map<string, Entry>();
   /** Right padding of the editor without the margin column; read while the column is off. */
   private inset = 0;
@@ -49,6 +64,7 @@ class MarginView implements PluginValue {
 
   constructor(private readonly view: EditorView, private readonly actions: EditorActions) {
     this.links = view.scrollDOM.createSvg('svg', { cls: 'tephra-margin-links', attr: { 'aria-hidden': 'true' } });
+    this.outline = view.scrollDOM.createDiv({ cls: 'tephra-margin-outline', attr: { 'aria-hidden': 'true' } });
     this.column = view.scrollDOM.createDiv({ cls: 'tephra-margin' });
     this.column.addEventListener('mouseover', (event) => this.pointAt(event.target));
     this.column.addEventListener('mouseleave', () => this.setActive(null));
@@ -79,6 +95,7 @@ class MarginView implements PluginValue {
     this.destroyed = true;
     this.column.remove();
     this.links.remove();
+    this.outline.remove();
     this.view.scrollDOM.style.removeProperty('--tephra-margin-inset');
   }
 
@@ -95,12 +112,21 @@ class MarginView implements PluginValue {
       wanted.add(item.id);
       const expanded = isExpanded(layer, item);
       const previewing = isPreviewing(layer, item);
-      const signature = JSON.stringify([layer.layout, layer.options.agentName, expanded, previewing, item.kind, item.label, item.text, item.secondary, item.note, item.outdated, item.revertible]);
+      // The preview button is updated in place, so switching the preview never rebuilds the card.
+      const signature = JSON.stringify([layer.layout, layer.options.agentName, expanded, item.kind, item.label, item.text, item.secondary, item.note, item.outdated, item.revertible]);
       let entry = this.entries.get(item.id);
       if (!entry || entry.signature !== signature) {
         const el = this.render(item, layer.layout, expanded, previewing);
         el.dataset.tephraId = item.id;
         if (entry) {
+          // The new card starts where the old one was instead of sliding in from the top.
+          for (const property of ['--tephra-margin-x', '--tephra-margin-y']) {
+            const value = entry.el.style.getPropertyValue(property);
+            if (value) {
+              el.style.setProperty(property, value);
+            }
+          }
+          el.addClass('is-settled');
           entry.el.replaceWith(el);
           entry.el = el;
           entry.signature = signature;
@@ -110,6 +136,7 @@ class MarginView implements PluginValue {
           this.column.appendChild(el);
         }
       }
+      syncPreviewButton(entry.el, previewing);
       entry.el.toggleClass('is-active', item.id === active);
       entry.el.toggleClass('is-previewing', previewing);
       if (layer.layout === 'margin' && !entry.link) {
@@ -162,6 +189,10 @@ class MarginView implements PluginValue {
     const gap = parseFloat(win.getComputedStyle(this.column).getPropertyValue('--tephra-margin-gap')) || 24;
     const marginWidth = parseFloat(win.getComputedStyle(this.column).getPropertyValue('--tephra-margin-width')) || 272;
 
+    const content = view.contentDOM.getBoundingClientRect();
+    const textLeft = toX(content.left);
+    const textRight = toX(content.right);
+    const documentTop = toY(view.documentTop);
     const entries: Measured[] = [];
     const docLength = view.state.doc.length;
     for (const item of layer.items) {
@@ -171,18 +202,24 @@ class MarginView implements PluginValue {
       }
       const from = Math.min(item.from, docLength);
       const to = Math.min(Math.max(item.to, from), docLength);
+      const height = entry.el.offsetHeight;
+      const block = view.lineBlockAt(from);
+      if (isForeignBlock(block)) {
+        // Inside a table, callout or diagram Obsidian draws itself: the passage is hidden, so the whole block stands for it.
+        const host = { top: documentTop + block.top, height: block.height };
+        const anchor = layer.layout === 'inline' ? host.top + (Math.min(host.height, view.defaultLineHeight) - height) / 2 : host.top;
+        entries.push({ id: item.id, anchor, height, end: { x: textRight, y: host.top + Math.min(LINK_OFFSET, host.height / 2) }, host });
+        continue;
+      }
       const start = view.coordsAtPos(from, 1);
-      const top = start ? toY(start.top) : toY(view.documentTop) + view.lineBlockAt(from).top / scaleY;
+      const top = start ? toY(start.top) : documentTop + block.top;
       const endCoords = view.coordsAtPos(to, -1) ?? view.coordsAtPos(to, 1);
       // A marker sits in the middle of the first line; a card starts at its top.
       const lineHeight = start ? (start.bottom - start.top) / scaleY : view.defaultLineHeight;
-      const height = entry.el.offsetHeight;
       const anchor = layer.layout === 'inline' ? top + (lineHeight - height) / 2 : top;
-      entries.push({ id: item.id, anchor, height, end: endCoords ? { x: toX(endCoords.right), y: toY(endCoords.bottom) } : null });
+      entries.push({ id: item.id, anchor, height, end: endCoords ? { x: toX(endCoords.right), y: toY(endCoords.bottom) } : null, host: null });
     }
 
-    const content = view.contentDOM.getBoundingClientRect();
-    const textRight = toX(content.right);
     const markerWidth = entries.length > 0 ? (this.entries.values().next().value?.el.offsetWidth ?? 0) : 0;
     const markerLeft = Math.min(textRight + MARKER_GAP * 2, scroller.clientWidth - markerWidth - MARKER_GAP);
     const marginLeft = scroller.clientWidth - this.inset - marginWidth;
@@ -197,7 +234,7 @@ class MarginView implements PluginValue {
       // Only a note's own editor gets the padding that makes room for the column.
       embedded: !view.dom.matches('.view-content > .markdown-source-view.mod-cm6 > .cm-editor'),
     });
-    return { wanted, inset: this.inset, entries, textRight, marginLeft, markerLeft, gap };
+    return { wanted, inset: this.inset, entries, textLeft, textRight, marginLeft, markerLeft, gap };
   }
 
   private write(measurement: Measurement): void {
@@ -210,6 +247,7 @@ class MarginView implements PluginValue {
     const margin = layer.layout === 'margin';
     const tops = stackEntries(measurement.entries, margin ? CARD_GAP : MARKER_GAP, margin ? itemAtCursor(this.view.state) : null);
     const active = activeItemId(this.view.state);
+    let outlined: Measured | null = null;
     for (const measured of measurement.entries) {
       const entry = this.entries.get(measured.id);
       const top = tops.get(measured.id);
@@ -221,8 +259,21 @@ class MarginView implements PluginValue {
         entry.el.style.setProperty('--tephra-margin-x', `${Math.round(measurement.markerLeft)}px`);
       }
       if (entry.link) {
-        entry.link.setAttr('d', linkPath(measured, top, measurement, measured.id === active));
+        // A CSS path, so the line moves along with its card instead of jumping ahead of it.
+        const path = linkPath(measured, top, measurement, measured.id === active);
+        entry.link.style.setProperty('--tephra-link', path ? `path("${path}")` : 'none');
       }
+      if (measured.id === active && measured.host) {
+        outlined = measured;
+      }
+    }
+    // The block that hides the active passage gets a frame, so it is clear what the card refers to.
+    this.outline.toggleClass('is-visible', outlined !== null);
+    if (outlined?.host) {
+      this.outline.style.setProperty('--tephra-outline-x', `${Math.round(measurement.textLeft)}px`);
+      this.outline.style.setProperty('--tephra-outline-y', `${Math.round(outlined.host.top)}px`);
+      this.outline.style.setProperty('--tephra-outline-w', `${Math.round(measurement.textRight - measurement.textLeft)}px`);
+      this.outline.style.setProperty('--tephra-outline-h', `${Math.round(outlined.host.height)}px`);
     }
   }
 
@@ -262,7 +313,13 @@ class MarginView implements PluginValue {
     if (!item) {
       return;
     }
-    this.view.dispatch({ selection: { anchor: Math.min(item.from, this.view.state.doc.length) } });
+    const pos = Math.min(item.from, this.view.state.doc.length);
+    if (new NoteBlocks(this.view.state.doc).inTable(pos)) {
+      // Obsidian reformats a table as soon as the cursor enters it, which would change the note.
+      this.view.dispatch({ effects: [EditorView.scrollIntoView(pos, { y: 'nearest', yMargin: 48 }), setActiveEffect.of(item.id)] });
+      return;
+    }
+    this.view.dispatch({ selection: { anchor: pos } });
     this.view.focus();
   }
 

@@ -1,0 +1,203 @@
+import type { Text } from '@codemirror/state';
+
+/** A suggestion's replacement, with offsets into the note. */
+export interface Replacement {
+  /** Start of the replaced text. */
+  from: number;
+  /** End of the replaced text. */
+  to: number;
+  /** The proposed text. */
+  text: string;
+}
+
+/** What the preview of a suggestion replaces and shows. */
+export type PreviewRegion =
+  /** Inside one line of plain text: the proposed text replaces the old text in place. */
+  | { kind: 'inline'; from: number; to: number }
+  /**
+   * Whole lines (`from` at a line start, `to` at a line end), shown as the
+   * rendered Markdown they would become. `from === to` is an empty line;
+   * the preview is then shown below it.
+   */
+  | { kind: 'block'; from: number; to: number };
+
+interface LineSpan {
+  start: number;
+  end: number;
+}
+
+/** Characters that render differently than they read, so a proposal containing them is shown rendered. */
+const INLINE_MARKUP = /[*_`$~<]|==|\[\[|\]\(/;
+
+/**
+ * The blocks of a note that Obsidian draws itself in live preview: tables,
+ * quotes and callouts, fenced code and math blocks. Marks inside them are
+ * hidden behind Obsidian's rendering, so previews and cards are placed
+ * around the whole block.
+ */
+export class NoteBlocks {
+  private fences: Map<number, LineSpan> | null = null;
+
+  /**
+   * @param doc - The note.
+   */
+  constructor(private readonly doc: Text) {}
+
+  /**
+   * Decides how the preview of a suggestion is drawn: in place inside a
+   * line of plain text, otherwise as the rendered lines around it, widened
+   * to the whole table, quote or fenced block it touches.
+   *
+   * @param from - Start of the text the suggestion replaces.
+   * @param to - End of that text.
+   * @param proposed - The proposed text.
+   * @returns The region to replace.
+   */
+  previewRegion(from: number, to: number, proposed: string): PreviewRegion {
+    const first = this.doc.lineAt(from);
+    const last = this.doc.lineAt(to);
+    const sameLine = first.number === last.number && !proposed.includes('\n');
+    const wholeLines = to > from && from === first.from && to === last.to;
+    const span = this.widen({ start: first.number, end: last.number });
+    if (sameLine && !wholeLines && !span.special && !INLINE_MARKUP.test(proposed)) {
+      return { kind: 'inline', from, to };
+    }
+    return { kind: 'block', from: this.doc.line(span.start).from, to: this.doc.line(span.end).to };
+  }
+
+  /**
+   * Returns the end of the line of a position, or of the whole table, quote
+   * or fenced block that line belongs to: where a card below the passage
+   * stays visible.
+   *
+   * @param pos - A position in the note.
+   * @returns Offset of the end of that line or block.
+   */
+  blockEnd(pos: number): number {
+    const line = this.doc.lineAt(pos);
+    return this.doc.line(this.widen({ start: line.number, end: line.number }).end).to;
+  }
+
+  /**
+   * Tells whether a position lies in a table, which Obsidian reformats as
+   * soon as the cursor enters it.
+   *
+   * @param pos - A position in the note.
+   * @returns `true` inside a table.
+   */
+  inTable(pos: number): boolean {
+    const line = this.doc.lineAt(pos);
+    return !this.fencedLines().has(line.number) && line.text.trimStart().startsWith('|');
+  }
+
+  /** Widens a span of lines until it no longer cuts through a special block. */
+  private widen(span: LineSpan): LineSpan & { special: boolean } {
+    let { start, end } = span;
+    let special = false;
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (let n = start; n <= end; n++) {
+        const block = this.blockOf(n);
+        if (block) {
+          special = true;
+          if (block.start < start || block.end > end) {
+            start = Math.min(start, block.start);
+            end = Math.max(end, block.end);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return { start, end, special };
+  }
+
+  /** The table, quote or fenced block a line belongs to, by line numbers. */
+  private blockOf(n: number): LineSpan | null {
+    const fences = this.fencedLines();
+    const fenced = fences.get(n);
+    if (fenced) {
+      return fenced;
+    }
+    const kindOf = (k: number): 'table' | 'quote' | null => {
+      const text = this.doc.line(k).text.trimStart();
+      return text.startsWith('|') ? 'table' : text.startsWith('>') ? 'quote' : null;
+    };
+    const kind = kindOf(n);
+    if (!kind) {
+      return null;
+    }
+    let start = n;
+    let end = n;
+    while (start > 1 && !fences.has(start - 1) && kindOf(start - 1) === kind) {
+      start--;
+    }
+    while (end < this.doc.lines && !fences.has(end + 1) && kindOf(end + 1) === kind) {
+      end++;
+    }
+    return { start, end };
+  }
+
+  /** Lines inside fenced code or math blocks, fences included, by line number. */
+  private fencedLines(): Map<number, LineSpan> {
+    if (this.fences) {
+      return this.fences;
+    }
+    const result = new Map<number, LineSpan>();
+    this.fences = result;
+    const text = this.doc.toString();
+    if (!text.includes('```') && !text.includes('~~~') && !text.includes('$$')) {
+      return result;
+    }
+    let open: { line: number; fence: string } | null = null;
+    for (let n = 1; n <= this.doc.lines; n++) {
+      const line = this.doc.line(n).text.trim();
+      if (!open) {
+        const match = /^(`{3,}|~{3,}|\$\$)/.exec(line);
+        // `$$x$$` on one line is a complete formula, not an opening fence.
+        if (match && !(match[1] === '$$' && line.length > 2 && line.endsWith('$$'))) {
+          open = { line: n, fence: match[1] };
+        }
+      } else if (line.startsWith(open.fence) && (open.fence === '$$' || /^[`~]+$/.test(line))) {
+        const span = { start: open.line, end: n };
+        for (let k = open.line; k <= n; k++) {
+          result.set(k, span);
+        }
+        open = null;
+      }
+    }
+    return result;
+  }
+}
+
+/**
+ * Builds the Markdown a block preview shows: the region's lines with every
+ * previewed suggestion inside it applied.
+ *
+ * @param doc - The note.
+ * @param from - Start of the region (a line start).
+ * @param to - End of the region (a line end).
+ * @param replacements - Suggestions inside the region, not overlapping.
+ * @returns The Markdown, with the indentation all its lines share removed so nested lines do not render as code.
+ */
+export function previewMarkdown(doc: Text, from: number, to: number, replacements: readonly Replacement[]): string {
+  let text = '';
+  let pos = from;
+  for (const replacement of [...replacements].sort((a, b) => a.from - b.from)) {
+    if (replacement.from < pos) {
+      continue;
+    }
+    text += doc.sliceString(pos, replacement.from) + replacement.text;
+    pos = replacement.to;
+  }
+  text += doc.sliceString(pos, Math.max(pos, to));
+  return dedent(text);
+}
+
+function dedent(text: string): string {
+  const lines = text.split('\n');
+  const indentOf = (line: string): number => /^[ \t]*/.exec(line)?.[0].length ?? 0;
+  const indents = lines.filter((line) => line.trim().length > 0).map(indentOf);
+  const shared = indents.length > 0 ? Math.min(...indents) : 0;
+  return shared === 0 ? text : lines.map((line) => line.slice(Math.min(shared, indentOf(line)))).join('\n');
+}

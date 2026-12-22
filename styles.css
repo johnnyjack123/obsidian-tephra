@@ -524,6 +524,8 @@ body.is-mobile {
 .tephra-preview-block {
   margin: var(--tephra-space-1) 0;
   padding: 0 var(--tephra-space-2);
+  /* The editor keeps line breaks visible; rendered Markdown must not, or every break becomes a blank line. */
+  white-space: normal;
   border-left: var(--tephra-mark-line) solid var(--tephra-insert-line);
   border-radius: var(--tephra-radius-s);
   background: var(--tephra-insert-bg);
@@ -709,9 +711,35 @@ body.is-mobile {
     border-color var(--tephra-duration-in) var(--tephra-ease);
 }
 
+/* A card rebuilt in place (e.g. expanded) neither fades in again nor moves. */
+.tephra-card--margin.is-settled {
+  animation: none;
+}
+
 .tephra-card--margin.is-active {
   border-color: var(--tephra-border-strong);
   box-shadow: var(--tephra-elevation);
+}
+
+/* Frame around a table, callout or diagram that hides the active passage */
+.tephra-margin-outline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--tephra-outline-w);
+  height: var(--tephra-outline-h);
+  border: var(--tephra-mark-line) solid var(--tephra-agent-line);
+  border-radius: var(--tephra-radius-m);
+  background: var(--tephra-agent-soft);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(var(--tephra-outline-x), var(--tephra-outline-y));
+  z-index: var(--tephra-z-margin);
+  transition: opacity var(--tephra-duration-in) var(--tephra-ease);
+}
+
+.tephra-margin-outline.is-visible {
+  opacity: 1;
 }
 
 .tephra-margin-links {
@@ -726,12 +754,16 @@ body.is-mobile {
 }
 
 .tephra-margin-link {
+  d: var(--tephra-link);
   fill: none;
   stroke: var(--tephra-agent-line);
   stroke-width: 1;
   stroke-dasharray: 2 3;
   opacity: var(--tephra-opacity-idle);
-  transition: opacity var(--tephra-duration-in) var(--tephra-ease);
+  /* Same timing as the cards, so a line stays attached to its moving card. */
+  transition:
+    d var(--tephra-duration-move) var(--tephra-ease),
+    opacity var(--tephra-duration-in) var(--tephra-ease);
 }
 
 .tephra-margin-link.is-active {
@@ -3175,6 +3207,7 @@ body.is-mobile .tephra-context__text {
   .tephra-margin-marker,
   .tephra-card--margin,
   .tephra-margin-link,
+  .tephra-margin-outline,
   .tephra-mark--comment,
   .tephra-mark--spotlight,
   .tephra-composer__card,
