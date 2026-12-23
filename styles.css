@@ -740,8 +740,9 @@ body.is-mobile {
 /* Frame around the table cells, callout or diagram that hide the active passage */
 .tephra-margin-outline {
   position: absolute;
-  top: 0;
-  left: 0;
+  /* Placed with top and left: CodeMirror moves every direct child of the scroller with a transform of its own. */
+  top: var(--tephra-outline-y, 0);
+  left: var(--tephra-outline-x, 0);
   width: var(--tephra-outline-w);
   height: var(--tephra-outline-h);
   border: var(--tephra-mark-line) solid var(--tephra-agent-line);
@@ -749,7 +750,6 @@ body.is-mobile {
   background: var(--tephra-agent-soft);
   opacity: 0;
   pointer-events: none;
-  transform: translate(var(--tephra-outline-x), var(--tephra-outline-y));
   z-index: var(--tephra-z-margin);
   transition: opacity var(--tephra-duration-in) var(--tephra-ease);
 }
