@@ -634,6 +634,16 @@ body.is-mobile {
   text-decoration: line-through;
 }
 
+/* A suggestion whose new text adds links, images, HTML or plugin code. */
+.tephra-card__warning {
+  margin-bottom: var(--tephra-space-1);
+  padding: var(--tephra-space-1) var(--tephra-space-2);
+  border-radius: var(--tephra-radius-s);
+  background: var(--tephra-warning-bg);
+  color: var(--tephra-text);
+  font-size: var(--tephra-font-xs);
+}
+
 .tephra-card__actions {
   display: flex;
   flex-wrap: wrap;

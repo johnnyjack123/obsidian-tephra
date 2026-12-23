@@ -1,5 +1,6 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
 import { setIcon, type Component } from 'obsidian';
+import { activeContentRisks } from '../core/editValidator';
 import { shorten } from '../core/text';
 import { NoteBlocks } from './previewRegion';
 import { annotationLayerField, isPreviewing, toggleExpandedEffect, togglePreviewEffect, type CardLayout, type RenderItem } from './state';
@@ -83,7 +84,7 @@ function badge(parent: HTMLElement, text: string, variant = 'agent'): HTMLElemen
 export interface CardOptions {
   /** `margin`: in the column beside the text; `inline`: below the line of its passage. */
   placement: CardLayout;
-  /** Comments: full text instead of the first lines. Changes: the previous text is shown. */
+  /** Comments: full text instead of the first lines. Changes: the previous text is shown. Suggestions: the new text is switched from its default (folded, or open when it adds active content). */
   expanded: boolean;
   /** Suggestions: shown in the note as if applied. */
   previewing: boolean;
@@ -219,8 +220,21 @@ function togglePreview(view: EditorView, id: string): void {
 }
 
 /**
+ * Tells whether a suggestion's new text adds content that acts on its own
+ * once accepted (web addresses, images, HTML, plugin code). Its card then
+ * shows the raw text right away: the rendered preview hides link targets.
+ *
+ * @param item - A suggestion.
+ * @returns `true` if the new text adds such content.
+ */
+export function addsActiveContent(item: RenderItem): boolean {
+  return item.kind === 'suggestion' && activeContentRisks(item.secondary, item.text).length > 0;
+}
+
+/**
  * Suggestion card with the agent's reason (or a short description without
- * one), the preview toggle and accept and reject buttons.
+ * one), the new text as written (folded in the margin column unless it adds
+ * active content), the preview toggle and accept and reject buttons.
  */
 function buildSuggestionCard(view: EditorView, item: RenderItem, agentName: string, actions: EditorActions, options: CardOptions): HTMLElement {
   const card = createDiv({ cls: `tephra-card tephra-card--suggestion${item.outdated ? ' is-outdated' : ''}`, attr: { role: 'group', 'aria-label': t('widget.suggestion', { label: item.label }) } });
@@ -230,11 +244,24 @@ function buildSuggestionCard(view: EditorView, item: RenderItem, agentName: stri
     preview.addClass(PREVIEW_BUTTON);
     syncPreviewButton(card, options.previewing);
   }
+  const active = addsActiveContent(item);
+  // Toggling folds a text that starts open and opens one that starts folded.
+  const showText = options.placement === 'inline' || options.expanded !== active;
   if (options.placement === 'inline') {
     headerButton(header, 'chevron-up', t('widget.collapse'), () => toggle(view, item.id), true);
+  } else {
+    headerButton(header, showText ? 'chevron-up' : 'chevron-down', showText ? t('widget.hideNewText') : t('widget.showNewText'), () => toggle(view, item.id), showText);
   }
   // The text itself shows what changes; the description helps only when the agent gave no reason.
   card.createDiv({ cls: item.note ? 'tephra-card__meta' : 'tephra-card__summary', text: item.note || suggestionSummary(item) });
+  if (active && !item.outdated) {
+    card.createDiv({ cls: 'tephra-card__warning', text: t('widget.activeContent') });
+  }
+  if (showText) {
+    // The raw text, link targets and hidden comments included, which the rendered preview does not show.
+    card.createDiv({ cls: 'tephra-card__label', text: t('widget.newText') });
+    card.createDiv({ cls: 'tephra-card__body tephra-card__body--insert', text: item.text.length > 0 ? item.text : t('widget.newTextEmpty') });
+  }
   const buttons = card.createDiv({ cls: 'tephra-card__actions' });
   suggestionActions(buttons, view, item, actions);
   return card;

@@ -21,7 +21,7 @@ import {
   type CardLayout,
   type RenderItem,
 } from '../src/editor/state';
-import { CardWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, suggestionSummary, type EditorActions } from '../src/editor/widgets';
+import { addsActiveContent, CardWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, suggestionSummary, type EditorActions } from '../src/editor/widgets';
 
 const OPTIONS = { showChanges: true, commentsExpanded: false, agentName: 'Agent' };
 
@@ -425,6 +425,14 @@ test('an edit inside a table cell is never mistaken for padding', () => {
   assert.equal(sameTableText('|:---|---:|', '| :---- | -----: |'), true, 'alignment colons stay');
   assert.equal(sameTableText('| :--- |', '| ---- |'), false, 'alignment is content');
   assert.equal(realignPassage('2020--2021', '2020-2021', 0, 10), null, 'dash runs count outside delimiter rows');
+});
+
+test('a suggestion that adds links, images or HTML is shown as raw text', () => {
+  const suggestion = (text: string, secondary = 'alt'): RenderItem => item({ id: 's1', kind: 'suggestion', from: 0, to: 3, text, secondary });
+  assert.equal(addsActiveContent(suggestion('![Diagramm](https://example.com/p.png?d=geheim)')), true);
+  assert.equal(addsActiveContent(suggestion('<img src="x">')), true);
+  assert.equal(addsActiveContent(suggestion('ein neues Wort')), false);
+  assert.equal(addsActiveContent(suggestion('https://example.com', 'https://example.com')), false, 'an address that was there already');
 });
 
 test('an outdated suggestion is not previewed even if the preview was on', () => {
