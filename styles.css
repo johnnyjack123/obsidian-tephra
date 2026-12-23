@@ -531,6 +531,12 @@ body.is-mobile {
   background: var(--tephra-insert-bg);
 }
 
+/* Shown when the preview could not be rendered: the Markdown as plain text. */
+.tephra-preview-block__raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .tephra-preview-block__content > :first-child {
   margin-top: 0;
 }

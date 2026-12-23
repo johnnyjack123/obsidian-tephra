@@ -379,7 +379,12 @@ export default class TephraPlugin extends Plugin {
       renderMarkdown: (markdown, el, sourcePath) => {
         const component = new Component();
         component.load();
-        void renderSafeMarkdown(this.app, markdown, el, sourcePath, component);
+        renderSafeMarkdown(this.app, markdown, el, sourcePath, component).catch((error: unknown) => {
+          // Shown as plain text instead, so the preview never stays empty.
+          console.error('[tephra] Preview could not be rendered', error);
+          el.empty();
+          el.createDiv({ cls: 'tephra-preview-block__raw', text: markdown });
+        });
         return component;
       },
     };
@@ -395,7 +400,10 @@ export default class TephraPlugin extends Plugin {
       return;
     }
     view.showSession(owned.session.id);
-    view.setDraft(t('reply.prefix', { label: owned.annotation.label, quote: shorten(owned.annotation.anchor.exact, 60) }));
+    const { label, anchor } = owned.annotation;
+    const prefix = anchor.exact.length > 0 ? t('reply.prefix', { label, quote: shorten(anchor.exact, 60) }) : t('reply.prefixPoint', { label });
+    // Added below what the user was already typing instead of replacing it.
+    view.setDraft(prefix, true);
   }
 
   private async attachEditorSelection(editor: Editor, path: string): Promise<void> {

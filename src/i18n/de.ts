@@ -221,6 +221,7 @@ export const de: Messages = {
   'notice.revertOutdated': 'Änderung {label} lässt sich nicht automatisch zurücknehmen: Der Text wurde seitdem verändert.',
   'notice.revertFailed': 'Änderung {label} konnte nicht zurückgenommen werden.',
   'reply.prefix': 'Zu {label} („{quote}“): ',
+  'reply.prefixPoint': 'Zu {label}: ',
   'picker.placeholder': 'Notiz für den Agenten freigeben …',
 
   // Freigaben

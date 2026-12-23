@@ -222,6 +222,7 @@ export const en = {
   'notice.revertOutdated': 'Change {label} cannot be reverted automatically: the text was edited since.',
   'notice.revertFailed': 'Change {label} could not be reverted.',
   'reply.prefix': 'About {label} (“{quote}”): ',
+  'reply.prefixPoint': 'About {label}: ',
   'picker.placeholder': 'Share a note with the agent …',
 
   // Scope panel

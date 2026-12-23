@@ -196,7 +196,9 @@ export function syncPreviewButton(card: HTMLElement, previewing: boolean): void 
 
 /**
  * Switches the preview of a suggestion. A cursor inside the text the preview
- * hides moves behind it first, so typing never lands in hidden text.
+ * hides moves behind it first, so typing never lands in hidden text. Out of
+ * hidden lines it moves to the next line (or the one before), so it is not
+ * left on the last line of a table, which Obsidian would reformat.
  */
 function togglePreview(view: EditorView, id: string): void {
   const layer = view.state.field(annotationLayerField);
@@ -211,9 +213,13 @@ function togglePreview(view: EditorView, id: string): void {
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
     const region = new NoteBlocks(view.state.doc).previewRegion(from, to, item.text);
-    const hidden = region.kind === 'inline' ? { from, to } : region;
-    if (head > hidden.from && head < hidden.to) {
-      selection = { anchor: hidden.to };
+    if (region.kind === 'inline') {
+      if (head > from && head < to) {
+        selection = { anchor: to };
+      }
+    } else if (head >= region.from && head <= region.to) {
+      // Whole lines are hidden, so both of their ends count as inside.
+      selection = { anchor: region.to < docLength ? region.to + 1 : region.from > 0 ? region.from - 1 : region.to };
     }
   }
   view.dispatch({ effects: togglePreviewEffect.of(id), selection });
@@ -468,13 +474,16 @@ export class PreviewBlockWidget extends ItemWidget {
     const el = createDiv({ cls: 'tephra-preview-block', attr: { 'data-tephra-id': this.item.id, 'aria-label': t('widget.previewOf', { label: this.item.label }) } });
     const content = el.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' });
     renderedPreviews.set(el, this.actions.renderMarkdown(this.markdown, content, this.sourcePath));
-    // Links in the preview are not followed: the text is not in the note yet.
-    el.addEventListener('click', (event) => {
+    // Links in the preview are not followed, also not with the middle button: the text is not in the note yet.
+    const stopLinks = (event: MouseEvent): void => {
       const target = event.target;
       if (target instanceof windowOf(el).Element && target.closest('a')) {
         event.preventDefault();
+        event.stopPropagation();
       }
-    });
+    };
+    el.addEventListener('click', stopLinks);
+    el.addEventListener('auxclick', stopLinks);
     return el;
   }
 
