@@ -361,10 +361,12 @@ export default class TephraPlugin extends Plugin {
   private editorActions(): EditorActions {
     return {
       acceptSuggestion: (id, range) => {
+        this.bridge.flushPositionReports();
         void this.annotations.acceptSuggestion(id, range ?? undefined);
       },
       rejectSuggestion: (id) => this.annotations.rejectSuggestion(id),
       revertChange: (id, range) => {
+        this.bridge.flushPositionReports();
         void this.annotations.revertChange(id, range ?? undefined);
       },
       keepChange: (id) => this.annotations.keepChange(id),

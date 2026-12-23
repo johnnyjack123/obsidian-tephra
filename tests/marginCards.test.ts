@@ -342,6 +342,47 @@ test('a passage keeps its text when Obsidian pads the table around it', () => {
   };
   assert.equal(moved('s1'), '| Art        | Ziel  |');
   assert.equal(moved('c1'), 'ist');
+  assert.equal(state.field(annotationLayerField).needsReanchor, false, 'a note that is one table is padded, not replaced');
+});
+
+test('an insertion point inside a table follows the padding instead of moving to the table end', () => {
+  const doc = 'Intro\n\n| a | b |\n| --- | --- |\n| y | 2 |\n\nAfter';
+  // A change that deleted the row "| x | 1 |" between the delimiter row and "| y | 2 |".
+  const pos = doc.indexOf('\n| y |');
+  const change = item({ id: 'e1', kind: 'change', from: pos, to: pos, text: '\n| x | 1 |', secondary: '' });
+  let state = stateWith(doc, [change]);
+  const table = { from: doc.indexOf('| a |'), to: doc.indexOf('\n\nAfter') };
+  state = state.update({ changes: { ...table, insert: '| a   | b   |\n| --- | --- |\n| y   | 2   |' } }).state;
+  const moved = state.field(annotationLayerField).items[0];
+  const text = state.doc.toString();
+  assert.equal(moved.from, moved.to);
+  assert.equal(text.slice(0, moved.from).endsWith('| --- | --- |'), true, 'still right after the delimiter row');
+  assert.equal(text.slice(moved.from).startsWith('\n| y   | 2   |'), true);
+});
+
+test('an insertion point inside replaced text that changed is dropped, not drawn at the edge', () => {
+  const doc = 'Erster Satz. Zweiter Satz. Dritter Satz.';
+  const pos = doc.indexOf(' Zweiter');
+  const change = item({ id: 'e1', kind: 'change', from: pos, to: pos, text: ' Gelöscht.', secondary: '' });
+  const comment = item({ id: 'c1', kind: 'comment', from: 0, to: 6, text: 'Hinweis' });
+  let state = stateWith(doc, [change, comment]);
+  state = state.update({ changes: { from: 7, to: doc.indexOf('Dritter'), insert: 'ganz neuer Text. ' } }).state;
+  assert.deepEqual(state.field(annotationLayerField).items.map((found) => found.id), ['c1']);
+});
+
+test('a whole table row with its line break keeps its text when the table is padded', () => {
+  const doc = 'Text davor, damit die Tabelle nicht die ganze Notiz ist.\n\n| Art | Ziel |\n| --- | --- |\n| eins | zwei |\n| drei | vier |';
+  const row = '| eins | zwei |\n';
+  const from = doc.indexOf(row);
+  const suggestion = item({ id: 's1', kind: 'suggestion', from, to: from + row.length, text: '', secondary: row });
+  let state = stateWith(doc, [suggestion]);
+  const tableFrom = doc.indexOf('| Art');
+  const padded = '| Art  | Ziel |\n| ---- | ---- |\n| eins | zwei |\n| drei | vier |';
+  state = state.update({ changes: { from: tableFrom, to: doc.length, insert: padded } }).state;
+  const moved = state.field(annotationLayerField).items[0];
+  const now = state.doc.sliceString(moved.from, moved.to);
+  assert.equal(now, '| eins | zwei |\n');
+  assert.equal(sameTableText('| Art | Ziel |\n', '| Art  | Ziel |\n'), true, 'a trailing line break is no reason to give up');
 });
 
 test('a passage whose text is really replaced still shrinks, so it is not drawn at a wrong place', () => {
@@ -371,6 +412,19 @@ test('table rows that differ only in padding count as the same text', () => {
   assert.equal(sameTableText('kein  Tisch', 'kein Tisch'), false, 'only table rows');
   assert.deepEqual(realignPassage('| a | b |', '| a   | b   |', 4, 5), { from: 6, to: 7 });
   assert.equal(realignPassage('| a | b |', '| a | c |', 0, 3), null);
+});
+
+test('an edit inside a table cell is never mistaken for padding', () => {
+  assert.equal(sameTableText('| foo bar | 1 |', '| foobar | 1 |'), false, 'words joined');
+  assert.equal(sameTableText('| 1000 | x |', '| 1 000 | x |'), false, 'a space added inside');
+  assert.equal(sameTableText('| 2020--2021 | x |', '| 2020-2021 | x |'), false, 'dashes in a cell are text');
+  assert.equal(sameTableText('| `a b` |', '| `ab` |'), false, 'code in a cell');
+  assert.equal(sameTableText('| **a** |', '| ** a** |'), false, 'emphasis broken');
+  assert.equal(sameTableText('| a | b |', '    | a | b |'), false, 'indentation turns a row into code');
+  assert.equal(sameTableText('| a \\| b | c |', '| a  \\|  b | c |'), false, 'an escaped pipe is cell text');
+  assert.equal(sameTableText('|:---|---:|', '| :---- | -----: |'), true, 'alignment colons stay');
+  assert.equal(sameTableText('| :--- |', '| ---- |'), false, 'alignment is content');
+  assert.equal(realignPassage('2020--2021', '2020-2021', 0, 10), null, 'dash runs count outside delimiter rows');
 });
 
 test('an outdated suggestion is not previewed even if the preview was on', () => {

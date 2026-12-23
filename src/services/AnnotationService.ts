@@ -205,7 +205,8 @@ export class AnnotationService extends Events {
       const tracked = mapped.get(annotation.id);
       let range: { from: number; to: number } | null = tracked && tracked.revision === annotation.updatedAt ? tracked : null;
       if (!range) {
-        range = resolveAnchor(doc, annotation.anchor);
+        // An insertion point has no text of its own to search for: only a place its context confirms will do.
+        range = annotation.anchor.exact.length === 0 ? locateStrict(doc, annotation.anchor, '') : resolveAnchor(doc, annotation.anchor);
       }
       const collapsed = range !== null && range.from === range.to && annotation.anchor.exact.length > 0 && annotation.kind === 'comment';
       const orphaned = range === null || collapsed;
@@ -794,10 +795,18 @@ export class AnnotationService extends Events {
     this.trigger('changed', owned.annotation.path);
   }
 
-  /** Where to write: the editor's position if it holds the expected text, otherwise only a place confirmed by its context. */
+  /**
+   * Where to write: the editor's position if it holds the expected text,
+   * otherwise only a place confirmed by its context. An empty text is found
+   * everywhere, so for an insertion point the editor's position must be
+   * confirmed by its context too.
+   */
   private locate(content: string, annotation: Annotation, expected: string, hint?: { from: number; to: number }): { from: number; to: number } | null {
-    if (hint && content.slice(hint.from, hint.to) === expected) {
+    if (hint && expected.length > 0 && content.slice(hint.from, hint.to) === expected) {
       return hint;
+    }
+    if (hint && expected.length === 0) {
+      return locateStrict(content, { ...annotation.anchor, start: hint.from, end: hint.from }, expected);
     }
     return locateStrict(content, annotation.anchor, expected);
   }

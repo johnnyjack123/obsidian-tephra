@@ -90,6 +90,20 @@ export class EditorBridge {
   }
 
   /**
+   * Stores the positions every editor has mapped but not reported yet, so a
+   * write that follows right after typing checks against current anchors.
+   */
+  flushPositionReports(): void {
+    for (const [view, entry] of this.views) {
+      if (entry.reportTimer !== null) {
+        window.clearTimeout(entry.reportTimer);
+        entry.reportTimer = null;
+        this.reportNow(view);
+      }
+    }
+  }
+
+  /**
    * Redraws all editors that show a note.
    *
    * @param path - Vault path.

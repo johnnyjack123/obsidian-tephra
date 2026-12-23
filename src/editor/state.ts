@@ -1,5 +1,5 @@
-import { Annotation, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Transaction } from '@codemirror/state';
-import { realignPassage } from '../core/realign';
+import { Annotation, StateEffect, StateField, type EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { onlyReformats, realignPassage } from '../core/realign';
 import type { AnnotationKind } from '../types';
 
 /** Marks transactions that the plugin itself dispatched for an agent edit. */
@@ -93,7 +93,7 @@ export interface AnnotationLayerState {
   toggled: ReadonlySet<string>;
   /** Range being flashed, if any. */
   flash: { from: number; to: number } | null;
-  /** Set when a transaction replaced (almost) the whole document; positions must be re-resolved from anchors. */
+  /** Set when a transaction replaced (almost) the whole document with different content; positions must be re-resolved from anchors. */
   needsReanchor: boolean;
   /** Where cards are drawn. */
   layout: CardLayout;
@@ -128,10 +128,13 @@ export const annotationLayerField = StateField.define<AnnotationLayerState>({
       next = { ...next, active: null };
     }
     if (tr.docChanged) {
-      const replacedAll = isWholeDocReplacement(tr.startState.doc.length, tr.changes);
+      const replacedAll = isWholeDocReplacement(tr);
       next = {
         ...next,
-        items: next.items.map((item) => mapItem(item, tr)),
+        items: next.items.flatMap((item) => {
+          const mapped = mapItem(item, tr);
+          return mapped ? [mapped] : [];
+        }),
         flash: next.flash ? { from: tr.changes.mapPos(next.flash.from, 1), to: tr.changes.mapPos(next.flash.to, -1) } : null,
         needsReanchor: next.needsReanchor || replacedAll,
         previewing: endTouchedPreviews(next, tr),
@@ -267,42 +270,46 @@ export function itemAtCursor(state: EditorState): string | null {
   return best?.id ?? null;
 }
 
-function mapItem(item: RenderItem, tr: Transaction): RenderItem {
+/**
+ * Maps an item through a transaction.
+ *
+ * @returns The moved item, or `null` for an insertion point that a change
+ *   swallowed and that cannot be placed again: drawing it, or writing there,
+ *   would use a guessed position.
+ */
+function mapItem(item: RenderItem, tr: Transaction): RenderItem | null {
   const changes = tr.changes;
   // Insertions at the edges stay outside the annotated range.
-  const from = changes.mapPos(item.from, 1);
-  const to = Math.max(from, changes.mapPos(item.to, -1));
+  let from = changes.mapPos(item.from, 1);
+  let to = Math.max(from, changes.mapPos(item.to, -1));
   if (from === item.from && to === item.to) {
     return item;
   }
-  if (item.to > item.from && to === from) {
-    // The whole passage was replaced; find it again if the replacement only reformats it.
-    const moved = followCovered(item, tr);
-    if (moved) {
-      return { ...item, ...moved };
-    }
-  }
-  return { ...item, from, to };
-}
-
-/**
- * Follows a passage through a change that replaced all of it, such as
- * Obsidian padding a table: if the replacement only reformats the text, the
- * passage is found in it again instead of shrinking to nothing.
- */
-function followCovered(item: RenderItem, tr: Transaction): { from: number; to: number } | null {
-  let found: { from: number; to: number } | null = null;
-  tr.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
-    if (found || fromA > item.from || toA < item.to) {
+  let lost = false;
+  changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
+    const startInside = fromA < item.from && item.from < toA;
+    const endInside = fromA < item.to && item.to < toA;
+    if (!startInside && !endInside) {
       return;
     }
+    // The change replaced text around an end of the passage; if it only reformats it (Obsidian padding a table), that end is found in it again.
     const before = tr.startState.doc.sliceString(fromA, toA);
-    const range = realignPassage(before, inserted.toString(), item.from - fromA, item.to - fromA);
-    if (range && range.to > range.from) {
-      found = { from: fromB + range.from, to: fromB + range.to };
+    const range = realignPassage(before, inserted.toString(), Math.max(item.from, fromA) - fromA, Math.min(item.to, toA) - fromA);
+    if (!range) {
+      lost = true;
+      return;
+    }
+    if (startInside) {
+      from = fromB + range.from;
+    }
+    if (endInside) {
+      to = fromB + range.to;
     }
   });
-  return found;
+  if (lost && item.from === item.to) {
+    return null;
+  }
+  return { ...item, from, to: Math.max(from, to) };
 }
 
 /**
@@ -322,13 +329,19 @@ function endTouchedPreviews(layer: AnnotationLayerState, tr: Transaction): Reado
   return kept.size === layer.previewing.size ? layer.previewing : kept;
 }
 
-function isWholeDocReplacement(oldLength: number, changes: ChangeDesc): boolean {
+/**
+ * Tells whether a transaction replaced (almost) the whole document with
+ * different content. A replacement that only reformats it, such as Obsidian
+ * padding a note that is mostly one table, is followed like any other.
+ */
+function isWholeDocReplacement(tr: Transaction): boolean {
+  const oldLength = tr.startState.doc.length;
   if (oldLength < 40) {
     return false;
   }
   let replaced = false;
-  changes.iterChangedRanges((fromA, toA) => {
-    if (toA - fromA >= oldLength * 0.9) {
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    if (!replaced && toA - fromA >= oldLength * 0.9 && !onlyReformats(tr.startState.doc.sliceString(fromA, toA), inserted.toString())) {
       replaced = true;
     }
   });

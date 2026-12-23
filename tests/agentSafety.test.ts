@@ -1,6 +1,8 @@
 // Integration tests for the security audit findings that need the real services working together.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EditorState } from '@codemirror/state';
+import { annotationLayerField, setItemsEffect, type RenderItem } from '../src/editor/state';
 import { grantAccess } from '../src/core/session';
 import { makeHarness } from './support/harness';
 
@@ -263,4 +265,64 @@ test('plugin code: "accept all" holds suggestions that touch it; accepting one o
   assert.ok(held);
   assert.equal(await h.annotations.acceptSuggestion(held.id), true, 'the user accepts it on its own');
   assert.match(h.doc('S.md'), /LIST FROM ""/);
+});
+
+// Review of the margin column (December 2026): writes after Obsidian reformats a table.
+
+const TABLE_NOTE = 'Werte der Messung:\n\n| Name | Wert |\n| --- | --- |\n| foo bar | 1 |\n| y | 2 |\n\nEnde der Tabelle.\n';
+
+test('review regression: a user edit inside a table cell is not taken for padding, so accepting cannot overwrite it', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { 'T.md': TABLE_NOTE } });
+  const row = '| foo bar | 1 |';
+  const at = TABLE_NOTE.indexOf(row);
+  const [suggestion] = h.annotations.addSuggestions(h.session, 'T.md', TABLE_NOTE, [{ from: at, to: at + row.length, oldText: row, newText: '| foo bar | 3 |' }], 'Wert');
+  // The user joins two words in the cell; the editor maps the passage through the typing.
+  const edited = TABLE_NOTE.replace(row, '| foobar | 1 |');
+  h.vault.docs.set('T.md', edited);
+  const range = { from: at, to: at + '| foobar | 1 |'.length };
+  const items = h.annotations.renderItems('T.md', edited, new Map([[suggestion.id, { id: suggestion.id, ...range, revision: suggestion.updatedAt }]]));
+  assert.equal(items.find((found) => found.id === suggestion.id)?.outdated, true);
+  assert.equal(suggestion.oldText, row, 'the old text is not replaced with the user’s');
+  assert.equal(await h.annotations.acceptSuggestion(suggestion.id, range), false);
+  assert.equal(h.doc('T.md'), edited, 'the user’s edit is kept');
+});
+
+test('review regression: padding is still recognised, so a padded row can be accepted', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { 'T.md': TABLE_NOTE } });
+  const row = '| foo bar | 1 |';
+  const at = TABLE_NOTE.indexOf(row);
+  const [suggestion] = h.annotations.addSuggestions(h.session, 'T.md', TABLE_NOTE, [{ from: at, to: at + row.length, oldText: row, newText: '| foo bar | 3 |' }], 'Wert');
+  const padded = TABLE_NOTE.replace('| Name | Wert |\n| --- | --- |\n| foo bar | 1 |\n| y | 2 |', '| Name    | Wert |\n| ------- | ---- |\n| foo bar | 1    |\n| y       | 2    |');
+  h.vault.docs.set('T.md', padded);
+  const paddedRow = '| foo bar | 1    |';
+  const range = { from: padded.indexOf(paddedRow), to: padded.indexOf(paddedRow) + paddedRow.length };
+  const items = h.annotations.renderItems('T.md', padded, new Map([[suggestion.id, { id: suggestion.id, ...range, revision: suggestion.updatedAt }]]));
+  assert.equal(items.find((found) => found.id === suggestion.id)?.outdated, false);
+  assert.equal(await h.annotations.acceptSuggestion(suggestion.id, range), true);
+  assert.ok(h.doc('T.md').includes('| foo bar | 3 |\n| y       | 2    |'));
+});
+
+test('review regression: reverting a deleted table row after Obsidian padded the table restores it in its place', async () => {
+  const removed = '\n| x | 0 |';
+  const before = TABLE_NOTE.replace('| --- | --- |', `| --- | --- |${removed}`);
+  const h = await makeHarness({ mode: 'edit', notes: { 'T.md': TABLE_NOTE } });
+  const pos = TABLE_NOTE.indexOf('| --- | --- |') + '| --- | --- |'.length;
+  const [change] = h.annotations.addChanges(h.session, 'T.md', TABLE_NOTE, [{ hunk: { from: pos, to: pos + removed.length, oldText: removed, newText: '' }, from: pos, to: pos }], 'Zeile x entfernt');
+  // The editor holds the change; then Obsidian pads the table in one replacement.
+  let state = EditorState.create({ doc: TABLE_NOTE, extensions: [annotationLayerField] });
+  const item: RenderItem = { id: change.id, label: change.label, kind: 'change', from: pos, to: pos, revision: change.updatedAt, text: removed, secondary: '', note: '', outdated: false, revertible: true, idle: false };
+  state = state.update({ effects: setItemsEffect.of({ path: 'T.md', items: [item], options: { showChanges: true, commentsExpanded: false, agentName: 'Agent' } }) }).state;
+  const table = { from: TABLE_NOTE.indexOf('| Name'), to: TABLE_NOTE.indexOf('\n\nEnde') };
+  state = state.update({ changes: { ...table, insert: '| Name    | Wert |\n| ------- | ---- |\n| foo bar | 1    |\n| y       | 2    |' } }).state;
+  const padded = state.doc.toString();
+  h.vault.docs.set('T.md', padded);
+  const moved = state.field(annotationLayerField).items[0];
+  // A hint at the table end, where plain position mapping used to put it, is refused: its context does not match.
+  const end = table.from + '| Name    | Wert |\n| ------- | ---- |\n| foo bar | 1    |\n| y       | 2    |'.length;
+  assert.equal(await h.annotations.revertChange(change.id, { from: end, to: end }), false);
+  assert.equal(h.doc('T.md'), padded);
+  h.annotations.reportPositions('T.md', padded, [{ id: change.id, from: moved.from, to: moved.to, revision: change.updatedAt }]);
+  assert.equal(await h.annotations.revertChange(change.id, { from: moved.from, to: moved.to }), true);
+  assert.equal(h.doc('T.md'), padded.replace('| ------- | ---- |', `| ------- | ---- |${removed}`));
+  assert.ok(before.includes(removed));
 });
