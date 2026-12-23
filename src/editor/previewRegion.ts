@@ -21,9 +21,34 @@ export type PreviewRegion =
    */
   | { kind: 'block'; from: number; to: number };
 
+/** A cell of a rendered table. */
+export interface TableCell {
+  /** Row as drawn: 0 is the header, the delimiter line is skipped. */
+  row: number;
+  /** Column, 0 for the first cell. */
+  column: number;
+}
+
 interface LineSpan {
   start: number;
   end: number;
+}
+
+/**
+ * Counts the cell separators before an offset in a table row. A leading
+ * pipe opens the first cell, and an escaped pipe (`\|`) is cell text.
+ */
+function cellColumn(text: string, offset: number): number {
+  const first = text.length - text.trimStart().length;
+  let column = 0;
+  for (let i = 0; i < offset; i++) {
+    if (text[i] === '\\') {
+      i++;
+    } else if (text[i] === '|' && i !== first) {
+      column++;
+    }
+  }
+  return column;
 }
 
 /** Characters that render differently than they read, so a proposal containing them is shown rendered. */
@@ -88,6 +113,30 @@ export class NoteBlocks {
   inTable(pos: number): boolean {
     const line = this.doc.lineAt(pos);
     return !this.fencedLines().has(line.number) && line.text.trimStart().startsWith('|');
+  }
+
+  /**
+   * Finds the table cell a position is in, counted the way the table is
+   * drawn: the header row is row 0 and the delimiter line (`| --- |`) has
+   * no row of its own.
+   *
+   * @param pos - A position in the note.
+   * @returns Row and column, or `null` outside a table and on the delimiter line.
+   */
+  tableCell(pos: number): TableCell | null {
+    if (!this.inTable(pos)) {
+      return null;
+    }
+    const line = this.doc.lineAt(pos);
+    const table = this.blockOf(line.number);
+    if (!table) {
+      return null;
+    }
+    const index = line.number - table.start;
+    if (index === 1) {
+      return null;
+    }
+    return { row: index === 0 ? 0 : index - 1, column: cellColumn(line.text, pos - line.from) };
   }
 
   /** Widens a span of lines until it no longer cuts through a special block. */

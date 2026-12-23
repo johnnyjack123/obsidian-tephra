@@ -41,7 +41,7 @@ const ACTIONS: EditorActions = {
   keepChange: () => undefined,
   resolveComment: () => undefined,
   deleteComment: () => undefined,
-  replyToComment: () => undefined,
+  replyTo: () => undefined,
   dismissPing: () => undefined,
   renderMarkdown: () => {
     throw new Error('not rendered in tests');
@@ -312,6 +312,18 @@ test('preview regions: in place inside plain text, rendered for markup, lines an
   assert.equal(nested.kind, 'block');
   assert.equal(previewMarkdown(doc, nested.from, nested.to, [{ from: at('eingerückt'), to: at('eingerückt') + 10, text: 'neu\n  - zwei' }]), '- neu\n- zwei', 'shared indentation removed');
   assert.equal(blocks.inTable(at('Wort')), false);
+});
+
+test('a position in a table is matched to the cell as drawn', () => {
+  const doc = Text.of(['Text', '', '| Art | Ziel \\| Zweck | Wörter |', '| --- | --- | --- |', '| deskriptiv | beschreiben | „ist“ |', 'kein | Tisch']);
+  const blocks = new NoteBlocks(doc);
+  const at = (needle: string): number => doc.toString().indexOf(needle);
+  assert.deepEqual(blocks.tableCell(at('Art')), { row: 0, column: 0 });
+  assert.deepEqual(blocks.tableCell(at('Zweck')), { row: 0, column: 1 }, 'an escaped pipe is cell text');
+  assert.deepEqual(blocks.tableCell(at('„ist“')), { row: 1, column: 2 }, 'the delimiter line is no row');
+  assert.equal(blocks.tableCell(at('---')), null);
+  assert.equal(blocks.tableCell(at('Text')), null);
+  assert.equal(blocks.tableCell(at('Tisch')), null);
 });
 
 test('a passage keeps its text when Obsidian pads the table around it', () => {

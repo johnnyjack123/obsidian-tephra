@@ -3,7 +3,7 @@ import { BlockType, EditorView, ViewPlugin, type BlockInfo, type PluginValue, ty
 import { Platform } from 'obsidian';
 import { windowOf } from '../ui/dom';
 import { chooseLayout, stackEntries } from './marginLayout';
-import { NoteBlocks } from './previewRegion';
+import { NoteBlocks, type TableCell } from './previewRegion';
 import { activeItemId, annotationLayerField, hasCard, isExpanded, isPreviewing, itemAtCursor, setActiveEffect, setLayoutEffect, type CardLayout, type RenderItem } from './state';
 import { buildCard, buildMarker, PreviewBlockWidget, syncPreviewButton, type EditorActions } from './widgets';
 
@@ -14,6 +14,10 @@ const CARD_GAP = 8;
 const MARKER_GAP = 2;
 /** Where a connector meets its card, measured from the card's top, in pixels. */
 const LINK_OFFSET = 16;
+/** Room between a framed table cell or block and its frame. */
+const OUTLINE_PAD = 3;
+/** Marks a card or marker that is not placed yet; it stays hidden until it is. */
+const UNPLACED = 'is-unplaced';
 
 interface Entry {
   el: HTMLElement;
@@ -27,15 +31,30 @@ interface Measured {
   height: number;
   /** End of the passage, where the connector starts; `null` outside the drawn part of the note. */
   end: { x: number; y: number } | null;
-  /** The table, callout or diagram that hides the passage, if any. */
-  host: { top: number; height: number } | null;
+  /** What stands for a passage Obsidian hides in a table, callout or diagram: its cells or the whole block. */
+  host: Box | null;
+}
+
+/** A rectangle in the coordinates of the editor's scroller. */
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** A rectangle in window coordinates. */
+interface ClientBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 interface Measurement {
   wanted: CardLayout;
   inset: number;
   entries: Measured[];
-  textLeft: number;
   textRight: number;
   marginLeft: number;
   markerLeft: number;
@@ -49,6 +68,52 @@ interface Measurement {
  */
 function isForeignBlock(block: BlockInfo): boolean {
   return block.type === BlockType.WidgetRange && block.widget !== null && !(block.widget instanceof PreviewBlockWidget);
+}
+
+/**
+ * Measures what a passage hidden in a block widget stands for on screen: the
+ * table cells it is in, or else the drawn block. Measured from the drawn
+ * elements, since a table that was just drawn again can differ from the
+ * heights the editor keeps.
+ *
+ * @returns Window coordinates, or `null` while the block is not drawn.
+ */
+function hiddenPassageBox(view: EditorView, block: BlockInfo, blocks: NoteBlocks, from: number, to: number): ClientBox | null {
+  const { node, offset } = view.domAtPos(block.from);
+  const widget = node === view.contentDOM ? view.contentDOM.children.item(offset) : null;
+  if (!widget || widget.getAttribute('contenteditable') !== 'false' || view.posAtDOM(widget) !== block.from) {
+    return null;
+  }
+  const table = widget.querySelector('table');
+  if (table) {
+    const start = blocks.tableCell(from);
+    const end = blocks.tableCell(Math.max(from, to - 1));
+    return (start && end ? cellsBox(table, start, end) : null) ?? table.getBoundingClientRect();
+  }
+  return (widget.querySelector('.callout') ?? widget).getBoundingClientRect();
+}
+
+/** The cells from one table cell to another: part of a row, or whole rows. */
+function cellsBox(table: HTMLTableElement, start: TableCell, end: TableCell): ClientBox | null {
+  const first = table.rows.item(start.row);
+  const last = table.rows.item(Math.max(start.row, end.row));
+  if (!first || !last) {
+    return null;
+  }
+  if (first !== last) {
+    const top = first.getBoundingClientRect();
+    const bottom = last.getBoundingClientRect();
+    return { left: Math.min(top.left, bottom.left), top: top.top, right: Math.max(top.right, bottom.right), bottom: bottom.bottom };
+  }
+  const count = first.cells.length;
+  const a = first.cells.item(Math.min(start.column, count - 1));
+  const b = first.cells.item(Math.min(Math.max(start.column, end.column), count - 1));
+  if (!a || !b) {
+    return null;
+  }
+  const left = a.getBoundingClientRect();
+  const right = b.getBoundingClientRect();
+  return { left: left.left, top: Math.min(left.top, right.top), right: right.right, bottom: Math.max(left.bottom, right.bottom) };
 }
 
 class MarginView implements PluginValue {
@@ -127,10 +192,12 @@ class MarginView implements PluginValue {
             }
           }
           el.addClass('is-settled');
+          el.toggleClass(UNPLACED, entry.el.hasClass(UNPLACED));
           entry.el.replaceWith(el);
           entry.el = el;
           entry.signature = signature;
         } else {
+          el.addClass(UNPLACED);
           entry = { el, link: null, signature };
           this.entries.set(item.id, entry);
           this.column.appendChild(el);
@@ -193,6 +260,7 @@ class MarginView implements PluginValue {
     const textLeft = toX(content.left);
     const textRight = toX(content.right);
     const documentTop = toY(view.documentTop);
+    const blocks = new NoteBlocks(view.state.doc);
     const entries: Measured[] = [];
     const docLength = view.state.doc.length;
     for (const item of layer.items) {
@@ -205,10 +273,13 @@ class MarginView implements PluginValue {
       const height = entry.el.offsetHeight;
       const block = view.lineBlockAt(from);
       if (isForeignBlock(block)) {
-        // Inside a table, callout or diagram Obsidian draws itself: the passage is hidden, so the whole block stands for it.
-        const host = { top: documentTop + block.top, height: block.height };
+        // Inside a table, callout or diagram Obsidian draws itself the passage is hidden: its cells or the whole block stand for it.
+        const drawn = hiddenPassageBox(view, block, blocks, from, to);
+        const host: Box = drawn
+          ? { left: toX(drawn.left), top: toY(drawn.top), width: (drawn.right - drawn.left) / scaleX, height: (drawn.bottom - drawn.top) / scaleY }
+          : { left: textLeft, top: documentTop + block.top, width: textRight - textLeft, height: block.height };
         const anchor = layer.layout === 'inline' ? host.top + (Math.min(host.height, view.defaultLineHeight) - height) / 2 : host.top;
-        entries.push({ id: item.id, anchor, height, end: { x: textRight, y: host.top + Math.min(LINK_OFFSET, host.height / 2) }, host });
+        entries.push({ id: item.id, anchor, height, end: { x: host.left + host.width, y: host.top + Math.min(LINK_OFFSET, host.height / 2) }, host });
         continue;
       }
       const start = view.coordsAtPos(from, 1);
@@ -234,7 +305,7 @@ class MarginView implements PluginValue {
       // Only a note's own editor gets the padding that makes room for the column.
       embedded: !view.dom.matches('.view-content > .markdown-source-view.mod-cm6 > .cm-editor'),
     });
-    return { wanted, inset: this.inset, entries, textLeft, textRight, marginLeft, markerLeft, gap };
+    return { wanted, inset: this.inset, entries, textRight, marginLeft, markerLeft, gap };
   }
 
   private write(measurement: Measurement): void {
@@ -258,6 +329,13 @@ class MarginView implements PluginValue {
       if (!margin) {
         entry.el.style.setProperty('--tephra-margin-x', `${Math.round(measurement.markerLeft)}px`);
       }
+      if (entry.el.hasClass(UNPLACED)) {
+        // A new card (e.g. the change left by an accepted suggestion) appears at its passage instead of sliding down from the top.
+        const el = entry.el;
+        el.removeClass(UNPLACED);
+        el.addClass('is-placing');
+        windowOf(el).requestAnimationFrame(() => el.removeClass('is-placing'));
+      }
       if (entry.link) {
         // A CSS path, so the line moves along with its card instead of jumping ahead of it.
         const path = linkPath(measured, top, measurement, measured.id === active);
@@ -270,10 +348,11 @@ class MarginView implements PluginValue {
     // The block that hides the active passage gets a frame, so it is clear what the card refers to.
     this.outline.toggleClass('is-visible', outlined !== null);
     if (outlined?.host) {
-      this.outline.style.setProperty('--tephra-outline-x', `${Math.round(measurement.textLeft)}px`);
-      this.outline.style.setProperty('--tephra-outline-y', `${Math.round(outlined.host.top)}px`);
-      this.outline.style.setProperty('--tephra-outline-w', `${Math.round(measurement.textRight - measurement.textLeft)}px`);
-      this.outline.style.setProperty('--tephra-outline-h', `${Math.round(outlined.host.height)}px`);
+      const { left, top, width, height } = outlined.host;
+      this.outline.style.setProperty('--tephra-outline-x', `${Math.round(left - OUTLINE_PAD)}px`);
+      this.outline.style.setProperty('--tephra-outline-y', `${Math.round(top - OUTLINE_PAD)}px`);
+      this.outline.style.setProperty('--tephra-outline-w', `${Math.round(width + 2 * OUTLINE_PAD)}px`);
+      this.outline.style.setProperty('--tephra-outline-h', `${Math.round(height + 2 * OUTLINE_PAD)}px`);
     }
   }
 

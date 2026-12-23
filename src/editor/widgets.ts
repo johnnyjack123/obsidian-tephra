@@ -20,8 +20,8 @@ export interface EditorActions {
   resolveComment(id: string): void;
   /** Deletes a comment. */
   deleteComment(id: string): void;
-  /** Opens the chat with a reply to a comment. */
-  replyToComment(id: string): void;
+  /** Opens the chat with a reply to a comment, suggestion or change. */
+  replyTo(id: string): void;
   /** Hides a ping. */
   dismissPing(id: string): void;
   /**
@@ -135,7 +135,7 @@ function buildCommentCard(view: EditorView, item: RenderItem, agentName: string,
   card.createDiv({ cls: `tephra-card__body${clamped ? ' is-clamped' : ''}`, text: item.text });
   const buttons = card.createDiv({ cls: 'tephra-card__actions' });
   iconButton(buttons, 'check', t('widget.resolve'), 'primary', () => actions.resolveComment(item.id));
-  iconButton(buttons, 'reply', t('widget.reply'), 'ghost', () => actions.replyToComment(item.id));
+  iconButton(buttons, 'reply', t('widget.reply'), 'ghost', () => actions.replyTo(item.id));
   iconButton(buttons, 'trash-2', t('widget.delete'), 'ghost', () => actions.deleteComment(item.id), false, true);
   return card;
 }
@@ -158,12 +158,19 @@ export function suggestionSummary(item: RenderItem): string {
 }
 
 function suggestionActions(parent: HTMLElement, view: EditorView, item: RenderItem, actions: EditorActions): void {
+  replyButton(parent, item, actions);
   if (item.outdated) {
     badge(parent, t('widget.outdated'), 'warning');
   } else {
     iconButton(parent, 'check', t('widget.accept'), 'accept', () => actions.acceptSuggestion(item.id, currentRange(view, item.id)));
   }
   iconButton(parent, 'x', t('widget.reject'), 'reject', () => actions.rejectSuggestion(item.id));
+}
+
+/** Answers the agent about a suggestion or change, as on a comment; an icon only, beside the two decisions. */
+function replyButton(parent: HTMLElement, item: RenderItem, actions: EditorActions): void {
+  const button = iconButton(parent, 'reply', t('widget.reply'), 'ghost', () => actions.replyTo(item.id), false, true);
+  button.addClass('tephra-card__reply');
 }
 
 const PREVIEW_BUTTON = 'tephra-card__preview';
@@ -251,6 +258,7 @@ function buildChangeCard(view: EditorView, item: RenderItem, agentName: string, 
     card.createDiv({ cls: 'tephra-card__body tephra-card__body--delete', text: item.text.length > 0 ? item.text : t('widget.wasEmpty') });
   }
   const buttons = card.createDiv({ cls: 'tephra-card__actions' });
+  replyButton(buttons, item, actions);
   const revert = iconButton(buttons, 'undo-2', t('widget.revert'), 'reject', () => actions.revertChange(item.id, currentRange(view, item.id)), !item.revertible);
   if (!item.revertible) {
     revert.setAttr('title', t('widget.notRevertible'));

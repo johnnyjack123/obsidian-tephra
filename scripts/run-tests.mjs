@@ -24,4 +24,6 @@ await esbuild.build({
 
 const files = readdirSync(outdir).map((f) => `${outdir}/${f}`);
 const result = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" });
+// The bundles are only needed for this run; remove them so they do not pile up in the project folder.
+rmSync(outdir, { recursive: true, force: true });
 process.exit(result.status ?? 1);

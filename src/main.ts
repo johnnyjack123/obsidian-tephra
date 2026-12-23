@@ -370,8 +370,8 @@ export default class TephraPlugin extends Plugin {
       keepChange: (id) => this.annotations.keepChange(id),
       resolveComment: (id) => this.annotations.resolveComment(id),
       deleteComment: (id) => this.annotations.deleteAnnotation(id),
-      replyToComment: (id) => {
-        void this.replyToComment(id);
+      replyTo: (id) => {
+        void this.replyTo(id);
       },
       dismissPing: (id) => this.annotations.dismissPing(id),
       renderMarkdown: (markdown, el, sourcePath) => {
@@ -383,7 +383,7 @@ export default class TephraPlugin extends Plugin {
     };
   }
 
-  private async replyToComment(id: string): Promise<void> {
+  private async replyTo(id: string): Promise<void> {
     const owned = this.annotations.find(id);
     if (!owned) {
       return;

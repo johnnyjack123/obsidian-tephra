@@ -651,6 +651,11 @@ body.is-mobile {
   width: var(--tephra-hit-small);
 }
 
+/* Replying sits apart from the two decisions on the right. */
+.tephra-card__actions .tephra-card__reply {
+  margin-inline-end: auto;
+}
+
 .tephra-card__summary {
   display: -webkit-box;
   overflow: hidden;
@@ -716,12 +721,23 @@ body.is-mobile {
   animation: none;
 }
 
+/* A new card or marker stays hidden until it is placed, then appears there without moving. */
+.tephra-card--margin.is-unplaced,
+.tephra-margin-marker.is-unplaced {
+  visibility: hidden;
+}
+
+.tephra-card--margin.is-placing,
+.tephra-margin-marker.is-placing {
+  transition: none;
+}
+
 .tephra-card--margin.is-active {
   border-color: var(--tephra-border-strong);
   box-shadow: var(--tephra-elevation);
 }
 
-/* Frame around a table, callout or diagram that hides the active passage */
+/* Frame around the table cells, callout or diagram that hide the active passage */
 .tephra-margin-outline {
   position: absolute;
   top: 0;
