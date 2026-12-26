@@ -324,6 +324,82 @@ function findInlineMathEnd(line: string, from: number): number {
   return -1;
 }
 
+/** A run of text, or a formula when `tex` is set. */
+export interface MathSegment {
+  /** The source as written, delimiters included. */
+  raw: string;
+  /** Formula source without its delimiters; absent for plain text. */
+  tex?: string;
+  /** Whether the formula is display math (`$$…$$`). */
+  display?: boolean;
+}
+
+/**
+ * Splits note text into plain runs and the formulas Obsidian renders in a
+ * note: `$$…$$` (also across lines) and `$…$` within a line, by the same
+ * rules as the chat. Escaped dollar signs and code spans stay plain text,
+ * and so do `\(…\)` and `\[…\]`, which Obsidian does not render in notes.
+ *
+ * @param text - Text as it would go into a note.
+ * @returns The segments in order; joining their `raw` gives back `text`.
+ */
+export function splitMath(text: string): MathSegment[] {
+  const segments: MathSegment[] = [];
+  let plain = '';
+  const flush = (): void => {
+    if (plain) {
+      segments.push({ raw: plain });
+      plain = '';
+    }
+  };
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\') {
+      plain += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    const lineEnd = text.indexOf('\n', i);
+    const line = lineEnd === -1 ? text : text.slice(0, lineEnd);
+    if (ch === '`') {
+      const run = /^`+/.exec(text.slice(i))?.[0] ?? '`';
+      const close = findCodeSpanEnd(line, i + run.length, run.length);
+      const end = close === -1 ? i + run.length : close + run.length;
+      plain += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] === '$') {
+      const close = text.indexOf('$$', i + 2);
+      if (close > i + 2 && text.slice(i + 2, close).trim().length > 0) {
+        flush();
+        segments.push({ raw: text.slice(i, close + 2), tex: text.slice(i + 2, close), display: true });
+        i = close + 2;
+      } else {
+        // An empty formula stays text as a whole, so its closing `$$` does not open the next one.
+        const end = close === -1 ? i + 2 : close + 2;
+        plain += text.slice(i, end);
+        i = end;
+      }
+      continue;
+    }
+    if (ch === '$') {
+      const close = findInlineMathEnd(line, i + 1);
+      if (close !== -1) {
+        flush();
+        segments.push({ raw: text.slice(i, close + 1), tex: text.slice(i + 1, close), display: false });
+        i = close + 1;
+        continue;
+      }
+    }
+    plain += ch;
+    i++;
+  }
+  flush();
+  return segments;
+}
+
 function imageLabel(alt: string): string {
   return t('chat.image', { alt: alt || t('chat.imageUntitled') });
 }

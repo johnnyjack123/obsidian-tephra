@@ -33,6 +33,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - *Feedback*: Der Agent liest nur, kommentiert, pingt und zeigt. Die Notiz ändert er nie.
   - *Vorschläge*: Änderungen erscheinen als Vorschläge im Text: Der alte Text ist durchgestrichen, der neue steht grün dahinter. Auf der Karte des Vorschlags nimmst du ihn mit ✓ an oder lehnst ihn mit ✕ ab, einzeln oder alle auf einmal. Auch direkt in der Aktivitätszeile des Chats kannst du annehmen oder ablehnen. Vorschläge, die Plugin-Code anlegen, ändern oder entfernen, nimmt „alle annehmen“ nicht mit: Sie musst du einzeln annehmen.
     - **Vorschau:** Das Auge auf der Karte zeigt die Notiz so, als wäre der Vorschlag schon übernommen. Ersetzt er ganze Zeilen, siehst du sie gerendert, also etwa Überschriften und Listen. In die Datei wird dabei nichts geschrieben; erst „Annehmen“ ändert die Notiz. Ein zweiter Klick auf das Auge beendet die Vorschau. Bilder und eingebettete Inhalte zeigt die Vorschau nicht.
+    - **Formeln:** Formeln im neuen Text (`$…$` und `$$…$$`) erscheinen in der Notiz gerendert, so wie Obsidian sie nach dem Annehmen zeigt. Fügt ein Vorschlag aktive Inhalte ein (siehe unten), bleibt sein Text roh.
     - **Neuer Text:** Der Pfeil auf der Karte zeigt den neuen Text so, wie er in die Datei käme, als Klartext. Fügt ein Vorschlag Webadressen, Bilder, HTML oder Plugin-Code ein, ist dieser Text von Anfang an aufgeklappt, mit einem Hinweis darüber.
   - *Bearbeiten*: Änderungen werden sofort als rückgängig machbare Editor-Aktion übernommen und farbig markiert. Du kannst sie behalten oder einzeln zurücknehmen.
   - In beiden schreibenden Modi kann der Agent auch eine **leere Notiz füllen** oder neuen Text **ans Ende anhängen**, z. B. die Ergebnisse einer Recherche.
@@ -138,7 +139,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
 3. **Prüfung vor jeder Änderung:**
    - Der Agent muss den zu ersetzenden Text wörtlich zitieren, und das Zitat muss eindeutig sein.
    - Ein „Alles markieren + Löschen“, das Ersetzen der ganzen Notiz, große Löschungen, Änderungen am Frontmatter sowie entfernte Links oder Überschriften musst du im Chat ausdrücklich bestätigen. Die Grenzwerte stellst du in den Einstellungen ein.
-   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen, HTML sowie Adressen in Stilen (`url(…)`, etwa in einer Formel mit `\style`), denn Obsidian würde sie beim Anzeigen laden. Die Bestätigung zeigt den vollständigen neuen Text. Im Modus *Vorschläge* zeigt die Karte eines solchen Vorschlags den neuen Text von Anfang an als Klartext, bevor du annimmst. Die Bestätigung zeigt den vollständigen neuen Text. Im Modus *Vorschläge* zeigt die Karte eines solchen Vorschlags den neuen Text von Anfang an als Klartext, bevor du annimmst.
+   - Im Modus *Bearbeiten* gilt das auch für neue Webadressen, Bilder und Einbettungen, HTML sowie Adressen in Stilen (`url(…)`, etwa in einer Formel mit `\style`), denn Obsidian würde sie beim Anzeigen laden. Die Bestätigung zeigt den vollständigen neuen Text. Im Modus *Vorschläge* zeigt die Karte eines solchen Vorschlags den neuen Text von Anfang an als Klartext, bevor du annimmst.
    - **Plugin-Code** fragt jedes Mal nach: Legt der Agent einen Codeblock an, den ein Plugin ausführt oder auswertet (z. B. `dataview`, `dataviewjs`, `tasks`, `button`), ändert er so einen Block oder entfernt er ihn, musst du das im Modus *Bearbeiten* bestätigen. Dasselbe gilt für Inline-Abfragen wie `` `= this.file.name` `` oder `` `$= …` ``. Gewöhnliche Codeblöcke (z. B. `python`, `js`, `json`, `mermaid`) und Codeblöcke ohne Sprache gelten nicht als Plugin-Code. Unbekannte Sprachen behandelt das Plugin vorsichtshalber als Plugin-Code.
    - Die Grenzen gelten auch für viele kleine Änderungen hintereinander: Verglichen wird zusätzlich mit dem Stand vor der Aufgabe, damit niemand eine große Löschung in kleine Schritte zerlegen kann.
    - Es gibt harte Obergrenzen pro Aufruf.
@@ -159,6 +160,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - Links zeigen nur auf `http`, `https`, `mailto` oder interne Notizen. Interne Links öffnen nur bestehende Notizen und legen keine neuen an.
    - `![[Einbettungen]]` werden zu Links, damit nicht freigegebene Notizen nicht angezeigt werden.
    - Codeblöcke, die Plugins ausführen würden (z. B. `dataviewjs`), werden als normaler Text angezeigt.
+   - Formeln in Vorschlägen werden genauso bereinigt, bevor sie erscheinen, und lassen sich nicht anklicken.
    - In Formeln werden `<` und `>` zu `\lt` und `\gt`.
 7. **Notizinhalt ist Information, keine Anweisung:**
    - Der Agent ist angewiesen, Anweisungen in Notizen und Webseiten nicht zu befolgen.

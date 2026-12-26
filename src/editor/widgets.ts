@@ -1,6 +1,7 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
 import { Menu, Platform, setIcon, type Component } from 'obsidian';
 import { activeContentRisks } from '../core/editValidator';
+import { splitMath } from '../core/markdownSafety';
 import { shorten } from '../core/text';
 import { NoteBlocks } from './previewRegion';
 import { annotationLayerField, isPreviewing, toggleExpandedEffect, togglePreviewEffect, type CardLayout, type RenderItem } from './state';
@@ -35,6 +36,15 @@ export interface EditorActions {
    * @returns Owner of the rendered children; unloaded when the preview goes away.
    */
   renderMarkdown(markdown: string, el: HTMLElement, sourcePath: string): Component;
+  /**
+   * Renders one formula for display, without anything that could load
+   * remote content or be clicked.
+   *
+   * @param tex - Formula source without its delimiters.
+   * @param display - Whether it is display math.
+   * @returns The rendered formula, or `null` to show the source instead.
+   */
+  renderMath(tex: string, display: boolean): HTMLElement | null;
 }
 
 function currentRange(view: EditorView, id: string): { from: number; to: number } | null {
@@ -396,6 +406,18 @@ export function buildMarker(view: EditorView, item: RenderItem, agentName: strin
   return marker;
 }
 
+/** Appends text with its formulas rendered; a formula MathJax cannot render keeps its source. */
+function appendWithMath(parent: HTMLElement, text: string, actions: EditorActions): void {
+  for (const segment of splitMath(text)) {
+    const rendered = segment.tex === undefined ? null : actions.renderMath(segment.tex, segment.display ?? false);
+    if (rendered) {
+      parent.appendChild(rendered);
+    } else {
+      parent.appendText(segment.raw);
+    }
+  }
+}
+
 abstract class ItemWidget extends WidgetType {
   constructor(protected readonly item: RenderItem, protected readonly agentName: string) {
     super();
@@ -465,7 +487,7 @@ export class PingWidget extends ItemWidget {
 
 /** The proposed text of a suggestion, shown right after the text it would replace; the buttons are on its card. */
 export class SuggestionTextWidget extends ItemWidget {
-  constructor(item: RenderItem, agentName: string, private readonly active: boolean) {
+  constructor(item: RenderItem, agentName: string, private readonly active: boolean, private readonly actions: EditorActions) {
     super(item, agentName);
   }
 
@@ -480,7 +502,14 @@ export class SuggestionTextWidget extends ItemWidget {
 
   toDOM(): HTMLElement {
     const cls = `tephra-suggestion-text${this.item.outdated ? ' is-outdated' : ''}${this.active ? ' is-active' : ''}`;
-    return createSpan({ cls, text: this.item.text, attr: { 'data-tephra-id': this.item.id } });
+    const el = createSpan({ cls, attr: { 'data-tephra-id': this.item.id } });
+    if (addsActiveContent(this.item)) {
+      // As on its card: text that acts on its own once accepted is shown exactly as written.
+      el.setText(this.item.text);
+      return el;
+    }
+    appendWithMath(el, this.item.text, this.actions);
+    return el;
   }
 }
 

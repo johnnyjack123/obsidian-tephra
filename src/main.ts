@@ -28,7 +28,7 @@ import type { Session } from './types';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/ChatView';
 import { TephraSettingTab } from './ui/SettingsTab';
 import { noticeAccepted } from './ui/dom';
-import { renderSafeMarkdown } from './ui/messageViews';
+import { renderSafeMarkdown, renderSafeMath } from './ui/messageViews';
 
 /**
  * Tephra: a sidebar AI agent that only sees the notes the user
@@ -387,6 +387,7 @@ export default class TephraPlugin extends Plugin {
         });
         return component;
       },
+      renderMath: (tex, display) => renderSafeMath(tex, display),
     };
   }
 

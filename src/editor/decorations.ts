@@ -129,7 +129,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
             ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(from, to));
           }
           if (item.text.length > 0) {
-            ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive), side: 1 }).range(to));
+            ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions), side: 1 }).range(to));
           }
         }
         pushCard(item, to);

@@ -505,6 +505,13 @@ body.is-mobile {
   background: var(--tephra-insert-bg-hover);
 }
 
+/* A display formula stands on its own like in the note, and stays marked as new text. */
+.tephra-math--display {
+  display: block;
+  border-radius: var(--tephra-radius-s);
+  background: inherit;
+}
+
 /* Preview: a suggestion shown as if applied (the note itself is unchanged) */
 .tephra-preview {
   background: var(--tephra-insert-bg);

@@ -1,4 +1,4 @@
-import { getLinkpath, MarkdownRenderer, Notice, type App, type Component } from 'obsidian';
+import { finishRenderMath, getLinkpath, MarkdownRenderer, Notice, renderMath, type App, type Component } from 'obsidian';
 import { isLocalReference, isSafeLinkHref, isUnsafeAttribute, restoreNeutralized, sanitizeChatMarkdown, UNSAFE_ELEMENTS } from '../core/markdownSafety';
 import { summarizeCost } from '../core/models';
 import { summarizeStats } from '../core/stats';
@@ -143,6 +143,42 @@ export function cleanRenderedMarkdown(el: HTMLElement): void {
       text.data = restored;
     }
   }
+}
+
+let mathStylesQueued = false;
+
+/**
+ * Renders one formula from model-written text with Obsidian's MathJax, for
+ * display only. The result is cleaned before it is attached anywhere, like
+ * rendered chat Markdown: Obsidian's MathJax keeps `\style{cursor:url(…)}`,
+ * which the browser would load. Links are unwrapped, so a formula cannot be
+ * clicked through either.
+ *
+ * @param tex - Formula source without its delimiters.
+ * @param display - Whether it is display math.
+ * @returns The rendered formula, or `null` if MathJax is not available.
+ */
+export function renderSafeMath(tex: string, display: boolean): HTMLElement | null {
+  let math: HTMLElement;
+  try {
+    math = renderMath(tex, display);
+  } catch (error) {
+    console.warn('[tephra] Formula could not be rendered', error);
+    return null;
+  }
+  const holder = createSpan({ cls: `tephra-math${display ? ' tephra-math--display' : ''}` });
+  holder.appendChild(math);
+  cleanRenderedMarkdown(holder);
+  holder.querySelectorAll('a').forEach((anchor) => anchor.replaceWith(...Array.from(anchor.childNodes)));
+  if (!mathStylesQueued) {
+    // MathJax adds the styles of all formulas rendered so far in one go.
+    mathStylesQueued = true;
+    window.setTimeout(() => {
+      mathStylesQueued = false;
+      finishRenderMath().catch((error: unknown) => console.warn('[tephra] MathJax styles could not be added', error));
+    }, 0);
+  }
+  return holder;
 }
 
 /**

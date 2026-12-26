@@ -242,3 +242,15 @@ export function getLanguage(): string {
 
 /** Renderer stub. */
 export const MarkdownRenderer = { render: async (): Promise<void> => undefined };
+
+/**
+ * MathJax stub: tests have no DOM to render into.
+ *
+ * @returns Never.
+ */
+export function renderMath(): HTMLElement {
+  throw new Error('MathJax is not available in tests');
+}
+
+/** MathJax style stub. */
+export async function finishRenderMath(): Promise<void> {}

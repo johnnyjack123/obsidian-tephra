@@ -46,6 +46,7 @@ const ACTIONS: EditorActions = {
   renderMarkdown: () => {
     throw new Error('not rendered in tests');
   },
+  renderMath: () => null,
 };
 
 interface Found {
