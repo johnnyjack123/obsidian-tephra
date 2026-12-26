@@ -432,6 +432,7 @@ export const de: Messages = {
   'risk.linksRemoved': 'Die Änderung entfernt oder ändert {count} Link(s) oder Einbettung(en).',
   'risk.headingsRemoved': 'Die Änderung entfernt {count} Überschrift(en).',
   'risk.addsUrls': 'Die Änderung fügt {count} neue Webadresse(n) ein: {urls}. Selbst geschriebene Adressen kann der Agent nicht aufrufen.',
+  'risk.addsStyleUrl': 'Die Änderung fügt eine Adresse in einem Stil ein (`url(…)`, etwa in einer Formel). Obsidian kann sie laden, sobald die Notiz angezeigt wird.',
   'risk.addsEmbeds': 'Die Änderung fügt ein Bild oder eine Einbettung ein. Obsidian lädt sie automatisch, sobald die Notiz angezeigt wird.',
   'risk.addsHtml': 'Die Änderung fügt HTML ein.',
   'risk.pluginCode': 'Die Änderung fügt Code hinzu, ändert oder entfernt Code, den Plugins beim Anzeigen der Notiz ausführen oder rendern (z. B. dataviewjs, dataview, tasks oder eine Inline-Abfrage wie `= …`). Prüfe ihn, bevor du zustimmst.',

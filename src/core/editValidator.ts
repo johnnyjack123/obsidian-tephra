@@ -297,6 +297,13 @@ function structureRisks(before: string, after: string, guard: GuardSettings): Ri
 /** Markdown images (a remote one is loaded automatically); wiki embeds of notes (`![[…]]`) are excluded. */
 const EMBED = /!\[(?!\[)/g;
 const HTML_TAG = /<[A-Za-z!/?]/g;
+/**
+ * A CSS `url(` whose target is not a plain web address (those are checked as
+ * addresses). Obsidian's MathJax keeps it in a formula's `\style{cursor:…}`,
+ * and the browser loads it when the formula is shown; `//host/…` becomes a
+ * web address where the app is not served from `app://`.
+ */
+const STYLE_URL = /url\s*\(\s*["']?(?!https?:\/\/)/gi;
 
 function occurrences(text: string, pattern: RegExp): number {
   return text.match(pattern)?.length ?? 0;
@@ -305,8 +312,9 @@ function occurrences(text: string, pattern: RegExp): number {
 /**
  * Lists content a change adds that acts on its own once the note is shown:
  * new web addresses the agent made up (an address can carry note content to
- * a server once fetched or clicked), Markdown images, raw HTML, and any
- * change to code that plugins run or render (see `core/codeBlocks`).
+ * a server once fetched or clicked), addresses in CSS `url(…)` (for example
+ * in a formula's style), Markdown images, raw HTML, and any change to code
+ * that plugins run or render (see `core/codeBlocks`).
  * Addresses that came from search results or the user are fine.
  *
  * @param before - Note text before the change.
@@ -320,6 +328,9 @@ export function activeContentRisks(before: string, after: string, isKnownUrl: (u
   if (urls.length > 0) {
     const listed = urls.slice(0, 5).join(', ') + (urls.length > 5 ? ', …' : '');
     risks.push({ code: 'adds-urls', message: t('risk.addsUrls', { count: urls.length, urls: listed }) });
+  }
+  if (occurrences(after, STYLE_URL) > occurrences(before, STYLE_URL)) {
+    risks.push({ code: 'adds-urls', message: t('risk.addsStyleUrl') });
   }
   if (occurrences(after, EMBED) > occurrences(before, EMBED)) {
     risks.push({ code: 'adds-embeds', message: t('risk.addsEmbeds') });

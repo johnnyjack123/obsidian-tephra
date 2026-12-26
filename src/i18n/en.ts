@@ -433,6 +433,7 @@ export const en = {
   'risk.linksRemoved': 'The edit removes or retargets {count} link(s) or embed(s).',
   'risk.headingsRemoved': 'The edit removes {count} heading(s).',
   'risk.addsUrls': 'The edit adds {count} new web address(es): {urls}. The agent cannot open addresses it wrote itself.',
+  'risk.addsStyleUrl': 'The edit adds an address in a style (`url(…)`, for example in a formula). Obsidian may load it as soon as the note is shown.',
   'risk.addsEmbeds': 'The edit adds an image or embed. Obsidian loads it automatically as soon as the note is shown.',
   'risk.addsHtml': 'The edit adds HTML.',
   'risk.pluginCode': 'The edit adds, changes or removes code that plugins run or render when the note is shown (e.g. dataviewjs, dataview, tasks or an inline query such as `= …`). Check it before you allow it.',

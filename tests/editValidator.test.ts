@@ -144,6 +144,19 @@ test('F6 regression: images, HTML and plugin code written into a note need confi
   assert.deepEqual(activeContentRisks(doc, `${doc}\n\n![[Andere Notiz]] und **fett**`), [], 'embedding a vault note is harmless');
 });
 
+test('a formula style that loads an address needs confirmation, also without https', () => {
+  const doc = 'Formel: $x$';
+  // Obsidian's MathJax keeps a cursor image in \style, and `//host` is a web address outside `app://`.
+  for (const tex of ['\\style{cursor:url(//attacker.example/c?d=1),auto}{x}', '\\style{cursor:url( "\\2f\\2f attacker.example/c" ),auto}{x}']) {
+    const risks = activeContentRisks(doc, `Formel: $${tex}$`);
+    assert.ok(risks.some((risk) => risk.code === 'adds-urls'), `${tex}: ${risks.map((risk) => risk.code).join(',')}`);
+  }
+  const known = activeContentRisks(doc, 'Formel: $\\style{cursor:url(https://de.wikipedia.org/x.cur),auto}{x}$', () => true);
+  assert.deepEqual(known, [], 'a known web address is checked as an address');
+  assert.deepEqual(activeContentRisks(doc, 'Formel: $\\frac{a}{b}$, Stil: $\\style{color:red}{x}$'), [], 'formulas without addresses are fine');
+  assert.deepEqual(activeContentRisks('a url(x) b', 'a url(x) b c'), [], 'an existing url( is not new');
+});
+
 test('F4 regression: a deletion split into small steps is caught as a whole', () => {
   const paragraphs = Array.from({ length: 10 }, (_, i) => `Absatz ${i + 1}: ${'Inhalt '.repeat(12)}`.trim());
   const baseline = paragraphs.join('\n\n');
