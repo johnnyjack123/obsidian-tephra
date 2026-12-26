@@ -1,5 +1,5 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
-import { setIcon, type Component } from 'obsidian';
+import { Menu, Platform, setIcon, type Component } from 'obsidian';
 import { activeContentRisks } from '../core/editValidator';
 import { shorten } from '../core/text';
 import { NoteBlocks } from './previewRegion';
@@ -101,14 +101,79 @@ export interface CardOptions {
  * @returns The card element.
  */
 export function buildCard(view: EditorView, item: RenderItem, agentName: string, actions: EditorActions, options: CardOptions): HTMLElement {
+  let card: HTMLElement;
   switch (item.kind) {
     case 'suggestion':
-      return buildSuggestionCard(view, item, agentName, actions, options);
+      card = buildSuggestionCard(view, item, agentName, actions, options);
+      break;
     case 'change':
-      return buildChangeCard(view, item, agentName, actions, options);
+      card = buildChangeCard(view, item, agentName, actions, options);
+      break;
     default:
-      return buildCommentCard(view, item, agentName, actions, options);
+      card = buildCommentCard(view, item, agentName, actions, options);
   }
+  addCopyMenu(card, item);
+  if (options.placement === 'inline') {
+    // Inside the editor a click would leave the focus with the editor, which resets a text selection in the card.
+    card.tabIndex = -1;
+  }
+  return card;
+}
+
+/**
+ * Tells what "copy the whole text" copies from a card: the comment, the new
+ * text of a suggestion or the text before a change, as written.
+ *
+ * @param item - The item of the card.
+ * @returns The menu label and the text, or `null` when there is no text.
+ */
+export function cardCopyText(item: RenderItem): { label: string; text: string } | null {
+  if (item.text.length === 0) {
+    return null;
+  }
+  switch (item.kind) {
+    case 'suggestion':
+      return { label: t('widget.copyNewText'), text: item.text };
+    case 'change':
+      return { label: t('widget.copyBefore'), text: item.text };
+    case 'comment':
+      return { label: t('widget.copyComment'), text: item.text };
+    default:
+      return null;
+  }
+}
+
+function copyToClipboard(text: string): void {
+  navigator.clipboard.writeText(text).catch((error: unknown) => console.error('[tephra] Could not copy to the clipboard', error));
+}
+
+/**
+ * Right-clicking a card offers to copy the selected text or the card's whole
+ * text, instead of the note's own menu. Phones keep their long-press
+ * selection, which copies by itself.
+ */
+function addCopyMenu(card: HTMLElement, item: RenderItem): void {
+  card.addEventListener('contextmenu', (event) => {
+    if (Platform.isMobile) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const selection = windowOf(card).getSelection();
+    const selected = selection && !selection.isCollapsed && selection.anchorNode && card.contains(selection.anchorNode) ? selection.toString() : '';
+    const whole = cardCopyText(item);
+    if (!selected && !whole) {
+      return;
+    }
+    const menu = new Menu();
+    if (selected) {
+      menu.addItem((entry) => entry.setTitle(t('widget.copy')).setIcon('copy').onClick(() => copyToClipboard(selected)));
+    }
+    if (whole) {
+      menu.addItem((entry) => entry.setTitle(whole.label).setIcon('clipboard-copy').onClick(() => copyToClipboard(whole.text)));
+    }
+    menu.showAtMouseEvent(event);
+  });
 }
 
 function cardHeader(card: HTMLElement, icon: string, title: string, label: string): HTMLElement {

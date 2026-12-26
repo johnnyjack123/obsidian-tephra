@@ -624,6 +624,13 @@ body.is-mobile {
   overflow-wrap: anywhere;
 }
 
+/* Card text can be selected and copied; Obsidian turns selection off for its interface. */
+.tephra-card__body,
+.tephra-card__meta,
+.tephra-card__summary {
+  user-select: text;
+}
+
 .tephra-card__body--insert,
 .tephra-card__body--delete {
   padding: var(--tephra-space-1) var(--tephra-space-2);

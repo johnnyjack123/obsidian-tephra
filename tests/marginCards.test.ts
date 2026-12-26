@@ -21,7 +21,7 @@ import {
   type CardLayout,
   type RenderItem,
 } from '../src/editor/state';
-import { addsActiveContent, CardWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, suggestionSummary, type EditorActions } from '../src/editor/widgets';
+import { addsActiveContent, CardWidget, cardCopyText, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, suggestionSummary, type EditorActions } from '../src/editor/widgets';
 
 const OPTIONS = { showChanges: true, commentsExpanded: false, agentName: 'Agent' };
 
@@ -433,6 +433,13 @@ test('a suggestion that adds links, images or HTML is shown as raw text', () => 
   assert.equal(addsActiveContent(suggestion('<img src="x">')), true);
   assert.equal(addsActiveContent(suggestion('ein neues Wort')), false);
   assert.equal(addsActiveContent(suggestion('https://example.com', 'https://example.com')), false, 'an address that was there already');
+});
+
+test('copying a whole card copies the comment, the new text or the text before a change', () => {
+  assert.deepEqual(cardCopyText(item({ id: 'c1', kind: 'comment', from: 0, to: 3, text: 'Hier fehlt $\\alpha$.' })), { label: 'Copy comment', text: 'Hier fehlt $\\alpha$.' });
+  assert.deepEqual(cardCopyText(item({ id: 's1', kind: 'suggestion', from: 0, to: 3, text: '$a^2$', secondary: 'alt' })), { label: 'Copy new text', text: '$a^2$' });
+  assert.deepEqual(cardCopyText(item({ id: 'e1', kind: 'change', from: 0, to: 3, text: 'vorher', secondary: 'nachher' })), { label: 'Copy previous text', text: 'vorher' });
+  assert.equal(cardCopyText(item({ id: 's2', kind: 'suggestion', from: 0, to: 3, text: '', secondary: 'alt' })), null, 'a deletion has no new text');
 });
 
 test('an outdated suggestion is not previewed even if the preview was on', () => {

@@ -40,6 +40,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - Zeigst du auf eine Karte oder ihre Stelle, werden beide hervorgehoben. Steht der Cursor in der Stelle, rückt die Karte genau daneben. Ein Klick auf die Karte setzt den Cursor an die Stelle.
   - Auf den Karten erledigst, beantwortest oder löschst du Kommentare. Lange Kommentare zeigen zuerst nur die ersten Zeilen; der Pfeil klappt sie auf.
   - **Wenig Platz:** Ist das Fenster zu schmal für die Spalte (etwa mit Dateiexplorer und Chat daneben) oder bist du am Handy, erscheint neben der Zeile nur ein kleines Symbol. Ein Klick darauf öffnet die Karte unter der Zeile, ohne Text zu verdecken.
+  - **Kopieren:** Den Text auf den Karten kannst du markieren und mit Strg+C kopieren. Ein Rechtsklick auf eine Karte bietet „Kopieren“ für die Markierung und, je nach Karte, „Kommentar kopieren“, „Neuen Text kopieren“ oder „Vorherigen Text kopieren“ für den ganzen Text. Kopiert wird der Text so, wie er geschrieben ist, Formeln also als LaTeX.
   - In der Datei stehen weder Kommentare noch Karten.
 - **Textstellen markieren und fragen:**
   - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
