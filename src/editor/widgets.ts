@@ -33,9 +33,10 @@ export interface EditorActions {
    * @param markdown - Proposed text.
    * @param el - Target element.
    * @param sourcePath - Note that links resolve against.
+   * @param onRendered - Called once the text is shown, rendered or as plain text.
    * @returns Owner of the rendered children; unloaded when the preview goes away.
    */
-  renderMarkdown(markdown: string, el: HTMLElement, sourcePath: string): Component;
+  renderMarkdown(markdown: string, el: HTMLElement, sourcePath: string, onRendered?: () => void): Component;
   /**
    * Renders one formula for display, without anything that could load
    * remote content or be clicked.
@@ -98,6 +99,49 @@ export interface CardOptions {
   expanded: boolean;
   /** Suggestions: shown in the note as if applied. */
   previewing: boolean;
+  /** Called when the agent's text on the card finished rendering, which can change the card's height. */
+  onRendered?: () => void;
+}
+
+/** Owners of the Markdown rendered on each card; unloaded when the card goes away. */
+const renderedText = new WeakMap<HTMLElement, Component[]>();
+
+/**
+ * Releases what a card rendered; call it when a card from {@link buildCard}
+ * is removed.
+ *
+ * @param card - The card (any other element is left alone).
+ */
+export function releaseCard(card: HTMLElement): void {
+  renderedText.get(card)?.forEach((component) => component.unload());
+  renderedText.delete(card);
+}
+
+/** Links in rendered text are not followed, also not with the middle button: cards and previews only show text. */
+function stopLinks(el: HTMLElement): void {
+  const stop = (event: MouseEvent): void => {
+    const target = event.target;
+    if (target instanceof windowOf(el).Element && target.closest('a')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  el.addEventListener('click', stop);
+  el.addEventListener('auxclick', stop);
+}
+
+/**
+ * Adds the agent's own words to a card (a comment, the reason of a
+ * suggestion or change), rendered as Markdown with formulas, like in the
+ * chat and with the same cleaning. The copy menu gives the source.
+ */
+function agentText(view: EditorView, card: HTMLElement, markdown: string, actions: EditorActions, options: CardOptions, clamped = false): HTMLElement {
+  const el = card.createDiv({ cls: `tephra-card__text markdown-rendered${clamped ? ' is-clamped' : ''}` });
+  const sourcePath = view.state.field(annotationLayerField, false)?.path ?? '';
+  const component = actions.renderMarkdown(markdown, el, sourcePath, options.onRendered);
+  renderedText.set(card, [...(renderedText.get(card) ?? []), component]);
+  stopLinks(el);
+  return el;
 }
 
 /**
@@ -208,7 +252,7 @@ function buildCommentCard(view: EditorView, item: RenderItem, agentName: string,
   } else {
     headerButton(header, clamped ? 'chevron-down' : 'chevron-up', clamped ? t('widget.expand') : t('widget.collapse'), () => toggle(view, item.id), !clamped);
   }
-  card.createDiv({ cls: `tephra-card__body${clamped ? ' is-clamped' : ''}`, text: item.text });
+  agentText(view, card, item.text, actions, options, clamped);
   const buttons = card.createDiv({ cls: 'tephra-card__actions' });
   iconButton(buttons, 'check', t('widget.resolve'), 'primary', () => actions.resolveComment(item.id));
   iconButton(buttons, 'reply', t('widget.reply'), 'ghost', () => actions.replyTo(item.id));
@@ -334,7 +378,11 @@ function buildSuggestionCard(view: EditorView, item: RenderItem, agentName: stri
     headerButton(header, showText ? 'chevron-up' : 'chevron-down', showText ? t('widget.hideNewText') : t('widget.showNewText'), () => toggle(view, item.id), showText);
   }
   // The text itself shows what changes; the description helps only when the agent gave no reason.
-  card.createDiv({ cls: item.note ? 'tephra-card__meta' : 'tephra-card__summary', text: item.note || suggestionSummary(item) });
+  if (item.note) {
+    agentText(view, card, item.note, actions, options);
+  } else {
+    card.createDiv({ cls: 'tephra-card__summary', text: suggestionSummary(item) });
+  }
   if (active && !item.outdated) {
     card.createDiv({ cls: 'tephra-card__warning', text: t('widget.activeContent') });
   }
@@ -359,7 +407,7 @@ function buildChangeCard(view: EditorView, item: RenderItem, agentName: string, 
     headerButton(header, showBefore ? 'chevron-up' : 'chevron-down', showBefore ? t('widget.hideBefore') : t('widget.showBefore'), () => toggle(view, item.id), showBefore);
   }
   if (item.note) {
-    card.createDiv({ cls: 'tephra-card__meta', text: item.note });
+    agentText(view, card, item.note, actions, options);
   }
   if (showBefore) {
     card.createDiv({ cls: 'tephra-card__label', text: t('widget.before') });
@@ -459,7 +507,11 @@ export class CardWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    return buildCard(view, this.item, this.agentName, this.actions, { placement: 'inline', expanded: true, previewing: this.previewing });
+    return buildCard(view, this.item, this.agentName, this.actions, { placement: 'inline', expanded: true, previewing: this.previewing, onRendered: () => view.requestMeasure() });
+  }
+
+  destroy(dom: HTMLElement): void {
+    releaseCard(dom);
   }
 }
 
@@ -569,15 +621,7 @@ export class PreviewBlockWidget extends ItemWidget {
     const content = el.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' });
     renderedPreviews.set(el, this.actions.renderMarkdown(this.markdown, content, this.sourcePath));
     // Links in the preview are not followed, also not with the middle button: the text is not in the note yet.
-    const stopLinks = (event: MouseEvent): void => {
-      const target = event.target;
-      if (target instanceof windowOf(el).Element && target.closest('a')) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    el.addEventListener('click', stopLinks);
-    el.addEventListener('auxclick', stopLinks);
+    stopLinks(el);
     return el;
   }
 

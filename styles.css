@@ -615,7 +615,7 @@ body.is-mobile {
 }
 
 /* All text on a card, the agent's words and the note's text alike, has one type style; only the boxes around the note's text set it apart. */
-.tephra-card__meta,
+.tephra-card__text,
 .tephra-card__summary,
 .tephra-card__body {
   font-family: var(--font-interface);
@@ -623,6 +623,33 @@ body.is-mobile {
   line-height: var(--tephra-line-body);
   color: var(--tephra-text);
   overflow-wrap: anywhere;
+}
+
+/* The agent's words, rendered as Markdown like in the chat, with tight spacing. */
+.tephra-card__text {
+  --p-spacing: var(--tephra-space-1);
+  --list-indent: var(--tephra-space-4);
+}
+
+.tephra-card__text > :first-child {
+  margin-top: 0;
+}
+
+.tephra-card__text > :last-child {
+  margin-bottom: 0;
+}
+
+.tephra-card__text ul,
+.tephra-card__text ol {
+  margin-block: var(--tephra-space-1);
+  padding-inline-start: var(--tephra-space-4);
+}
+
+/* A wide formula or code block scrolls inside the card instead of widening it. */
+.tephra-card__text .math-block,
+.tephra-card__text pre {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .tephra-card__label {
@@ -638,7 +665,7 @@ body.is-mobile {
 
 /* Card text can be selected and copied; Obsidian turns selection off for its interface. */
 .tephra-card__body,
-.tephra-card__meta,
+.tephra-card__text,
 .tephra-card__summary {
   user-select: text;
 }
@@ -698,7 +725,7 @@ body.is-mobile {
   line-clamp: var(--tephra-preview-lines);
 }
 
-.tephra-card__body.is-clamped {
+.tephra-card__text.is-clamped {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;

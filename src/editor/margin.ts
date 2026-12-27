@@ -5,7 +5,7 @@ import { windowOf } from '../ui/dom';
 import { chooseLayout, stackEntries } from './marginLayout';
 import { NoteBlocks, type TableCell } from './previewRegion';
 import { activeItemId, annotationLayerField, hasCard, isExpanded, isPreviewing, itemAtCursor, setActiveEffect, setLayoutEffect, type CardLayout, type RenderItem } from './state';
-import { buildCard, buildMarker, PreviewBlockWidget, syncPreviewButton, type EditorActions } from './widgets';
+import { buildCard, buildMarker, PreviewBlockWidget, releaseCard, syncPreviewButton, type EditorActions } from './widgets';
 
 /** Narrowest text column that still gets a margin column beside it, in pixels. */
 const MIN_TEXT_WIDTH = 440;
@@ -158,6 +158,9 @@ class MarginView implements PluginValue {
 
   destroy(): void {
     this.destroyed = true;
+    for (const entry of this.entries.values()) {
+      releaseCard(entry.el);
+    }
     this.column.remove();
     this.links.remove();
     this.outline.remove();
@@ -193,6 +196,7 @@ class MarginView implements PluginValue {
           }
           el.addClass('is-settled');
           el.toggleClass(UNPLACED, entry.el.hasClass(UNPLACED));
+          releaseCard(entry.el);
           entry.el.replaceWith(el);
           entry.el = el;
           entry.signature = signature;
@@ -216,6 +220,7 @@ class MarginView implements PluginValue {
     }
     for (const [id, entry] of this.entries) {
       if (!wanted.has(id)) {
+        releaseCard(entry.el);
         entry.el.remove();
         entry.link?.remove();
         this.entries.delete(id);
@@ -228,7 +233,8 @@ class MarginView implements PluginValue {
     if (layout === 'inline') {
       return buildMarker(this.view, item, agentName, expanded);
     }
-    const card = buildCard(this.view, item, agentName, this.actions, { placement: 'margin', expanded, previewing });
+    // Rendered text can change the card's height after it is placed.
+    const card = buildCard(this.view, item, agentName, this.actions, { placement: 'margin', expanded, previewing, onRendered: () => this.measure() });
     card.addClass('tephra-card--margin');
     return card;
   }

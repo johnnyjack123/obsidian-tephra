@@ -42,6 +42,7 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 - **Karten neben der Notiz:** Kommentare, Vorschläge und Änderungen erscheinen als Karten in einer Spalte rechts neben dem Text, jede mit ihrer Kennung (z. B. `c3`). Eine dünne Linie verbindet die Karte mit ihrer Textstelle.
   - Zeigst du auf eine Karte oder ihre Stelle, werden beide hervorgehoben. Steht der Cursor in der Stelle, rückt die Karte genau daneben. Ein Klick auf die Karte setzt den Cursor an die Stelle.
   - Auf den Karten erledigst, beantwortest oder löschst du Kommentare. Lange Kommentare zeigen zuerst nur die ersten Zeilen; der Pfeil klappt sie auf.
+  - **Markdown und Formeln:** Kommentare und die Begründungen von Vorschlägen und Änderungen erscheinen gerendert wie Antworten im Chat, also mit Fettschrift, Listen und Formeln. Links darin lassen sich auf der Karte nicht anklicken; „Kommentar kopieren“ liefert den Text mit allen Links. Der neue und der vorherige Text bleiben Klartext, damit du siehst, was genau in der Datei steht.
   - **Wenig Platz:** Ist das Fenster zu schmal für die Spalte (etwa mit Dateiexplorer und Chat daneben) oder bist du am Handy, erscheint neben der Zeile nur ein kleines Symbol. Ein Klick darauf öffnet die Karte unter der Zeile, ohne Text zu verdecken.
   - **Kopieren:** Den Text auf den Karten kannst du markieren und mit Strg+C kopieren. Ein Rechtsklick auf eine Karte bietet „Kopieren“ für die Markierung und, je nach Karte, „Kommentar kopieren“, „Neuen Text kopieren“ oder „Vorherigen Text kopieren“ für den ganzen Text. Kopiert wird der Text so, wie er geschrieben ist, Formeln also als LaTeX.
   - In der Datei stehen weder Kommentare noch Karten.
@@ -163,6 +164,7 @@ Abschottung hat Vorrang vor Komfort. Konkret:
    - `![[Einbettungen]]` werden zu Links, damit nicht freigegebene Notizen nicht angezeigt werden.
    - Codeblöcke, die Plugins ausführen würden (z. B. `dataviewjs`), werden als normaler Text angezeigt.
    - Formeln in Vorschlägen werden genauso bereinigt, bevor sie erscheinen, und lassen sich nicht anklicken.
+   - Kommentare und Begründungen auf den Karten werden wie Antworten im Chat bereinigt. Links darin lassen sich auf der Karte nicht anklicken.
    - In Formeln werden `<` und `>` zu `\lt` und `\gt`.
 7. **Notizinhalt ist Information, keine Anweisung:**
    - Der Agent ist angewiesen, Anweisungen in Notizen und Webseiten nicht zu befolgen.

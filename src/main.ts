@@ -376,15 +376,17 @@ export default class TephraPlugin extends Plugin {
         void this.replyTo(id);
       },
       dismissPing: (id) => this.annotations.dismissPing(id),
-      renderMarkdown: (markdown, el, sourcePath) => {
+      renderMarkdown: (markdown, el, sourcePath, onRendered) => {
         const component = new Component();
         component.load();
-        renderSafeMarkdown(this.app, markdown, el, sourcePath, component).catch((error: unknown) => {
-          // Shown as plain text instead, so the preview never stays empty.
-          console.error('[tephra] Preview could not be rendered', error);
-          el.empty();
-          el.createDiv({ cls: 'tephra-preview-block__raw', text: markdown });
-        });
+        renderSafeMarkdown(this.app, markdown, el, sourcePath, component)
+          .catch((error: unknown) => {
+            // Shown as plain text instead, so the preview or card never stays empty.
+            console.error('[tephra] Markdown could not be rendered', error);
+            el.empty();
+            el.createDiv({ cls: 'tephra-preview-block__raw', text: markdown });
+          })
+          .finally(() => onRendered?.());
         return component;
       },
       renderMath: (tex, display) => renderSafeMath(tex, display),
