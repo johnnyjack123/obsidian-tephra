@@ -718,6 +718,8 @@ export const de: Messages = {
   'overview.week': 'Letzte 7 Tage',
   'overview.month': 'Letzte 30 Tage',
   'overview.older': 'Älter',
+  'editorNote.other': 'Im Editor ist eine andere Notiz offen: ',
+  'editorNote.switch': 'Zum Chat von {title} wechseln',
   'access.note.shared': 'Auch freigegeben für den Chat von ',
   'access.note.running': 'Ein Agent arbeitet gerade damit im Chat von ',
   'access.note.viaLink': 'Vom Agenten über einen Link angefragt',

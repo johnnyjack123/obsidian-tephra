@@ -1,6 +1,7 @@
 import { Component, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import type { LiveTurn } from '../agent/AgentRunner';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
+import { noteShown, type EditorNoteState } from '../core/noteFollow';
 import { MAX_REFERENCES } from '../core/references';
 import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, subfolderOf, unshareFolder } from '../core/folders';
 import { newId, scopeEntryFor } from '../core/session';
@@ -69,15 +70,19 @@ function modeInfo(mode: SessionMode): ModeInfo {
 
 /**
  * The chat sidebar. It always shows the session of the note that is
- * currently open (unless pinned), lets the user manage what the agent may
- * access, and lists all annotations of the session. Session actions live in
- * slash commands and the composer pills instead of a toolbar. An overview
- * lists the chats of all notes; opening one also opens its note.
+ * currently open (unless pinned, or while a note opened from the chat is
+ * shown, which a line below the header points out), lets the user manage
+ * what the agent may access, and lists all annotations of the session.
+ * Session actions live in slash commands and the composer pills instead of
+ * a toolbar. An overview lists the chats of all notes; opening one also
+ * opens its note.
  */
 export class ChatView extends ItemView {
   private notePath: string | null = null;
   private sessionId: string | null = null;
   private pinned = false;
+  /** The note in the editor beside the chat, and a note opened from the chat. */
+  private editorNote: EditorNoteState = { shown: null, held: null };
   private tab: Tab = 'chat';
   private draftMode: SessionMode;
   private draftProfileId: string | null = null;
@@ -182,20 +187,25 @@ export class ChatView extends ItemView {
     this.composerEl = root.createDiv({ cls: 'tephra-composer' });
     this.buildComposer();
 
-    this.registerEvent(
-      this.app.workspace.on('active-leaf-change', (leaf) => {
-        if (leaf?.view instanceof MarkdownView && leaf.view.file) {
-          this.followNote(leaf.view.file.path);
-        }
-      }),
-    );
+    this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.syncWithEditor()));
     this.registerEvent(
       this.app.workspace.on('file-open', (file) => {
+        // Also a note Obsidian opens inside another view, such as a card on a canvas.
         if (file instanceof TFile && file.extension === 'md') {
-          this.followNote(file.path);
+          this.editorNoteShown(file.path);
         }
       }),
     );
+    // A note that opens in a tab that is not the active one, for example while the chat has the focus, only changes the layout.
+    this.registerEvent(this.app.workspace.on('layout-change', () => this.syncWithEditor()));
+    this.registerEvent(
+      this.services.bridge.onNavigate((path) => {
+        this.editorNote = { ...this.editorNote, held: path };
+      }),
+    );
+    this.registerEvent(this.services.bridge.onNavigated(() => this.syncWithEditor()));
+    // A tab brought to the front without becoming active raises no event at all: look again before the user acts in the chat.
+    this.registerDomEvent(this.contentEl, 'focusin', () => this.syncWithEditor());
     this.registerEvent(
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
@@ -268,9 +278,10 @@ export class ChatView extends ItemView {
     this.register(() => this.stopLiveTimers());
     this.watchStatusBar();
 
-    const active = this.app.workspace.getActiveFile();
-    if (active && active.extension === 'md') {
-      this.followNote(active.path);
+    const shown = this.visibleNotePath();
+    this.editorNote = { shown, held: null };
+    if (shown) {
+      this.followNote(shown);
     } else {
       this.renderAll();
     }
@@ -321,9 +332,14 @@ export class ChatView extends ItemView {
     this.renderAll();
   }
 
-  /** Starts a fresh session for the current note on the next message. */
+  /**
+   * Starts a fresh session on the next message, for the note in the editor:
+   * also when the chat showed another note, for example one opened from the
+   * chat. A pinned chat starts it for its own note.
+   */
   startNewSession(): void {
-    if (!this.notePath) {
+    const target = (this.pinned ? null : this.editorNote.shown) ?? this.notePath;
+    if (!target) {
       new Notice(t('notice.openNoteFirst'));
       return;
     }
@@ -333,6 +349,8 @@ export class ChatView extends ItemView {
     this.draftWeb = current?.web ?? this.services.settings().web.enabledByDefault;
     this.draftEffort = current?.effort ?? null;
     this.draftModel = current?.model ?? null;
+    this.notePath = target;
+    this.editorNote = { ...this.editorNote, held: null };
     this.sessionId = null;
     this.tab = 'chat';
     this.overview = false;
@@ -378,6 +396,57 @@ export class ChatView extends ItemView {
     this.textarea.focus();
     const end = this.textarea.value.length;
     this.textarea.setSelectionRange(end, end);
+  }
+
+  /**
+   * The note the user sees in the editor: the active one, or, while the chat
+   * or another side view has the focus, the one last used in the main area.
+   */
+  private visibleNotePath(): string | null {
+    const workspace = this.app.workspace;
+    const active = workspace.getActiveViewOfType(MarkdownView);
+    if (active?.file) {
+      return active.file.path;
+    }
+    // An editor inside another view, such as a card on a canvas.
+    const embedded = workspace.activeEditor?.file;
+    if (embedded && embedded.extension === 'md') {
+      return embedded.path;
+    }
+    const recent = workspace.getMostRecentLeaf();
+    return recent?.view instanceof MarkdownView && recent.view.file ? recent.view.file.path : null;
+  }
+
+  private syncWithEditor(): void {
+    this.editorNoteShown(this.visibleNotePath());
+  }
+
+  /** Moves the chat along when the note in the editor changed, and updates the line that points out another note. */
+  private editorNoteShown(path: string | null): void {
+    const previous = this.editorNote.shown;
+    const { state, follow } = noteShown(this.editorNote, path, this.pinned);
+    this.editorNote = state;
+    if (follow) {
+      this.followNote(follow);
+    }
+    if (state.shown !== previous) {
+      this.renderAccessNotes();
+    }
+  }
+
+  /** Shows the chat of the note in the editor; a pinned chat is unpinned for it. */
+  private followEditorNote(): void {
+    const shown = this.editorNote.shown;
+    if (!shown) {
+      return;
+    }
+    this.editorNote = { shown, held: null };
+    if (this.pinned) {
+      this.pinned = false;
+      new Notice(t('notice.unpinned'));
+    }
+    this.followNote(shown);
+    this.renderHeader();
   }
 
   private followNote(path: string): void {
@@ -454,9 +523,10 @@ export class ChatView extends ItemView {
   private togglePin(): void {
     this.pinned = !this.pinned;
     if (!this.pinned) {
-      const active = this.app.workspace.getActiveFile();
-      if (active && active.extension === 'md') {
-        this.followNote(active.path);
+      const shown = this.visibleNotePath();
+      this.editorNote = { shown, held: null };
+      if (shown) {
+        this.followNote(shown);
       }
     }
     this.renderHeader();
@@ -605,6 +675,17 @@ export class ChatView extends ItemView {
       return;
     }
     const path = this.notePath;
+    const shown = this.editorNote.shown;
+    if (shown && shown !== path) {
+      // The chat stays on its note while one opened from it is shown, or while it is pinned: this line says so.
+      const title = noteTitle(shown);
+      const row = container.createDiv({ cls: 'tephra-access-note tephra-access-note--editor', attr: { role: 'status' } });
+      icon(row, 'file-text', 'tephra-access-note__icon');
+      const text = row.createDiv({ cls: 'tephra-access-note__text', attr: { title: `${t('editorNote.other')}${title}` } });
+      text.appendText(t('editorNote.other'));
+      text.createEl('strong', { text: title });
+      button(row, { icon: 'arrow-right-left', ariaLabel: t('editorNote.switch', { title }), variant: 'ghost', cls: 'tephra-btn--small' }, () => this.followEditorNote());
+    }
     for (const session of this.services.sessions.foreignAccess(path).slice(0, 3)) {
       const entry = scopeEntryFor(session, path);
       const running = this.services.runner.isRunning(session.id);
@@ -786,9 +867,11 @@ export class ChatView extends ItemView {
     const open = this.app.workspace.getLeavesOfType('markdown').find((leaf) => leaf.view instanceof MarkdownView && leaf.view.file?.path === path);
     if (open) {
       await this.app.workspace.revealLeaf(open);
-      return;
+    } else {
+      await this.app.workspace.getLeaf(false).openFile(file);
     }
-    await this.app.workspace.getLeaf(false).openFile(file);
+    // Bringing an open tab to the front does not tell Obsidian's events which note is shown now.
+    this.syncWithEditor();
   }
 
   // ------------------------------------------------------------ status bar
@@ -1885,7 +1968,7 @@ export class ChatView extends ItemView {
     const link = titleLine.createEl('a', { cls: 'tephra-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
     link.addEventListener('click', (event) => {
       event.preventDefault();
-      void this.app.workspace.openLinkText(entry.path, '', false);
+      void this.services.bridge.openNote(entry.path, '');
     });
     badge(titleLine, entry.handle, 'agent');
     if (entry.source !== 'folder') {

@@ -719,6 +719,8 @@ export const en = {
   'overview.week': 'Last 7 days',
   'overview.month': 'Last 30 days',
   'overview.older': 'Older',
+  'editorNote.other': 'Another note is open in the editor: ',
+  'editorNote.switch': 'Switch to the chat of {title}',
   'access.note.shared': 'Also shared with the chat of ',
   'access.note.running': 'An agent is working with this note in the chat of ',
   'access.note.viaLink': 'Requested by the agent via a link',

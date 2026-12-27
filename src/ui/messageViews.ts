@@ -199,7 +199,7 @@ export function wireInternalLinks(ctx: Pick<MessageRenderContext, 'services' | '
         new Notice(t('notice.linkMissing', { link: shorten(href, 60) }));
         return;
       }
-      void ctx.services.app.workspace.openLinkText(href, ctx.session.originPath, false);
+      void ctx.services.bridge.openNote(href, ctx.session.originPath);
     }
   });
 }
@@ -600,7 +600,7 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
     }
     el.createDiv({ cls: 'tephra-consent__hint', text: modeHint(ctx.session) });
     button(el, { label: t('consent.link.peek'), icon: 'file-search', variant: 'ghost', cls: 'tephra-consent__peek' }, () => {
-      void ctx.services.app.workspace.openLinkText(message.path, '', 'tab');
+      void ctx.services.bridge.openNote(message.path, '', true);
     });
     if (pending) {
       const actions = el.createDiv({ cls: 'tephra-consent__actions' });

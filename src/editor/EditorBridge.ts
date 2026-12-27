@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { MarkdownView, Notice, type App, type WorkspaceLeaf } from 'obsidian';
+import { Events, getLinkpath, MarkdownView, Notice, TFile, type App, type EventRef, type WorkspaceLeaf } from 'obsidian';
 import { createAnchor, resolveAnchor } from '../core/anchor';
 import type { AnnotationService, ReportedPosition } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
@@ -27,6 +27,7 @@ const FLASH_MS = 1600;
  */
 export class EditorBridge {
   private readonly views = new Map<EditorView, ViewEntry>();
+  private readonly events = new Events();
   private tickHandle: number | null = null;
 
   /**
@@ -291,6 +292,50 @@ export class EditorBridge {
     this.annotations.reportPositions(entry.path, doc, positions);
   }
 
+  /**
+   * Subscribes to notes Tephra opens itself (a passage, a link or a shared
+   * note clicked in the chat). Called before the note opens, so the chat can
+   * stay on its own note instead of following.
+   *
+   * @param callback - Receives the path of the note about to open.
+   * @returns Reference for `registerEvent` / `offref`.
+   */
+  onNavigate(callback: (path: string) => void): EventRef {
+    return this.events.on('navigate', (...data: unknown[]) => callback(data[0] as string));
+  }
+
+  /**
+   * Subscribes to the end of such a navigation, once the note is shown.
+   * Bringing a note's open tab to the front does not tell Obsidian's own
+   * events which note is shown now.
+   *
+   * @param callback - Called with the path of the note now shown.
+   * @returns Reference for `registerEvent` / `offref`.
+   */
+  onNavigated(callback: (path: string) => void): EventRef {
+    return this.events.on('navigated', (...data: unknown[]) => callback(data[0] as string));
+  }
+
+  /**
+   * Opens a note from a link or path the chat shows, like a click on a link
+   * in a note (a heading after `#` is scrolled to).
+   *
+   * @param linktext - Vault path or link text.
+   * @param sourcePath - Note the link text resolves against.
+   * @param newTab - Open it in a new tab.
+   */
+  async openNote(linktext: string, sourcePath: string, newTab = false): Promise<void> {
+    const direct = this.app.vault.getAbstractFileByPath(linktext);
+    const file = direct instanceof TFile ? direct : this.app.metadataCache.getFirstLinkpathDest(getLinkpath(linktext), sourcePath);
+    if (file) {
+      this.events.trigger('navigate', file.path);
+    }
+    await this.app.workspace.openLinkText(linktext, sourcePath, newTab ? 'tab' : false);
+    if (file) {
+      this.events.trigger('navigated', file.path);
+    }
+  }
+
   private options(): { showChanges: boolean; commentsExpanded: boolean; agentName: string } {
     const settings = this.settings();
     return { showChanges: settings.showChanges, commentsExpanded: settings.commentsExpanded, agentName: settings.agentName || 'Agent' };
@@ -309,12 +354,14 @@ export class EditorBridge {
       new Notice(t('notice.noteMissing'));
       return;
     }
+    this.events.trigger('navigate', target.path);
     let leaf: WorkspaceLeaf | null = this.app.workspace.getLeavesOfType('markdown').find((l) => l.view instanceof MarkdownView && l.view.file?.path === target.path) ?? null;
     if (!leaf) {
       leaf = this.app.workspace.getMostRecentLeaf() ?? this.app.workspace.getLeaf(true);
       await leaf.openFile(file);
     }
     await this.app.workspace.revealLeaf(leaf);
+    this.events.trigger('navigated', target.path);
     const markdownView = leaf.view instanceof MarkdownView ? leaf.view : null;
     if (!markdownView) {
       return;

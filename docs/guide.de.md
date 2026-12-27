@@ -20,7 +20,9 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 
 ## Funktionen
 
-- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der aktiven Notiz. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
+- **Sitzung pro Notiz:** Jede Sitzung gehört zu der Notiz, aus der du sie gestartet hast. Der Chat folgt der Notiz, die im Editor offen ist, auch wenn sie sich öffnet, während du im Chat bist. Angeheftet (`/pin`) bleibt er bei einer Notiz. Pro Notiz kann es mehrere Sitzungen geben, zwischen denen du mit `/sessions` wechselst.
+  - **Notizen aus dem Chat öffnen:** Öffnest du aus dem Chat heraus eine andere Notiz (über einen Link, eine zitierte Stelle, den Sprung zu einer Änderung oder die Freigabeliste), bleibt der Chat bei seiner Notiz. Unter dem Kopf steht dann „Im Editor ist eine andere Notiz offen“ mit ihrem Namen; der Knopf daneben wechselt zu ihrem Chat. Sobald du im Editor zu einer weiteren Notiz gehst, folgt der Chat wieder.
+  - **Neuer Chat:** Ein neuer Chat gehört immer zu der Notiz, die im Editor offen ist, auch wenn der Chat gerade eine andere zeigt. Nur ein angehefteter Chat startet ihn für seine eigene Notiz.
 - **Alle Chats im Überblick:** Der Knopf links oben (oder „Alle Chats …“ im ⋯-Menü) zeigt die Chats aller Notizen, nach Tagen gruppiert und durchsuchbar. Jeder Eintrag zeigt Notiz, erste Frage, Modus, Anzahl der Nachrichten und bisherige Kosten. Ein Klick öffnet den Chat und springt zur Notiz. Ist sie schon in einem Tab offen, wird dieser Tab nach vorn geholt. Rechtsklick bietet „Löschen“.
 - **Freigabe beim ersten Senden:** Bevor die erste Nachricht rausgeht, fragt das Plugin, ob der Agent die Notiz sehen darf. Was er damit tun darf, bestimmt allein der Modus.
 - **Verlinkte Notizen auf Anfrage:** Der Agent sieht nur die Links in freigegebenen Notizen. Will er eine verlinkte Notiz öffnen, erscheint im Chat eine Anfrage, die du annimmst oder ablehnst. Abgelehnte Notizen fragt er nicht erneut an.
