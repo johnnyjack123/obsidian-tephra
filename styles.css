@@ -614,13 +614,19 @@ body.is-mobile {
   white-space: nowrap;
 }
 
-.tephra-card__meta {
-  margin-bottom: var(--tephra-space-1);
-  color: var(--tephra-text-muted);
-  font-size: var(--tephra-font-xs);
+/* All text on a card, the agent's words and the note's text alike, has one type style; only the boxes around the note's text set it apart. */
+.tephra-card__meta,
+.tephra-card__summary,
+.tephra-card__body {
+  font-family: var(--font-interface);
+  font-size: var(--tephra-font-s);
+  line-height: var(--tephra-line-body);
+  color: var(--tephra-text);
+  overflow-wrap: anywhere;
 }
 
 .tephra-card__label {
+  margin-top: var(--tephra-space-1);
   margin-bottom: var(--tephra-space-hair);
   color: var(--tephra-text-muted);
   font-size: var(--tephra-font-xs);
@@ -628,7 +634,6 @@ body.is-mobile {
 
 .tephra-card__body {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* Card text can be selected and copied; Obsidian turns selection off for its interface. */
@@ -642,7 +647,6 @@ body.is-mobile {
 .tephra-card__body--delete {
   padding: var(--tephra-space-1) var(--tephra-space-2);
   border-radius: var(--tephra-radius-s);
-  font-family: var(--font-text);
 }
 
 .tephra-card__body--insert {
@@ -656,7 +660,7 @@ body.is-mobile {
 
 /* A suggestion whose new text adds links, images, HTML or plugin code. */
 .tephra-card__warning {
-  margin-bottom: var(--tephra-space-1);
+  margin-top: var(--tephra-space-1);
   padding: var(--tephra-space-1) var(--tephra-space-2);
   border-radius: var(--tephra-radius-s);
   background: var(--tephra-warning-bg);
@@ -692,9 +696,6 @@ body.is-mobile {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--tephra-preview-lines);
   line-clamp: var(--tephra-preview-lines);
-  color: var(--tephra-text-muted);
-  font-size: var(--tephra-font-xs);
-  overflow-wrap: anywhere;
 }
 
 .tephra-card__body.is-clamped {
