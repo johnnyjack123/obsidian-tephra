@@ -211,6 +211,8 @@ export class AgentRunner extends Events {
     this.trigger('running', session.id, true);
     let scopePaths: string[] = [];
     try {
+      // Notes the settings share with every chat, in case they changed since the chat was last shown.
+      this.ctx.sessions.applyAlwaysShared(session);
       if (!scopeEntryFor(session, session.originPath)) {
         if (!this.ctx.notes.getFile(session.originPath)) {
           this.pushEvent(session, t('run.originMissing'), 'error');

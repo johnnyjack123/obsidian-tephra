@@ -19,8 +19,11 @@ export type SessionMode = 'feedback' | 'propose' | 'edit';
  */
 export type EffortSetting = 'default' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-/** How a note ended up in the session scope. */
-export type ScopeSource = 'origin' | 'user' | 'link-request' | 'folder';
+/**
+ * How a note ended up in the session scope. `always`: the user shares the
+ * note with every chat in the settings.
+ */
+export type ScopeSource = 'origin' | 'user' | 'link-request' | 'folder' | 'always';
 
 /**
  * One note the agent may access in a session. The agent only ever sees the
@@ -441,6 +444,8 @@ export interface Session {
   coverage?: Record<string, CoverageRecord>;
   /** Link targets the user denied, so the agent is not allowed to nag. */
   deniedPaths: string[];
+  /** Notes shared with every chat in the settings that the user unshared in this chat; they stay out of it. */
+  optedOut?: string[];
   /** Whether the agent may research on the web in this session (missing in older sessions = off). */
   web?: boolean;
   /** Reasoning effort chosen for this chat; missing or `null` = the profile's default. */

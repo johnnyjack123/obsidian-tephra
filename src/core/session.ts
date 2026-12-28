@@ -79,6 +79,9 @@ export function migrateSession(session: Session): Session {
       delete entry.folder;
     }
   }
+  if (session.optedOut !== undefined) {
+    session.optedOut = Array.isArray(session.optedOut) ? session.optedOut.filter((path) => typeof path === 'string') : [];
+  }
   if (typeof session.announcedFolders !== 'object' || session.announcedFolders === null || Array.isArray(session.announcedFolders)) {
     delete session.announcedFolders;
   }
@@ -120,7 +123,7 @@ function isValidScopeEntry(value: unknown): value is ScopeEntry {
     typeof entry.path === 'string' &&
     entry.path.length > 0 &&
     typeof entry.grantedAt === 'number' &&
-    ['origin', 'user', 'link-request', 'folder'].includes(entry.source as string) &&
+    ['origin', 'user', 'link-request', 'folder', 'always'].includes(entry.source as string) &&
     (entry.folder === undefined || typeof entry.folder === 'string')
   );
 }
@@ -183,7 +186,38 @@ export function grantAccess(session: Session, path: string, source: ScopeSource)
   const entry: ScopeEntry = { handle, path, grantedAt: Date.now(), source };
   session.scope.push(entry);
   session.deniedPaths = session.deniedPaths.filter((p) => p !== path);
+  if (session.optedOut) {
+    session.optedOut = session.optedOut.filter((p) => p !== path);
+  }
   return entry;
+}
+
+/**
+ * Brings a chat in line with the notes the settings share with every chat:
+ * shares those that exist and that the user did not unshare in this chat,
+ * without asking, and unshares those that are no longer in the settings.
+ * Notes the chat got another way keep their entry.
+ *
+ * @param session - The session to modify.
+ * @param always - Vault paths the settings share with every chat.
+ * @param exists - Tells whether a note exists.
+ * @returns The entries added and the paths unshared.
+ */
+export function reconcileAlwaysShared(session: Session, always: readonly string[], exists: (path: string) => boolean): { added: ScopeEntry[]; revoked: string[] } {
+  const added: ScopeEntry[] = [];
+  for (const path of always) {
+    if (exists(path) && !session.optedOut?.includes(path) && !scopeEntryFor(session, path)) {
+      added.push(grantAccess(session, path, 'always'));
+    }
+  }
+  const revoked: string[] = [];
+  for (const entry of [...session.scope]) {
+    if (entry.source === 'always' && !always.includes(entry.path)) {
+      revokeAccess(session, entry.path);
+      revoked.push(entry.path);
+    }
+  }
+  return { added, revoked };
 }
 
 /**
@@ -296,6 +330,9 @@ export function renamePath(session: Session, oldPath: string, newPath: string): 
     delete session.coverage[oldPath];
   }
   session.deniedPaths = session.deniedPaths.map((p) => (p === oldPath ? newPath : p));
+  if (session.optedOut) {
+    session.optedOut = session.optedOut.map((p) => (p === oldPath ? newPath : p));
+  }
   for (const annotation of session.annotations) {
     if (annotation.path === oldPath) {
       annotation.path = newPath;

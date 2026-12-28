@@ -143,6 +143,7 @@ export function unshareFolder(session: Session, folder: string): string[] {
 /**
  * Revokes one note on the user's request. If a shared folder contains it, the
  * note is excluded from that folder, so the folder does not share it again.
+ * It is also kept out of this chat if the settings share it with every chat.
  *
  * @param session - The session to modify.
  * @param path - Vault path of the note.
@@ -154,7 +155,11 @@ export function revokeNote(session: Session, path: string): boolean {
       grant.excluded.push(path);
     }
   }
-  return revokeAccess(session, path);
+  const revoked = revokeAccess(session, path);
+  if (revoked && !session.optedOut?.includes(path)) {
+    (session.optedOut ??= []).push(path);
+  }
+  return revoked;
 }
 
 /**

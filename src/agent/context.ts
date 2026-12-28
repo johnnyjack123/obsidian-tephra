@@ -61,6 +61,7 @@ const MAX_LISTED_SECTIONS = 6;
  * changes since the last turn, and, if enabled, the origin note when the
  * agent has not seen its current version: short notes in full, long notes
  * (see {@link readsBySection}) as an outline the agent can pick sections from.
+ * Notes the settings share with every chat are attached the same way, always.
  * A base comes with the notes it shows, so a change there counts as a new
  * version too.
  *
@@ -124,12 +125,12 @@ export async function buildTurnContext(
     infos.push(info);
   }
 
-  // Decide what of the origin note goes along with this message.
+  // Decide what of the origin note, and of the notes shared with every chat, goes along with this message.
   const attachments: string[] = [];
   const embeddedPaths: string[] = [];
   for (const info of infos) {
     const isOrigin = info.entry.path === session.originPath;
-    if (isOrigin && settings.autoAttachOrigin) {
+    if ((isOrigin && settings.autoAttachOrigin) || info.entry.source === 'always') {
       attach(info, session, settings, attachments, embeddedPaths);
     }
   }
@@ -296,7 +297,7 @@ export function languageName(tag: string): string {
 function describeNote(session: Session, info: NoteInfo, settings: TephraSettings): string {
   const { entry, content, outline } = info;
   const kind = noteKindOf(entry.path);
-  const roles = [entry.path === session.originPath ? 'origin' : '', kind === 'canvas' ? 'canvas' : kind === 'base' ? 'base' : ''].filter(Boolean);
+  const roles = [entry.path === session.originPath ? 'origin' : '', entry.source === 'always' ? 'always shared' : '', kind === 'canvas' ? 'canvas' : kind === 'base' ? 'base' : ''].filter(Boolean);
   const role = roles.length > 0 ? ` (${roles.join(', ')})` : '';
   const head = `- ${entry.handle} "${info.title}"${role}`;
   if (content === null || outline === null) {

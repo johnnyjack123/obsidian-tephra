@@ -1,5 +1,6 @@
 import type { GuardSettings } from './core/editValidator';
 import { MAX_RECENT_MODELS, type RecentModel } from './core/models';
+import { noteKindOf } from './core/noteFiles';
 import type { EffortSetting, SessionMode } from './types';
 
 export type { EffortSetting };
@@ -127,7 +128,16 @@ export interface TephraSettings {
    * the prompt cache once; at most {@link MAX_PERSONAL_INSTRUCTIONS} characters.
    */
   personalInstructions: string;
+  /**
+   * Notes shared with every chat without asking (vault paths of Markdown
+   * notes, canvases and bases), at most {@link MAX_ALWAYS_SHARED}. Each chat
+   * lists them under its access like any other shared note.
+   */
+  alwaysShared: string[];
 }
+
+/** Most notes the settings can share with every chat. */
+export const MAX_ALWAYS_SHARED = 20;
 
 /** Maximum length of {@link TephraSettings.personalInstructions} in characters. */
 export const MAX_PERSONAL_INSTRUCTIONS = 4000;
@@ -294,6 +304,7 @@ export const DEFAULT_SETTINGS: TephraSettings = {
   web: DEFAULT_WEB,
   recentModels: [],
   personalInstructions: '',
+  alwaysShared: [],
 };
 
 /**
@@ -328,7 +339,17 @@ export function mergeSettings(stored: unknown): TephraSettings {
     web: sanitizeWeb(data.web),
     recentModels: sanitizeRecents(data.recentModels, profiles),
     personalInstructions: typeof data.personalInstructions === 'string' ? data.personalInstructions.slice(0, MAX_PERSONAL_INSTRUCTIONS) : '',
+    alwaysShared: sanitizeAlwaysShared(data.alwaysShared),
   };
+}
+
+/** Keeps distinct path strings of shareable files; the note gate checks each path again on every access. */
+function sanitizeAlwaysShared(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const paths = (raw as unknown[]).filter((path): path is string => typeof path === 'string' && noteKindOf(path) !== null);
+  return [...new Set(paths)].slice(0, MAX_ALWAYS_SHARED);
 }
 
 function sanitizeRecents(raw: unknown, profiles: ProviderProfile[]): RecentModel[] {

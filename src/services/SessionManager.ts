@@ -1,6 +1,6 @@
 import { Events, type EventRef } from 'obsidian';
 import { folderDeleted, folderRenamed, isInFolder, normalizeFolder, reconcileFolder } from '../core/folders';
-import { createSession, migrateSession, newId, redactPath, renamePath } from '../core/session';
+import { createSession, migrateSession, newId, reconcileAlwaysShared, redactPath, renamePath } from '../core/session';
 import { locale, t } from '../i18n';
 import type { SessionStore } from '../store/SessionStore';
 import type { Session, SessionMode } from '../types';
@@ -14,6 +14,7 @@ import type { Session, SessionMode } from '../types';
  */
 export class SessionManager extends Events {
   private readonly sessions = new Map<string, Session>();
+  private alwaysShared: (() => AlwaysShared) | null = null;
 
   /**
    * @param store - Persistence backend.
@@ -88,15 +89,59 @@ export class SessionManager extends Events {
 
   /**
    * Lists sessions of other notes that can access a note, i.e. where the
-   * note was shared by the user or on the agent's request.
+   * note was shared by the user or on the agent's request. Shares from the
+   * settings, which every chat has, are left out.
    *
    * @param path - Vault path of the note.
    * @returns Sessions whose origin is a different note, newest first.
    */
   foreignAccess(path: string): Session[] {
     return this.all()
-      .filter((session) => session.originPath !== path && session.scope.some((entry) => entry.path === path))
+      .filter((session) => session.originPath !== path && session.scope.some((entry) => entry.path === path && entry.source !== 'always'))
       .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * Sets where the notes shared with every chat come from. New chats get
+   * them at once; {@link applyAlwaysShared} brings existing chats in line.
+   *
+   * @param source - Returns the paths from the settings and tells whether a note exists.
+   */
+  useAlwaysShared(source: () => AlwaysShared): void {
+    this.alwaysShared = source;
+  }
+
+  /**
+   * Shares the notes from the settings with every chat (or one) and unshares
+   * notes that were removed from the settings. Chats that already have
+   * messages note each change.
+   *
+   * @param only - Limits the update to this session.
+   * @returns Number of notes added or unshared.
+   */
+  applyAlwaysShared(only?: Session): number {
+    const source = this.alwaysShared?.();
+    if (!source) {
+      return 0;
+    }
+    let changes = 0;
+    for (const session of only ? [only] : [...this.sessions.values()]) {
+      const { added, revoked } = reconcileAlwaysShared(session, source.paths, source.exists);
+      if (added.length + revoked.length === 0) {
+        continue;
+      }
+      if (session.messages.length > 0) {
+        for (const entry of added) {
+          this.noteEvent(session, t('event.alwaysAdded', { title: titleOf(entry.path) }));
+        }
+        for (const path of revoked) {
+          this.noteEvent(session, t('event.alwaysRemoved', { title: titleOf(path) }));
+        }
+      }
+      changes += added.length + revoked.length;
+      this.touch(session);
+    }
+    return changes;
   }
 
   /**
@@ -125,6 +170,10 @@ export class SessionManager extends Events {
     const session = createSession(path, mode, `${name} · ${date}`);
     session.profileId = profileId;
     session.web = web;
+    const always = this.alwaysShared?.();
+    if (always) {
+      reconcileAlwaysShared(session, always.paths, always.exists);
+    }
     this.sessions.set(session.id, session);
     this.store.scheduleSave(session);
     this.trigger('sessions-changed');
@@ -284,4 +333,12 @@ export class SessionManager extends Events {
 
 function titleOf(path: string): string {
   return path.split('/').pop()?.replace(/\.md$/, '') ?? path;
+}
+
+/** The notes the settings share with every chat. */
+export interface AlwaysShared {
+  /** Their vault paths. */
+  paths: readonly string[];
+  /** Tells whether a note exists; missing notes are not shared until they are back. */
+  exists: (path: string) => boolean;
 }

@@ -693,6 +693,13 @@ export class ChatView extends ItemView {
       text.createEl('strong', { text: title });
       button(row, { icon: 'arrow-right-left', ariaLabel: t('editorNote.switch', { title }), variant: 'ghost', cls: 'tephra-btn--small' }, () => this.followEditorNote());
     }
+    if (this.services.settings().alwaysShared.includes(path)) {
+      // Shared with every chat in the settings: one line instead of one per chat.
+      const row = container.createDiv({ cls: 'tephra-access-note', attr: { role: 'status' } });
+      icon(row, 'pin', 'tephra-access-note__icon');
+      row.createDiv({ cls: 'tephra-access-note__text', text: t('access.note.always'), attr: { title: t('access.note.always') } });
+      button(row, { icon: 'settings', ariaLabel: t('access.note.alwaysSettings'), variant: 'ghost', cls: 'tephra-btn--small' }, () => this.services.openSettings());
+    }
     for (const session of this.services.sessions.foreignAccess(path).slice(0, 3)) {
       const entry = scopeEntryFor(session, path);
       const running = this.services.runner.isRunning(session.id);
@@ -1008,7 +1015,9 @@ export class ChatView extends ItemView {
       return;
     }
     el.createDiv({ cls: 'tephra-empty__title', text: t('empty.title', { title: noteTitle(this.notePath) }) });
-    el.createDiv({ cls: 'tephra-empty__text', text: t('empty.text') });
+    // A note shared with every chat needs no question on the first message.
+    const always = this.services.settings().alwaysShared.includes(this.notePath);
+    el.createDiv({ cls: 'tephra-empty__text', text: t(always ? 'empty.textAlways' : 'empty.text') });
     const prompts = el.createDiv({ cls: 'tephra-empty__prompts' });
     const markdown = noteKindOf(this.notePath) === 'markdown';
     for (const key of QUICK_PROMPTS.filter((prompt) => markdown || prompt !== 'empty.prompt.proofread')) {
@@ -1980,8 +1989,13 @@ export class ChatView extends ItemView {
     });
     badge(titleLine, entry.handle, 'agent');
     if (entry.source !== 'folder') {
-      const sourceLabel = entry.source === 'origin' ? t('scope.source.origin') : entry.source === 'user' ? t('scope.source.user') : t('scope.source.link');
-      badge(titleLine, sourceLabel, 'neutral');
+      const labels: Record<Exclude<ScopeEntry['source'], 'folder'>, string> = {
+        origin: t('scope.source.origin'),
+        user: t('scope.source.user'),
+        'link-request': t('scope.source.link'),
+        always: t('scope.source.always'),
+      };
+      badge(titleLine, labels[entry.source], 'neutral');
     }
     const location = folder === undefined ? entry.path : subfolderOf(entry.path, folder);
     if (location) {

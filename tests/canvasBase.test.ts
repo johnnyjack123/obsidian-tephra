@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseYaml } from 'obsidian';
+import { buildTurnContext } from '../src/agent/context';
 import { linkMatches } from '../src/agent/tools';
 import { formatBaseResults, MAX_BASE_ROWS, type BaseViewResult } from '../src/core/baseResults';
 import { canvasLinks, canvasProblems } from '../src/core/canvas';
 import { applyHunks, lineDiff, mergeHunks } from '../src/core/editValidator';
 import { noteKindOf, noteProblems, outlineFor } from '../src/core/noteFiles';
 import { createSession, grantAccess, revokeAccess } from '../src/core/session';
+import type { NoteAccess } from '../src/services/NoteAccess';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import { makeHarness } from './support/harness';
 
 const CANVAS = [
@@ -233,3 +236,29 @@ test('unsharing a base removes what it showed from the history', () => {
   assert.doesNotMatch(message.context, /Steuer|views/);
 });
 
+test('notes shared with every chat go along whenever they changed, a base with what it shows', async () => {
+  const docs: Record<string, string> = { 'a.md': 'Origin text.', 'TODOs.base': BASE };
+  const notes = { readContent: async (path: string) => docs[path] ?? null } as unknown as NoteAccess;
+  let rows = [{ path: 'Aufgaben/Steuer.md', values: ['Steuer', 'offen'] }];
+  const bases = { read: async () => ({ ok: true as const, views: [{ ...TODO_VIEW, rows, total: rows.length }] }) };
+  const settings = { ...DEFAULT_SETTINGS, autoAttachOrigin: false };
+  const session = createSession('a.md', 'propose', 'Test');
+  grantAccess(session, 'a.md', 'origin');
+  grantAccess(session, 'TODOs.base', 'always');
+  const env = { now: new Date('2026-12-28T10:00:00Z'), timeZone: 'UTC', language: 'de-DE', model: null };
+  const web = { enabled: false, problem: null };
+
+  const first = await buildTurnContext(session, notes, settings, web, env, undefined, bases);
+  assert.match(first.context, /- n2 "TODOs.base" \(always shared, base\)/);
+  assert.match(first.context, /<note handle="n2" title="TODOs.base" kind="base"/);
+  assert.match(first.context, /\| Aufgaben\/Steuer\.md \| Steuer \| offen \|/);
+  assert.doesNotMatch(first.context, /Origin text/, 'the origin follows its own setting');
+  assert.deepEqual(first.embeddedPaths, ['TODOs.base']);
+
+  const second = await buildTurnContext(session, notes, settings, web, env, undefined, bases);
+  assert.doesNotMatch(second.context, /<base_results/, 'unchanged: not sent again');
+
+  rows = [...rows, { path: 'Aufgaben/Zahnarzt.md', values: ['Zahnarzt', 'offen'] }];
+  const third = await buildTurnContext(session, notes, settings, web, env, undefined, bases);
+  assert.match(third.context, /Zahnarzt/, 'a new entry in the base counts as a change');
+});

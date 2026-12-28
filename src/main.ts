@@ -65,6 +65,7 @@ export default class TephraPlugin extends Plugin {
     this.sessions = new SessionManager(new SessionStore(folder));
     await this.sessions.load();
     this.notes = new NoteAccess(this.app);
+    this.sessions.useAlwaysShared(() => ({ paths: this.config.alwaysShared, exists: (path) => this.notes.getFile(path) !== null }));
     this.agentUrls = new AgentUrlRegistry(folder);
     await this.agentUrls.load();
     this.register(this.notes.onWrite((write) => this.agentUrls.recordWrite(write)));
@@ -186,6 +187,10 @@ export default class TephraPlugin extends Plugin {
     this.registerEvent(
       this.app.vault.on('rename', (file, oldPath) => {
         if (file instanceof TFile) {
+          if (this.config.alwaysShared.includes(oldPath)) {
+            this.config.alwaysShared = this.config.alwaysShared.map((path) => (path === oldPath ? file.path : path));
+            void this.saveData(this.config);
+          }
           this.sessions.handleRename(oldPath, file.path);
           this.cursor.rename(oldPath, file.path);
           this.references.rename(oldPath, file.path);
@@ -245,6 +250,7 @@ export default class TephraPlugin extends Plugin {
       }
     }
     this.sessions.reconcileFolders((folder) => this.notesInFolder(folder));
+    this.sessions.applyAlwaysShared();
     void this.flashcards.reconcile(exists);
   }
 
@@ -255,7 +261,8 @@ export default class TephraPlugin extends Plugin {
     // Debounced: a renamed folder reports itself and every note in it; check membership once all are through.
     this.folderSyncTimer = window.setTimeout(() => {
       this.folderSyncTimer = null;
-      if (this.sessions.reconcileFolders((folder) => this.notesInFolder(folder)) > 0) {
+      // A note shared with every chat may have come back (restored, synced).
+      if (this.sessions.reconcileFolders((folder) => this.notesInFolder(folder)) + this.sessions.applyAlwaysShared() > 0) {
         this.bridge.refreshAll();
       }
     }, 300);
@@ -290,6 +297,7 @@ export default class TephraPlugin extends Plugin {
 
   private async saveSettings(): Promise<void> {
     await this.saveData(this.config);
+    this.sessions.applyAlwaysShared();
     this.bridge.refreshAll();
   }
 

@@ -14,9 +14,9 @@ import { connectedNotes, filterConnectedNotes, type ConnectedNote } from '../cor
 import { newId } from '../core/session';
 import { formatNumber, t, tCount } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
-import { DEFAULT_PROFILES, DEFAULT_SETTINGS, DEFAULT_WEB, MAX_PERSONAL_INSTRUCTIONS, SETTING_RANGES, STRATA_PROFILE, type ProviderProfile, type WebSettings } from '../settings';
-import { icon } from './dom';
-import { ConfirmModal } from './modals';
+import { DEFAULT_PROFILES, DEFAULT_SETTINGS, DEFAULT_WEB, MAX_ALWAYS_SHARED, MAX_PERSONAL_INSTRUCTIONS, SETTING_RANGES, STRATA_PROFILE, type ProviderProfile, type WebSettings } from '../settings';
+import { icon, noteTitle } from './dom';
+import { ConfirmModal, NotePickerModal } from './modals';
 import { ProfilePage } from './ProfilePage';
 import { controlBinding, outlineThresholdError, profileSummary, profileTitles, type ControlKey } from './settingsData';
 
@@ -65,7 +65,7 @@ export class TephraSettingTab extends PluginSettingTab {
    * @returns The groups of the tab, top to bottom.
    */
   getSettingDefinitions(): SettingDefinitionItem[] {
-    return [this.modelsList(), this.chatGroup(), this.webGroup(), this.safetyGroup(), this.displayGroup(), this.dataGroup()];
+    return [this.modelsList(), this.chatGroup(), this.alwaysSharedList(), this.webGroup(), this.safetyGroup(), this.displayGroup(), this.dataGroup()];
   }
 
   /**
@@ -171,6 +171,55 @@ export class TephraSettingTab extends PluginSettingTab {
       },
     ];
     return { type: 'group', heading: t('settings.chat'), items };
+  }
+
+  /**
+   * Notes every chat gets without asking, such as a base with open tasks.
+   * Each chat lists them under its access, where the user can unshare one
+   * for that chat; this list is the only place to change them for all chats.
+   */
+  private alwaysSharedList(): SettingDefinitionList<ControlKey> {
+    const settings = this.services.settings();
+    const store = async (paths: string[]): Promise<void> => {
+      settings.alwaysShared = paths;
+      await this.services.saveSettings();
+      this.update();
+    };
+    return {
+      type: 'list',
+      heading: t('settings.alwaysShared'),
+      emptyState: t('settings.alwaysShared.empty'),
+      // A list has no description: the explanation stays reachable once it has entries, by tap on phones too.
+      extraButtons: [
+        (component) => {
+          component
+            .setIcon('info')
+            .setTooltip(t('settings.alwaysShared.empty'))
+            .onClick(() => {
+              new Notice(t('settings.alwaysShared.empty'));
+            });
+        },
+      ],
+      addItem: {
+        name: t('settings.alwaysShared.add'),
+        action: () => {
+          if (settings.alwaysShared.length >= MAX_ALWAYS_SHARED) {
+            new Notice(t('settings.alwaysShared.full', { max: MAX_ALWAYS_SHARED }));
+            return;
+          }
+          new NotePickerModal(this.app, new Set(settings.alwaysShared), (file) => {
+            void store([...settings.alwaysShared, file.path]);
+          }).open();
+        },
+      },
+      onDelete: (index) => {
+        void store(settings.alwaysShared.filter((_, position) => position !== index));
+      },
+      items: settings.alwaysShared.map((path) => ({
+        name: noteTitle(path),
+        desc: this.services.notes.getFile(path) ? path : t('settings.alwaysShared.missing', { path }),
+      })),
+    };
   }
 
   private webGroup(): SettingDefinitionItem<ControlKey> {
