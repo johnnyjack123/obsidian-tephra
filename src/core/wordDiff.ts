@@ -39,7 +39,10 @@ const TOKEN = /\$\$[^]{0,2000}?\$\$|\$[^$\n]{1,500}\$|(`{1,16})[^`\n]{0,500}?\1|
 const MAX_DIFF_CHARS = 20_000;
 
 /** The same limit for comparing lines, which are far fewer units than words. */
-const MAX_LINE_DIFF_CHARS = 400_000;
+const MAX_LINE_DIFF_CHARS = 100_000;
+
+/** Lines compared at most: on many similar lines the diff takes longer than its timeout bounds. */
+const MAX_DIFF_LINES = 5_000;
 
 /** Above this many changes the passage is shown as one, which reads better than scattered fragments. */
 const MAX_CHANGES = 40;
@@ -292,7 +295,7 @@ export function lineChanges(before: string, after: string): LineChange[] {
   const oldLines = before.split('\n');
   const newLines = after.split('\n');
   const all = [{ from: 0, to: oldLines.length, newFrom: 0, newTo: newLines.length }];
-  if (before.length + after.length > MAX_LINE_DIFF_CHARS) {
+  if (before.length + after.length > MAX_LINE_DIFF_CHARS || oldLines.length + newLines.length > MAX_DIFF_LINES) {
     return all;
   }
   // The leading letter keeps these keys apart from those of word changes, which start with a digit.

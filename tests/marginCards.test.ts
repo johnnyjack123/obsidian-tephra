@@ -312,6 +312,61 @@ test('a removed line is previewed as removed, the lines around it stay', () => {
   assert.equal((previews[0].widget as PreviewBlockWidget).markdown, '');
 });
 
+test('a line removed by one suggestion and a line added below it by another are both previewed', () => {
+  const doc = ['| a |', '| - |', '| 1 |', '| 2 |', '| 3 |'].join('\n');
+  const row = doc.indexOf('| 2 |');
+  const items = [
+    item({ id: 's1', kind: 'suggestion', from: row - 1, to: row + 5, text: '', secondary: '\n| 2 |' }),
+    item({ id: 's2', kind: 'suggestion', from: row + 5, to: row + 5, text: '\n| 9 |', secondary: '' }),
+  ];
+  let state = stateWith(doc, items);
+  state = state.update({ effects: [togglePreviewEffect.of('s1'), togglePreviewEffect.of('s2')] }).state;
+  const previews = decorationsOf(state).filter((d) => d.widget instanceof PreviewBlockWidget);
+  assert.equal(previews.length, 1, 'one table, shown once');
+  assert.equal((previews[0].widget as PreviewBlockWidget).markdown, '| a |\n| - |\n| 1 |\n| 9 |\n| 3 |');
+});
+
+test('the card of a suggestion with several previews follows the last one in the note', () => {
+  const doc = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'].join('\n');
+  const from = doc.indexOf('L2');
+  const to = doc.indexOf('L7') + 2;
+  const items = [
+    item({ id: 's1', kind: 'suggestion', from, to, text: doc.slice(from, to).replace('L2', 'L2 neu').replace('L7', 'L7 neu'), secondary: doc.slice(from, to) }),
+    // Overlaps the first preview of s1, so the two are merged, which moves that group behind the second preview of s1.
+    item({ id: 's2', kind: 'suggestion', from, to: from + 2, text: '**L2 B**', secondary: 'L2' }),
+  ];
+  let state = stateWith(doc, items, 'inline');
+  state = state.update({ effects: [togglePreviewEffect.of('s1'), togglePreviewEffect.of('s2'), toggleExpandedEffect.of('s1')] }).state;
+  const card = decorationsOf(state).find((d) => d.widget instanceof CardWidget);
+  assert.ok(card);
+  assert.equal(card.from, to, 'below the preview of L7');
+});
+
+test('previews of a long table stay fast when many of its rows change', () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => `| ${i} | x |`);
+  const doc = ['| n | v |', '| --- | --- |', ...rows].join('\n');
+  const changed = ['| n | v |', '| --- | --- |', ...rows.map((row, i) => (i % 2 === 0 ? row.replace('x', 'y') : row))].join('\n');
+  const suggestion = item({ id: 's1', kind: 'suggestion', from: 0, to: doc.length, text: changed, secondary: doc });
+  let state = stateWith(doc, [suggestion]);
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  const started = performance.now();
+  const previews = decorationsOf(state).filter((d) => d.widget instanceof PreviewBlockWidget);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 1500, `took ${Math.round(elapsed)} ms`);
+  assert.equal(previews.length, 1, 'one table, shown once');
+  assert.equal((previews[0].widget as PreviewBlockWidget).markdown, changed);
+});
+
+test('a proposal with very many blank or indented lines is previewed without stalling', () => {
+  const doc = Text.of(['a']);
+  const started = performance.now();
+  assert.equal(previewMarkdown(doc, 0, 1, [{ from: 0, to: 1, text: `${' \n'.repeat(50_000)}a${'\n '.repeat(50_000)}` }]), 'a');
+  const indented = Array.from({ length: 200_000 }, () => '  x').join('\n');
+  assert.equal(previewMarkdown(doc, 0, 1, [{ from: 0, to: 1, text: indented }]).slice(0, 4), 'x\nx\n', 'indentation shared by all lines removed');
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 1500, `took ${Math.round(elapsed)} ms`);
+});
+
 // ---------------------------------------------------------------------------
 // Blocks Obsidian draws itself (tables, callouts, code)
 // ---------------------------------------------------------------------------
@@ -398,6 +453,23 @@ test('added lines join the table, quote or code block they continue or go into',
   assert.deepEqual(code.kind === 'block' && [code.from, code.to], [at('```\nx'), at('```\nNachher') + 3], 'a line inside a code block is shown with it');
   const [blank] = blocks.previewRegions(at('Vorher') + 6, at('Vorher') + 6, '\n');
   assert.deepEqual(blank.kind === 'block' && [blank.from, blank.to], [0, 6], 'a blank line is shown with the line it splits from');
+});
+
+test('a line removed from a table, callout or code block leaves it in one piece', () => {
+  const doc = Text.of(['| a | b |', '| --- | --- |', '| 1 | 2 |', '| 3 | 4 |', '| 5 | 6 |', '', '> [!note] Titel', '> erste', '> zweite', '', '```', 'x = 1', 'y = 2', '```']);
+  const blocks = new NoteBlocks(doc);
+  const text = doc.toString();
+  const without = (line: string): string => {
+    const from = text.indexOf(line);
+    const regions = blocks.previewRegions(from, from + line.length + 1, '');
+    assert.equal(regions.length, 1);
+    const [region] = regions;
+    assert.equal(region.kind, 'block');
+    return region.kind === 'block' ? previewMarkdown(doc, region.from, region.to, [region.replacement]) : '';
+  };
+  assert.equal(without('| 3 | 4 |'), '| a | b |\n| --- | --- |\n| 1 | 2 |\n| 5 | 6 |');
+  assert.equal(without('> erste'), '> [!note] Titel\n> zweite');
+  assert.equal(without('x = 1'), '```\ny = 2\n```');
 });
 
 test('a position in a table is matched to the cell as drawn', () => {

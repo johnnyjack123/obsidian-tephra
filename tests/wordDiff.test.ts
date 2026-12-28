@@ -114,6 +114,14 @@ test('a long rewrite or a huge text is shown as one change', () => {
   assert.deepEqual(wordChanges(big, `${big}b`), [{ from: 0, to: big.length, newFrom: 0, newTo: big.length + 1 }]);
 });
 
+test('very many lines are compared as one run, fewer line by line', () => {
+  const lines = (count: number): string => Array.from({ length: count }, (_, i) => `z${i}`).join('\n');
+  const many = lines(3000);
+  assert.deepEqual(lineChanges(many, many.replace('z5\n', 'neu\n')), [{ from: 0, to: 3000, newFrom: 0, newTo: 3000 }]);
+  const fewer = lines(2000);
+  assert.deepEqual(lineChanges(fewer, fewer.replace('z5\n', 'neu\n')), [{ from: 5, to: 6, newFrom: 5, newTo: 6 }]);
+});
+
 const ACTIONS = { renderMath: () => null } as unknown as EditorActions;
 const OPTIONS = { showChanges: true, commentsExpanded: false, agentName: 'Agent' };
 

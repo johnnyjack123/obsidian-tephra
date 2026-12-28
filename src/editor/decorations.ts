@@ -88,14 +88,20 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
         // Two previews that hide no text, one above a line and one below it, stay apart: merged, their lines could swap places.
         const apart = other.from === other.to && group.from === group.to && other.above !== group.above;
         if (other.from <= group.to && other.to >= group.from && !apart) {
-          group = {
-            from: Math.min(other.from, group.from),
-            to: Math.max(other.to, group.to),
-            above: other.above && group.above,
-            items: [...new Set([...other.items, ...group.items])],
-            replacements: [...other.replacements, ...group.replacements],
-          };
+          // Merged into the earlier group in place: many runs in one table would otherwise copy its lists again for each run.
+          other.from = Math.min(other.from, group.from);
+          other.to = Math.max(other.to, group.to);
+          other.above = other.above && group.above;
+          for (const member of group.items) {
+            if (!other.items.includes(member)) {
+              other.items.push(member);
+            }
+          }
+          for (const replacement of group.replacements) {
+            other.replacements.push(replacement);
+          }
           groups.splice(i, 1);
+          group = other;
         }
       }
       groups.push(group);
@@ -147,7 +153,13 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     }
     const widget = new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item));
     // A previewed suggestion's card follows its last preview, which can end above lines the suggestion keeps.
-    const own = previews.filter((preview) => preview.items.includes(item)).pop();
+    // Last in the note, not in the list: merging moves groups to its end. At the same position, below comes after above.
+    let own: BlockPreview | undefined;
+    for (const preview of previews) {
+      if (preview.items.includes(item) && (!own || preview.to > own.to || (preview.to === own.to && own.above && !preview.above))) {
+        own = preview;
+      }
+    }
     if (own && own.from === own.to && own.above) {
       ranges.push(Decoration.widget({ widget, side: -1, block: true }).range(own.from));
       return;

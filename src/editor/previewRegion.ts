@@ -65,6 +65,8 @@ const INLINE_MARKUP = /[*_`$~<]|==|\[\[|\]\(/;
  */
 export class NoteBlocks {
   private fences: Map<number, LineSpan> | null = null;
+  /** Tables and quotes found so far, by every line in them. */
+  private readonly runs = new Map<number, LineSpan>();
 
   /**
    * @param doc - The note.
@@ -89,7 +91,7 @@ export class NoteBlocks {
     const sameLine = first.number === last.number && !proposed.includes('\n');
     const wholeLines = to > from && from === first.from && to === last.to;
     const span = this.widen({ start: first.number, end: last.number });
-    if (sameLine && !wholeLines && !span.special && !INLINE_MARKUP.test(proposed)) {
+    if (sameLine && !wholeLines && !this.blockOf(first.number) && !INLINE_MARKUP.test(proposed)) {
       return [{ kind: 'inline', from, to }];
     }
     const after = this.doc.sliceString(first.from, from) + proposed + this.doc.sliceString(to, last.to);
@@ -126,7 +128,12 @@ export class NoteBlocks {
       return { kind: 'block', from: this.doc.line(wide.start).from, to: this.doc.line(wide.end).to, replacement, above: false };
     };
     if (end >= start) {
-      return shown({ start, end }, { from: this.doc.line(start).from, to: this.doc.line(end).to, text });
+      const wide = this.widen({ start, end });
+      // Removed lines take the line break before them along, or a blank line would split the table or quote they
+      // leave. Not the one after them: lines another suggestion adds right below would then fall inside the removal.
+      // At the top of the region the leftover blank line is trimmed from the preview anyway.
+      const from = lines.length === 0 && wide.start < start ? this.doc.line(start - 1).to : this.doc.line(start).from;
+      return shown({ start, end }, { from, to: this.doc.line(end).to, text });
     }
     const previous = start > 1 ? this.doc.line(start - 1) : null;
     const next = start <= this.doc.lines ? this.doc.line(start) : null;
@@ -208,32 +215,23 @@ export class NoteBlocks {
     return { row: index === 0 ? 0 : index - 1, column: cellColumn(line.text, pos - line.from) };
   }
 
-  /** Widens a span of lines until it no longer cuts through a special block. */
-  private widen(span: LineSpan): LineSpan & { special: boolean } {
-    let { start, end } = span;
-    let special = false;
-    for (let changed = true; changed; ) {
-      changed = false;
-      for (let n = start; n <= end; n++) {
-        const block = this.blockOf(n);
-        if (block) {
-          special = true;
-          if (block.start < start || block.end > end) {
-            start = Math.min(start, block.start);
-            end = Math.max(end, block.end);
-            changed = true;
-            break;
-          }
-        }
-      }
-    }
-    return { start, end, special };
+  /**
+   * Widens a span of lines so that it no longer cuts through a special
+   * block. Blocks never overlap and have no gaps, so only the blocks at the
+   * span's two ends can reach past it.
+   */
+  private widen(span: LineSpan): LineSpan {
+    return { start: this.blockOf(span.start)?.start ?? span.start, end: this.blockOf(span.end)?.end ?? span.end };
   }
 
-  /** The table, quote or fenced block a line belongs to, by line numbers. */
+  /**
+   * The table, quote or fenced block a line belongs to, by line numbers.
+   * Each block is found once: rescanning a long table for each of its lines
+   * would freeze the editor.
+   */
   private blockOf(n: number): LineSpan | null {
     const fences = this.fencedLines();
-    const fenced = fences.get(n);
+    const fenced = fences.get(n) ?? this.runs.get(n);
     if (fenced) {
       return fenced;
     }
@@ -253,7 +251,11 @@ export class NoteBlocks {
     while (end < this.doc.lines && !fences.has(end + 1) && kindOf(end + 1) === kind) {
       end++;
     }
-    return { start, end };
+    const span = { start, end };
+    for (let k = start; k <= end; k++) {
+      this.runs.set(k, span);
+    }
+    return span;
   }
 
   /** Lines inside fenced code or math blocks, fences included, by line number. */
@@ -310,13 +312,33 @@ export function previewMarkdown(doc: Text, from: number, to: number, replacement
     pos = replacement.to;
   }
   text += doc.sliceString(pos, Math.max(pos, to));
-  return dedent(text.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, ''));
+  return dedent(trimBlankLines(text));
+}
+
+/** Drops the blank lines at both ends, in linear time: a regular expression for this backtracks on long runs of them. */
+function trimBlankLines(text: string): string {
+  const lines = text.split('\n');
+  const blank = (line: string): boolean => /^[ \t]*$/.test(line);
+  let first = 0;
+  let last = lines.length - 1;
+  while (first <= last && blank(lines[first])) {
+    first++;
+  }
+  while (last >= first && blank(lines[last])) {
+    last--;
+  }
+  return lines.slice(first, last + 1).join('\n');
 }
 
 function dedent(text: string): string {
   const lines = text.split('\n');
   const indentOf = (line: string): number => /^[ \t]*/.exec(line)?.[0].length ?? 0;
-  const indents = lines.filter((line) => line.trim().length > 0).map(indentOf);
-  const shared = indents.length > 0 ? Math.min(...indents) : 0;
-  return shared === 0 ? text : lines.map((line) => line.slice(Math.min(shared, indentOf(line)))).join('\n');
+  // A loop, not Math.min(...): spreading very many lines into arguments overflows the stack.
+  let shared = Infinity;
+  for (const line of lines) {
+    if (line.trim().length > 0) {
+      shared = Math.min(shared, indentOf(line));
+    }
+  }
+  return shared === 0 || shared === Infinity ? text : lines.map((line) => line.slice(Math.min(shared, indentOf(line)))).join('\n');
 }
