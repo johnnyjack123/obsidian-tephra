@@ -192,3 +192,57 @@ export function frontmatterRange(doc: string): { from: number; to: number } | nu
 export function escapeBlockEnds(text: string): string {
   return text.replace(/<\/(?=(?:note|outline|selections?|search|web_page|base_results)\b)/gi, '<\\/');
 }
+
+/**
+ * Returns a Markdown code fence of backticks that is longer than every run of
+ * backticks in `text`, so that no line of the text can close it.
+ *
+ * @param text - The text to wrap in the fence.
+ * @returns At least three backticks.
+ */
+export function codeFence(text: string): string {
+  let longest = 0;
+  for (const match of text.matchAll(/`+/g)) {
+    longest = Math.max(longest, match[0].length);
+  }
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/**
+ * Returns why parsing JSON or YAML failed, without the excerpt of the parsed
+ * text that parsers like to quote, so that a tool result does not repeat note
+ * text that a later revoke could not find.
+ *
+ * @param error - What the parser threw.
+ * @returns The first line of the message, without quoted input.
+ */
+export function parseErrorReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const reason = message
+    .split('\n')[0]
+    .replace(/,?\s*"(?:[^"\\]|\\.)*"\s+is not valid JSON/, ' is not valid JSON')
+    .replace(/:\s*$/, '');
+  return shorten(reason, 160);
+}
+
+/**
+ * Reduces a link target to a key that is the same for every way of writing
+ * it: without alias, heading or block part, URL escapes, a leading `./` or
+ * `/`, the `.md` extension and case. `[[Plan#Ziele|Plan]]`, `[x](./plan.md)`
+ * and the file card `Plan.md` all give `plan`.
+ *
+ * @param link - A link target as written in a note or canvas.
+ * @returns The key, or an empty string for a web address or an empty target.
+ */
+export function linkKey(link: string): string {
+  let target = link.split('|')[0].split('#')[0].split('^')[0].trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    return '';
+  }
+  try {
+    target = decodeURIComponent(target);
+  } catch {
+    // A stray % is part of the name.
+  }
+  return target.replace(/^\.?\//, '').replace(/\.md$/i, '').trim().toLowerCase();
+}

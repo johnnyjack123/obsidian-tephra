@@ -381,9 +381,10 @@ export class AnnotationService extends Events {
    * @param doc - Note text the hunks were planned against.
    * @param hunks - Validated hunks.
    * @param reason - The agent's summary.
+   * @param warnings - What the user should check before accepting (canvases and bases, whose raw text hides it).
    * @returns The new suggestions in document order.
    */
-  addSuggestions(session: Session, path: string, doc: string, hunks: PlannedHunk[], reason: string): SuggestionAnnotation[] {
+  addSuggestions(session: Session, path: string, doc: string, hunks: PlannedHunk[], reason: string, warnings: string[] = []): SuggestionAnnotation[] {
     const now = Date.now();
     const batchId = newId('b');
     const created = [...hunks]
@@ -405,6 +406,7 @@ export class AnnotationService extends Events {
           batchId,
           status: 'pending',
           outdated: false,
+          ...(warnings.length > 0 ? { warnings } : {}),
         }),
       );
     for (const suggestion of created) {

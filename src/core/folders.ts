@@ -175,8 +175,8 @@ export function shareNote(session: Session, path: string): ScopeEntry {
     grant.excluded = grant.excluded.filter((excluded) => excluded !== path);
   }
   const entry = grantAccess(session, path, 'user');
-  if (entry.source === 'folder') {
-    // Shared on purpose now: stays when the folder is unshared.
+  if (entry.source === 'folder' || entry.source === 'always') {
+    // Shared on purpose now: stays when the folder is unshared or the note leaves the settings list.
     entry.source = 'user';
     delete entry.folder;
   }

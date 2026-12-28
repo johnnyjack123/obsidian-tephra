@@ -169,6 +169,9 @@ export const en = {
   'consent.link.after': '.',
   'consent.link.from': ' (linked in “{from}”).',
   'consent.link.peek': 'Look at the note yourself',
+  'consent.origin.afterBase': ', and with it to the names and displayed columns of the notes it lists. You share their content one by one.',
+  'consent.link.agentLink': 'The agent added this link itself. Share the note only if it really needs it.',
+  'consent.link.base': 'As a base, it also shows the agent the names and displayed columns of the notes it lists.',
   'consent.mode.feedback': 'Mode Feedback: the agent may read and comment, but not change the note.',
   'consent.mode.propose': 'Mode Suggest: the agent may read, comment and propose edits that you accept.',
   'consent.mode.edit': 'Mode Edit: the agent may change the note directly; every change stays revertible.',
@@ -447,6 +450,13 @@ export const en = {
   'risk.addsHtml': 'The edit adds HTML.',
   'risk.pluginCode': 'The edit adds, changes or removes code that plugins run or render when the note is shown (e.g. dataviewjs, dataview, tasks or an inline query such as `= …`). Check it before you allow it.',
   'risk.cumulative': 'Together with the earlier edits of this run: {reason}',
+  'risk.linkCards': 'The edit adds or changes {count} link card(s): {urls}. Obsidian shows the web page right in the canvas.',
+  'risk.fileCards': 'The edit adds or changes {count} file card(s): {files}. Obsidian shows the file in the canvas, and the agent can then ask for access to it.',
+  'risk.backgrounds': 'The edit sets a background image for a group. Obsidian loads it as soon as the canvas is shown.',
+  'risk.baseScope': 'The edit changes the filters, formulas or columns of the base, that is, which notes and values it shows. The agent then sees exactly that.',
+  'risk.baseReadsVault': 'The edit uses file(…) or file.properties. With them the base shows properties, tags and links of any note, also of notes it does not list.',
+  'risk.baseImages': 'The edit uses image(…). Obsidian loads the images as soon as the base is shown.',
+  'risk.baseHtml': 'The edit uses html(…). Obsidian renders the HTML as soon as the base is shown.',
 
   // Settings
   'settings.models': 'Models',

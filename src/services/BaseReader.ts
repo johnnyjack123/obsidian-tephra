@@ -1,5 +1,6 @@
 import { BasesView, Component, MarkdownRenderer, parseYaml, Plugin, stringifyYaml, type App, type BasesPropertyId, type QueryController } from 'obsidian';
 import { MAX_BASE_ROWS, MAX_BASE_VIEWS, type BaseViewResult } from '../core/baseResults';
+import { codeFence } from '../core/text';
 
 /** How long one view may take to deliver its entries. */
 const VIEW_TIMEOUT_MS = 4000;
@@ -113,13 +114,15 @@ export class BaseReader {
         return { ok: false, reason: 'unavailable' };
       }
       const query = stringifyYaml({ ...config, views: [{ ...view, type }] });
-      await MarkdownRenderer.render(this.app, `\`\`\`base\n${query}\n\`\`\``, host, path, rendered);
+      // A multi-line value can hold a line of backticks; a longer fence keeps it inside the code block.
+      const fence = codeFence(query);
       let timer = 0;
       const timeout = new Promise<null>((resolve) => {
         timer = window.setTimeout(() => resolve(null), VIEW_TIMEOUT_MS);
       });
-      const reader = await Promise.race([delivered, timeout]);
-      window.clearTimeout(timer);
+      // The time limit also covers rendering, so a render that never finishes cannot block later reads.
+      const rendering = MarkdownRenderer.render(this.app, `${fence}base\n${query}\n${fence}`, host, path, rendered);
+      const reader = await Promise.race([rendering.then(() => delivered), timeout]).finally(() => window.clearTimeout(timer));
       if (!reader) {
         return { ok: false, reason: 'timeout' };
       }

@@ -136,6 +136,8 @@ export interface SuggestionAnnotation extends AnnotationBase {
   status: 'pending' | 'accepted' | 'rejected';
   /** True when the anchored text no longer equals `oldText`, so it cannot be applied. */
   outdated: boolean;
+  /** For a canvas or base: what the edit adds or changes that the user should check before accepting. */
+  warnings?: string[];
 }
 
 /** An edit that was already applied (mode `edit` or an accepted suggestion). */
@@ -389,6 +391,8 @@ export interface ConsentMessage extends ChatMessageBase {
   path: string;
   /** For link requests: the note that contains the link. */
   fromPath?: string;
+  /** For link requests: the agent wrote the link into that note itself. */
+  agentLink?: boolean;
   /** The agent's stated reason (link and web page requests). */
   reason?: string;
   /** Details for risky edits. */

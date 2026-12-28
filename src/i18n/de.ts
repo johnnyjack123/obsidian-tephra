@@ -168,6 +168,9 @@ export const de: Messages = {
   'consent.link.after': ' lesen.',
   'consent.link.from': ' lesen (verlinkt in „{from}“).',
   'consent.link.peek': 'Notiz selbst ansehen',
+  'consent.origin.afterBase': ' – und damit auch auf die Namen und angezeigten Spalten der Notizen, die sie auflistet. Deren Inhalt gibst du einzeln frei.',
+  'consent.link.agentLink': 'Diesen Link hat der Agent selbst eingefügt. Gib die Notiz nur frei, wenn er sie wirklich braucht.',
+  'consent.link.base': 'Als Base zeigt sie dem Agenten auch die Namen und angezeigten Spalten der Notizen, die sie auflistet.',
   'consent.mode.feedback': 'Modus Feedback: Der Agent darf lesen und kommentieren, die Notiz aber nicht ändern.',
   'consent.mode.propose': 'Modus Vorschläge: Der Agent darf lesen, kommentieren und Änderungen vorschlagen, die du annimmst.',
   'consent.mode.edit': 'Modus Bearbeiten: Der Agent darf die Notiz direkt ändern; jede Änderung bleibt rücknehmbar.',
@@ -446,6 +449,13 @@ export const de: Messages = {
   'risk.addsHtml': 'Die Änderung fügt HTML ein.',
   'risk.pluginCode': 'Die Änderung fügt Code hinzu, ändert oder entfernt Code, den Plugins beim Anzeigen der Notiz ausführen oder rendern (z. B. dataviewjs, dataview, tasks oder eine Inline-Abfrage wie `= …`). Prüfe ihn, bevor du zustimmst.',
   'risk.cumulative': 'Zusammen mit den vorherigen Änderungen dieses Durchlaufs: {reason}',
+  'risk.linkCards': 'Die Änderung fügt {count} Link-Karte(n) hinzu oder ändert sie: {urls}. Obsidian zeigt die Webseite direkt im Canvas an.',
+  'risk.fileCards': 'Die Änderung fügt {count} Datei-Karte(n) hinzu oder ändert sie: {files}. Obsidian zeigt die Datei im Canvas an, und der Agent kann danach um Zugriff auf sie bitten.',
+  'risk.backgrounds': 'Die Änderung setzt ein Hintergrundbild für eine Gruppe. Obsidian lädt es, sobald der Canvas angezeigt wird.',
+  'risk.baseScope': 'Die Änderung ändert Filter, Formeln oder Spalten der Base, also welche Notizen und Werte sie zeigt. Der Agent sieht danach genau das.',
+  'risk.baseReadsVault': 'Die Änderung nutzt file(…) oder file.properties. Damit zeigt die Base Eigenschaften, Tags und Links beliebiger Notizen, auch von Notizen, die sie nicht auflistet.',
+  'risk.baseImages': 'Die Änderung nutzt image(…). Obsidian lädt die Bilder, sobald die Base angezeigt wird.',
+  'risk.baseHtml': 'Die Änderung nutzt html(…). Obsidian rendert das HTML, sobald die Base angezeigt wird.',
 
   // Einstellungen
   'settings.models': 'Modelle',

@@ -271,7 +271,10 @@ export class NoteAccess {
         return { ok: false, reason: 'missing' };
       }
       for (const view of this.fileViewsFor(path)) {
-        await view.save();
+        // An open canvas may hold moves not saved yet; a bases view is left alone, as it might rewrite the YAML.
+        if (view.getViewType() === 'canvas') {
+          await view.save();
+        }
       }
       const found = await this.gate.process(path, requester, (data) => {
         if (data !== expected) {

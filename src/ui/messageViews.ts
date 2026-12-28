@@ -647,6 +647,16 @@ function renderFileChange(ctx: MessageRenderContext, wrapper: HTMLElement, line:
       })();
     });
   }
+  const warnings = [...new Set(batch.flatMap((item) => (item.kind === 'suggestion' ? (item.warnings ?? []) : [])))];
+  if (warnings.length > 0) {
+    // What the raw JSON or YAML hides: web addresses, files, images, and what a base shows to the agent.
+    const list = wrapper.createEl('ul', { cls: 'tephra-activity__warnings' });
+    for (const warning of warnings) {
+      const item = list.createEl('li', { cls: 'tephra-activity__warning' });
+      icon(item, 'triangle-alert', 'tephra-activity__warning-icon');
+      item.createSpan({ text: warning });
+    }
+  }
   const details = wrapper.createEl('details', { cls: 'tephra-diff tephra-activity__diff' });
   // Open while the user still decides, so the change is seen before it is accepted.
   details.open = batch.some((item) => item.kind === 'suggestion' && item.status === 'pending');
@@ -683,7 +693,8 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
     const text = el.createDiv({ cls: 'tephra-consent__text' });
     text.appendText(t('consent.origin.before'));
     text.createEl('strong', { text: title });
-    text.appendText(t('consent.origin.after'));
+    // A base also shows the agent the names and columns of the notes it lists.
+    text.appendText(noteKindOf(message.path) === 'base' ? t('consent.origin.afterBase') : t('consent.origin.after'));
     el.createDiv({ cls: 'tephra-consent__reason', text: modeHint(ctx.session) });
     if (pending) {
       const actions = el.createDiv({ cls: 'tephra-consent__actions' });
@@ -697,6 +708,14 @@ function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTML
     text.appendText(t('consent.link.before'));
     text.createEl('strong', { text: title });
     text.appendText(message.fromPath ? t('consent.link.from', { from: noteTitle(message.fromPath) }) : t('consent.link.after'));
+    // The full vault path: two notes can share a name in different folders.
+    el.createDiv({ cls: 'tephra-consent__path', text: message.path });
+    if (message.agentLink) {
+      el.createDiv({ cls: 'tephra-consent__warning', text: t('consent.link.agentLink') });
+    }
+    if (noteKindOf(message.path) === 'base') {
+      el.createDiv({ cls: 'tephra-consent__hint', text: t('consent.link.base') });
+    }
     if (message.reason) {
       el.createDiv({ cls: 'tephra-consent__reason', text: message.reason });
     }

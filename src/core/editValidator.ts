@@ -51,7 +51,7 @@ export interface PlannedHunk {
 /** A reason why an edit needs the user's explicit confirmation. */
 export interface RiskFlag {
   /** Machine-readable code. */
-  code: 'empties-note' | 'replaces-note' | 'deletion-ratio' | 'deletion-size' | 'frontmatter' | 'links-removed' | 'headings-removed' | ActiveContentCode;
+  code: 'empties-note' | 'replaces-note' | 'deletion-ratio' | 'deletion-size' | 'frontmatter' | 'links-removed' | 'headings-removed' | ActiveContentCode | BaseScopeCode;
   /** German explanation shown on the confirmation card. */
   message: string;
 }
@@ -64,6 +64,13 @@ export interface RiskFlag {
  * `tasks`, Dataview's inline `=` and `$=`, …).
  */
 export type ActiveContentCode = 'adds-urls' | 'adds-embeds' | 'adds-html' | 'plugin-code';
+
+/**
+ * Changes to what a base shows, and with it what the agent sees: its filters,
+ * formulas or columns (`changes-scope`), or functions that read other notes
+ * than the ones it lists (`reads-vault`).
+ */
+export type BaseScopeCode = 'changes-scope' | 'reads-vault';
 
 /** Size statistics of a planned edit. */
 export interface EditStats {

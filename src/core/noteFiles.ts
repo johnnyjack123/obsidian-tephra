@@ -1,5 +1,6 @@
 import { parseOutline, type NoteOutline } from './outline';
 import { canvasProblems } from './canvas';
+import { parseErrorReason } from './text';
 
 /**
  * The kinds of files that can be shared with the agent:
@@ -70,7 +71,7 @@ export function noteProblems(path: string, text: string, parseYaml: (yaml: strin
     try {
       parsed = parseYaml(text);
     } catch (error) {
-      return [`The base is no longer valid YAML: ${error instanceof Error ? error.message : String(error)}`];
+      return [`The base is no longer valid YAML: ${parseErrorReason(error)}`];
     }
     if (parsed !== null && parsed !== undefined && (typeof parsed !== 'object' || Array.isArray(parsed))) {
       return ['A base must be a YAML mapping (keys such as filters, formulas, properties and views).'];

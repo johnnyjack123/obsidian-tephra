@@ -5,6 +5,7 @@ import { calculate, formatCalcLines, MAX_CALCULATIONS, MAX_EXPRESSION_LENGTH, ty
 import { canvasLinks } from '../core/canvas';
 import { MAX_CARDS_PER_CALL, MAX_SET_TITLE, MAX_SETS_PER_DECK, parseCardInputs } from '../core/flashcards';
 import { assessCumulative, mergeHunks, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
+import { fileRisks } from '../core/fileRisks';
 import { noteKindOf, noteProblems, outlineFor } from '../core/noteFiles';
 import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
@@ -68,8 +69,8 @@ export interface ToolContext {
   bases: Pick<BaseReader, 'read'>;
   /** Current settings. */
   settings: () => TephraSettings;
-  /** Web addresses the agent wrote into notes; they never count as known. */
-  agentUrls: { wroteByAgent(url: string): boolean };
+  /** Web addresses the agent wrote into notes, which never count as known, and notes it linked to. */
+  agentUrls: { wroteByAgent(url: string): boolean; linkedByAgent(path: string, link: string): boolean };
   /**
    * Shows a consent card in the chat and waits for the user's decision.
    * Resolves with `cancelled` if the run is stopped.
@@ -89,6 +90,9 @@ export interface ToolSpecOptions {
 
 /** Risk codes of active content (see `activeContentRisks` in core/editValidator); confirmed by accepting a suggestion. */
 const ACTIVE_CONTENT_CODES = new Set<RiskFlag['code']>(['adds-urls', 'adds-embeds', 'adds-html', 'plugin-code']);
+
+/** Risks a suggestion carries to the user instead of a confirmation card: they decide when they accept it. */
+const REVIEWED_ON_ACCEPT = new Set<RiskFlag['code']>([...ACTIVE_CONTENT_CODES, 'changes-scope', 'reads-vault']);
 
 const NOTE_PARAM = { type: 'string', description: 'Handle of a shared note, e.g. "n1".' };
 const QUOTE_PARAM = { type: 'string', description: 'Short passage copied exactly from the latest read_note or search_note output that occurs only once in the note (3-12 words).' };
@@ -639,6 +643,7 @@ export class ToolExecutor {
     // Only links that literally appear in a shared note, cards of a shared canvas and entries of a shared base may be requested.
     let sourcePath: string | null = null;
     let targetPath: string | null = null;
+    let matched = '';
     for (const entry of session.scope) {
       const file = this.ctx.notes.getFile(entry.path);
       if (!file) {
@@ -660,6 +665,7 @@ export class ToolExecutor {
           continue;
         }
         const dest = this.ctx.app.metadataCache.getFirstLinkpathDest(linkpath, entry.path);
+        matched = linkpath;
         sourcePath = entry.path;
         targetPath = dest && noteKindOf(dest.path) !== null ? dest.path : null;
         break;
@@ -686,7 +692,9 @@ export class ToolExecutor {
       return fail('The user already declined access to this note in this session. Do not ask again.', t('tool.access.deniedBefore', { title: this.title(targetPath) }));
     }
 
-    const decision = await this.ctx.askConsent(session, { kind: 'link', path: targetPath, fromPath: sourcePath, reason });
+    // A link the agent wrote itself is no sign that the user connected the notes: the card says so.
+    const agentLink = this.ctx.agentUrls.linkedByAgent(sourcePath, matched) || this.ctx.agentUrls.linkedByAgent(sourcePath, targetPath);
+    const decision = await this.ctx.askConsent(session, { kind: 'link', path: targetPath, fromPath: sourcePath, reason, ...(agentLink ? { agentLink } : {}) });
     if (decision === 'granted') {
       const granted = grantAccess(session, targetPath, 'link-request');
       this.ctx.sessions.touch(session);
@@ -827,13 +835,18 @@ export class ToolExecutor {
     }
     // A base decides which notes the agent sees, so the user always confirms changes to it.
     const suggest = session.mode === 'propose' || kind === 'base';
+    // JSON and YAML escapes hide active content from checks on the raw text: check what Obsidian will show.
+    const found = kind === 'markdown' ? plan.risks : [...plan.risks.filter((risk) => !ACTIVE_CONTENT_CODES.has(risk.code)), ...fileRisks(kind, content, plan.resultText, parseYaml, isKnown)];
 
     let risks: RiskFlag[];
+    let warnings: string[] = [];
     if (suggest) {
       // A suggestion is only applied when the user accepts it, after seeing the new text: active content needs no extra card.
-      risks = plan.risks.filter((risk) => !ACTIVE_CONTENT_CODES.has(risk.code));
-    } else if (plan.risks.length > 0) {
-      risks = plan.risks;
+      // A canvas or base shows its text in the chat, where escapes hide it, so the chat lists what it adds as warnings.
+      risks = found.filter((risk) => !REVIEWED_ON_ACCEPT.has(risk.code));
+      warnings = kind === 'markdown' ? [] : found.filter((risk) => REVIEWED_ON_ACCEPT.has(risk.code)).map((risk) => risk.message);
+    } else if (found.length > 0) {
+      risks = found;
     } else {
       // Small steps that together delete a lot need the same confirmation as one big edit.
       const tracked = this.runBaselines.get(runKey);
@@ -878,7 +891,7 @@ export class ToolExecutor {
     // The parts of an edit to a canvas or base stand or fall together.
     const hunks = kind === 'markdown' ? plan.hunks : mergeHunks(planned, plan.hunks);
     if (suggest) {
-      const suggestions = this.ctx.annotations.addSuggestions(session, entry.path, planned, hunks, summary);
+      const suggestions = this.ctx.annotations.addSuggestions(session, entry.path, planned, hunks, summary, warnings);
       const first = suggestions[0];
       if (kind === 'markdown') {
         this.ctx.cursor.moveTo(entry.path, planned, first.anchor.start, first.anchor.end, t('cursor.suggesting'), 'editing');

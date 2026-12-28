@@ -3,6 +3,7 @@
  * Obsidian, so the rules can be tested. Tephra edits a canvas as text; these
  * checks make sure an edit leaves a canvas Obsidian can still open.
  */
+import { parseErrorReason } from './text';
 
 /** Node types of JSON Canvas 1.0. */
 const NODE_TYPES = new Set(['text', 'file', 'link', 'group']);
@@ -29,7 +30,7 @@ export function canvasProblems(text: string): string[] {
   try {
     data = JSON.parse(text);
   } catch (error) {
-    return [`The canvas is no longer valid JSON: ${error instanceof Error ? error.message : String(error)}`];
+    return [`The canvas is no longer valid JSON: ${parseErrorReason(error)}`];
   }
   if (!isRecord(data)) {
     return ['A canvas must be a JSON object with "nodes" and "edges".'];

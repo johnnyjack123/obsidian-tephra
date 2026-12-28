@@ -1431,8 +1431,9 @@ body.is-mobile {
   overflow-wrap: anywhere;
 }
 
-/* The complete address of a web page request: it wraps anywhere, nothing is cut off. */
-.tephra-consent__url {
+/* The complete address of a web page request, or the vault path of a requested note: it wraps anywhere, nothing is cut off. */
+.tephra-consent__url,
+.tephra-consent__path {
   padding: var(--tephra-space-1-5) var(--tephra-space-2);
   border-radius: var(--tephra-radius-s);
   background: var(--tephra-surface-sunken);
@@ -1446,6 +1447,14 @@ body.is-mobile {
 .tephra-consent__url strong {
   color: var(--tephra-text);
   font-weight: var(--tephra-weight-strong);
+}
+
+.tephra-consent__warning {
+  padding: var(--tephra-space-1) var(--tephra-space-2);
+  border-radius: var(--tephra-radius-s);
+  background: var(--tephra-warning-bg);
+  color: var(--tephra-text);
+  font-size: var(--tephra-font-xs);
 }
 
 .tephra-consent__reasons {
@@ -2291,8 +2300,34 @@ body.is-mobile .tephra-context__text {
 
 .tephra-activity__links,
 .tephra-activity__diff,
-.tephra-activity__calc {
+.tephra-activity__calc,
+.tephra-activity__warnings {
   padding-left: var(--tephra-space-4);
+}
+
+/* What a canvas or base suggestion adds that its raw text hides. */
+.tephra-activity__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tephra-space-1);
+  margin: 0;
+  list-style: none;
+}
+
+.tephra-activity__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tephra-space-2);
+  padding: var(--tephra-space-1) var(--tephra-space-2);
+  border-radius: var(--tephra-radius-s);
+  background: var(--tephra-warning-bg);
+  color: var(--tephra-text);
+  font-size: var(--tephra-font-xs);
+}
+
+.tephra-activity__warning-icon {
+  flex: none;
+  color: var(--tephra-warning-fg);
 }
 
 /* What the calculator evaluated: expression, result and, for rounded fractions, the exact value. */
