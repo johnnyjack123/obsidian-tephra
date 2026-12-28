@@ -331,14 +331,19 @@ function togglePreview(view: EditorView, id: string): void {
     const docLength = view.state.doc.length;
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
-    const region = new NoteBlocks(view.state.doc).previewRegion(from, to, item.text);
-    if (region.kind === 'inline') {
-      if (head > from && head < to) {
-        selection = { anchor: to };
+    let anchor = head;
+    for (const region of new NoteBlocks(view.state.doc).previewRegions(from, to, item.text)) {
+      if (region.kind === 'inline') {
+        if (anchor > from && anchor < to) {
+          anchor = to;
+        }
+      } else if (region.to > region.from && anchor >= region.from && anchor <= region.to) {
+        // Whole lines are hidden, so both of their ends count as inside.
+        anchor = region.to < docLength ? region.to + 1 : region.from > 0 ? region.from - 1 : region.to;
       }
-    } else if (head >= region.from && head <= region.to) {
-      // Whole lines are hidden, so both of their ends count as inside.
-      selection = { anchor: region.to < docLength ? region.to + 1 : region.from > 0 ? region.from - 1 : region.to };
+    }
+    if (anchor !== head) {
+      selection = { anchor };
     }
   }
   view.dispatch({ effects: togglePreviewEffect.of(id), selection });

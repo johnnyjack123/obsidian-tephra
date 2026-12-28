@@ -1,4 +1,5 @@
-import type { Text } from '@codemirror/state';
+import type { Line, Text } from '@codemirror/state';
+import { lineChanges } from '../core/wordDiff';
 
 /** A suggestion's replacement, with offsets into the note. */
 export interface Replacement {
@@ -16,10 +17,12 @@ export type PreviewRegion =
   | { kind: 'inline'; from: number; to: number }
   /**
    * Whole lines (`from` at a line start, `to` at a line end), shown as the
-   * rendered Markdown they would become. `from === to` is an empty line;
-   * the preview is then shown below it.
+   * rendered Markdown they would become once `replacement` is applied.
+   * `from === to` hides no text: the suggestion fills an empty line or only
+   * adds lines, and the preview is shown below the line ending there, or
+   * above the line starting there when `above` is set.
    */
-  | { kind: 'block'; from: number; to: number };
+  | { kind: 'block'; from: number; to: number; replacement: Replacement; above: boolean };
 
 /** A cell of a rendered table. */
 export interface TableCell {
@@ -70,24 +73,90 @@ export class NoteBlocks {
 
   /**
    * Decides how the preview of a suggestion is drawn: in place inside a
-   * line of plain text, otherwise as the rendered lines around it, widened
-   * to the whole table, quote or fenced block it touches.
+   * line of plain text, otherwise as the rendered lines it changes, each run
+   * of changed lines on its own, widened to the whole table, quote or
+   * fenced block it touches. Lines the suggestion keeps stay as they are,
+   * so text typed next to it since is not shown as part of it.
    *
    * @param from - Start of the text the suggestion replaces.
    * @param to - End of that text.
    * @param proposed - The proposed text.
-   * @returns The region to replace.
+   * @returns The regions to replace, in order; at least one.
    */
-  previewRegion(from: number, to: number, proposed: string): PreviewRegion {
+  previewRegions(from: number, to: number, proposed: string): PreviewRegion[] {
     const first = this.doc.lineAt(from);
     const last = this.doc.lineAt(to);
     const sameLine = first.number === last.number && !proposed.includes('\n');
     const wholeLines = to > from && from === first.from && to === last.to;
     const span = this.widen({ start: first.number, end: last.number });
     if (sameLine && !wholeLines && !span.special && !INLINE_MARKUP.test(proposed)) {
-      return { kind: 'inline', from, to };
+      return [{ kind: 'inline', from, to }];
     }
-    return { kind: 'block', from: this.doc.line(span.start).from, to: this.doc.line(span.end).to };
+    const after = this.doc.sliceString(first.from, from) + proposed + this.doc.sliceString(to, last.to);
+    const newLines = after.split('\n');
+    const regions: PreviewRegion[] = [];
+    for (const change of lineChanges(this.doc.sliceString(first.from, last.to), after)) {
+      const region = this.linesRegion(first.number + change.from, first.number + change.to - 1, newLines.slice(change.newFrom, change.newTo));
+      if (region) {
+        regions.push(region);
+      }
+    }
+    if (regions.length > 0) {
+      return regions;
+    }
+    // Nothing visible changes: the lines are shown as they would read.
+    return [{ kind: 'block', from: this.doc.line(span.start).from, to: this.doc.line(span.end).to, replacement: { from, to, text: proposed }, above: false }];
+  }
+
+  /**
+   * The region of one run of changed lines. Added lines are drawn between
+   * the lines they go between, next to a line of plain text, since a table
+   * or callout Obsidian draws would cover them; inside a table, quote or
+   * fenced block, or continuing a table or quote, they are shown with it.
+   *
+   * @param start - First replaced line.
+   * @param end - Last replaced line; `start - 1` when lines are only added, before line `start`.
+   * @param lines - The lines that replace them.
+   * @returns The region, or `null` when the run only adds blank lines where they change nothing.
+   */
+  private linesRegion(start: number, end: number, lines: readonly string[]): PreviewRegion | null {
+    const text = lines.join('\n');
+    const shown = (span: LineSpan, replacement: Replacement): PreviewRegion => {
+      const wide = this.widen(span);
+      return { kind: 'block', from: this.doc.line(wide.start).from, to: this.doc.line(wide.end).to, replacement, above: false };
+    };
+    if (end >= start) {
+      return shown({ start, end }, { from: this.doc.line(start).from, to: this.doc.line(end).to, text });
+    }
+    const previous = start > 1 ? this.doc.line(start - 1) : null;
+    const next = start <= this.doc.lines ? this.doc.line(start) : null;
+    const previousBlock = previous ? this.blockOf(previous.number) : null;
+    const nextBlock = next ? this.blockOf(next.number) : null;
+    const below = (line: Line): Replacement => ({ from: line.to, to: line.to, text: `\n${text}` });
+    const above = (line: Line): Replacement => ({ from: line.from, to: line.from, text: `${text}\n` });
+    const withLine = (line: Line, replacement: Replacement): PreviewRegion => shown({ start: line.number, end: line.number }, replacement);
+    const inside = previousBlock !== null && nextBlock !== null && previousBlock.start === nextBlock.start;
+    const continues = previous !== null && previousBlock !== null && !this.fencedLines().has(previous.number) && lines[0].trim().length > 0;
+    if (previous && (inside || continues)) {
+      return withLine(previous, below(previous));
+    }
+    if (lines.every((line) => line.trim().length === 0)) {
+      // Blank lines only show by splitting the text around them, so the line they split from is shown with them.
+      if (previous && previous.text.trim().length > 0) {
+        return withLine(previous, below(previous));
+      }
+      return next && next.text.trim().length > 0 ? withLine(next, above(next)) : null;
+    }
+    if (next && !nextBlock) {
+      return { kind: 'block', from: next.from, to: next.from, replacement: above(next), above: true };
+    }
+    if (previous && !previousBlock) {
+      return { kind: 'block', from: previous.to, to: previous.to, replacement: below(previous), above: false };
+    }
+    if (previous) {
+      return withLine(previous, below(previous));
+    }
+    return next ? withLine(next, above(next)) : null;
   }
 
   /**
@@ -227,12 +296,13 @@ export class NoteBlocks {
  * @param from - Start of the region (a line start).
  * @param to - End of the region (a line end).
  * @param replacements - Suggestions inside the region, not overlapping.
- * @returns The Markdown, with the indentation all its lines share removed so nested lines do not render as code.
+ * @returns The Markdown, without blank lines at either end and with the indentation all its lines share removed so nested lines do not render as code.
  */
 export function previewMarkdown(doc: Text, from: number, to: number, replacements: readonly Replacement[]): string {
   let text = '';
   let pos = from;
-  for (const replacement of [...replacements].sort((a, b) => a.from - b.from)) {
+  // Lines added before a line go in front of a replacement of that line.
+  for (const replacement of [...replacements].sort((a, b) => a.from - b.from || a.to - b.to)) {
     if (replacement.from < pos) {
       continue;
     }
@@ -240,7 +310,7 @@ export function previewMarkdown(doc: Text, from: number, to: number, replacement
     pos = replacement.to;
   }
   text += doc.sliceString(pos, Math.max(pos, to));
-  return dedent(text);
+  return dedent(text.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, ''));
 }
 
 function dedent(text: string): string {

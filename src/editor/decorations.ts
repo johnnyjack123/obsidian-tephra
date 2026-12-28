@@ -1,7 +1,7 @@
 import { Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
 import { t } from '../i18n';
-import { NoteBlocks, previewMarkdown } from './previewRegion';
+import { NoteBlocks, previewMarkdown, type Replacement } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
 import { CardWidget, ChangeRemovalWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
 import { wordChanges } from '../core/wordDiff';
@@ -49,15 +49,19 @@ function changeParts(state: EditorState, item: RenderItem, from: number, to: num
 interface BlockPreview {
   from: number;
   to: number;
+  /** For a preview that hides no text: shown above the line starting at `from` instead of below the line ending there. */
+  above: boolean;
   items: RenderItem[];
+  replacements: Replacement[];
 }
 
 /**
  * Shows the previewed suggestions as if they were applied. Only decorations
  * change: the note keeps its text until a suggestion is accepted. Text
  * inside a line of plain text is replaced in place; everything else is
- * shown as the rendered lines it would become, widened to the whole table,
- * quote or fenced block, and merged where previews meet.
+ * shown as the rendered lines it would become, only the lines that change,
+ * widened to the whole table, quote or fenced block, and merged where
+ * previews meet.
  *
  * @returns The block previews, so cards can be placed below them.
  */
@@ -73,25 +77,35 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
     }
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
-    const region = blocks.previewRegion(from, to, item.text);
-    if (region.kind === 'inline') {
-      inline.push({ item, from, to });
-      continue;
-    }
-    let group: BlockPreview = { from: region.from, to: region.to, items: [item] };
-    for (let i = groups.length - 1; i >= 0; i--) {
-      const other = groups[i];
-      if (other.from <= group.to && other.to >= group.from) {
-        group = { from: Math.min(other.from, group.from), to: Math.max(other.to, group.to), items: [...other.items, ...group.items] };
-        groups.splice(i, 1);
+    for (const region of blocks.previewRegions(from, to, item.text)) {
+      if (region.kind === 'inline') {
+        inline.push({ item, from, to });
+        continue;
       }
+      let group: BlockPreview = { from: region.from, to: region.to, above: region.above, items: [item], replacements: [region.replacement] };
+      for (let i = groups.length - 1; i >= 0; i--) {
+        const other = groups[i];
+        // Two previews that hide no text, one above a line and one below it, stay apart: merged, their lines could swap places.
+        const apart = other.from === other.to && group.from === group.to && other.above !== group.above;
+        if (other.from <= group.to && other.to >= group.from && !apart) {
+          group = {
+            from: Math.min(other.from, group.from),
+            to: Math.max(other.to, group.to),
+            above: other.above && group.above,
+            items: [...new Set([...other.items, ...group.items])],
+            replacements: [...other.replacements, ...group.replacements],
+          };
+          groups.splice(i, 1);
+        }
+      }
+      groups.push(group);
     }
-    groups.push(group);
   }
   for (const { item, from, to } of inline) {
-    const group = groups.find((candidate) => candidate.from <= from && candidate.to >= to);
+    const group = groups.find((candidate) => candidate.to > candidate.from && candidate.from <= from && candidate.to >= to);
     if (group) {
       group.items.push(item);
+      group.replacements.push({ from, to, text: item.text });
     } else if (to > from) {
       ranges.push(Decoration.replace({ widget: new PreviewTextWidget(item, agentName) }).range(from, to));
     } else {
@@ -99,12 +113,11 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
     }
   }
   for (const group of groups) {
-    const replacements = group.items.map((item) => ({ from: Math.min(item.from, docLength), to: Math.min(Math.max(item.to, item.from), docLength), text: item.text }));
-    const widget = new PreviewBlockWidget(group.items[0], agentName, path, previewMarkdown(state.doc, group.from, group.to, replacements), actions);
+    const widget = new PreviewBlockWidget(group.items[0], agentName, path, previewMarkdown(state.doc, group.from, group.to, group.replacements), actions);
     if (group.to > group.from) {
       ranges.push(Decoration.replace({ widget, block: true }).range(group.from, group.to));
     } else {
-      ranges.push(Decoration.widget({ widget, block: true, side: 1 }).range(group.from));
+      ranges.push(Decoration.widget({ widget, block: true, side: group.above ? -2 : 1 }).range(group.from));
     }
   }
   return groups;
@@ -132,14 +145,21 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     if (layerState.layout !== 'inline' || !isExpanded(layerState, item)) {
       return;
     }
+    const widget = new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item));
+    // A previewed suggestion's card follows its last preview, which can end above lines the suggestion keeps.
+    const own = previews.filter((preview) => preview.items.includes(item)).pop();
+    if (own && own.from === own.to && own.above) {
+      ranges.push(Decoration.widget({ widget, side: -1, block: true }).range(own.from));
+      return;
+    }
     // Below the whole table, callout or preview: inside it the card would be hidden.
-    let at = blocks.blockEnd(to);
+    let at = own ? own.to : blocks.blockEnd(to);
     for (const preview of previews) {
-      if (preview.from <= to && preview.to >= to) {
+      if (preview.from <= at && preview.to >= at) {
         at = Math.max(at, preview.to);
       }
     }
-    ranges.push(Decoration.widget({ widget: new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item)), side: 2, block: true }).range(at));
+    ranges.push(Decoration.widget({ widget, side: 2, block: true }).range(at));
   };
 
   for (const item of layerState.items) {

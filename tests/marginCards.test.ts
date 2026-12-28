@@ -235,16 +235,81 @@ test('a preview of whole lines is a block with the rendered text', () => {
   assert.equal(preview.block, true);
 });
 
-test('new lines added at the end of a note are previewed together with the last line', () => {
+test('new lines added at the end of a note are previewed below the last line, which stays as it is', () => {
   const doc = 'Erste Zeile';
   const suggestion = item({ id: 's1', kind: 'suggestion', from: doc.length, to: doc.length, text: '\n\nNeuer Absatz', secondary: '' });
   let state = stateWith(doc, [suggestion]);
   state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
   const preview = decorationsOf(state).find((d) => d.widget instanceof PreviewBlockWidget);
   assert.ok(preview);
-  assert.equal(preview.from, 0);
-  assert.equal(preview.to, doc.length);
-  assert.equal((preview.widget as PreviewBlockWidget).markdown, 'Erste Zeile\n\nNeuer Absatz');
+  assert.equal(preview.from, doc.length);
+  assert.equal(preview.to, doc.length, 'hides no text');
+  assert.equal((preview.widget as PreviewBlockWidget).markdown, 'Neuer Absatz');
+});
+
+test('text typed in front of a suggestion is not part of its preview', () => {
+  const doc = 'Zuerst steht hier ein Satz.';
+  const added = '\n\n3. Aufgabe\ngeg.: $E_1$';
+  const suggestion = item({ id: 's1', kind: 'suggestion', from: doc.length, to: doc.length, text: added, secondary: '' });
+  let state = stateWith(doc, [suggestion]);
+  const typed = '\n\nDabei ist die Schnittgerade nicht eindeutig.';
+  state = state.update({ changes: { from: doc.length, insert: typed } }).state;
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  const previews = decorationsOf(state).filter((d) => d.widget instanceof PreviewBlockWidget);
+  assert.equal(previews.length, 1);
+  const end = state.doc.length;
+  assert.deepEqual([previews[0].from, previews[0].to], [end, end], 'drawn after the typed paragraph, which stays text');
+  assert.equal((previews[0].widget as PreviewBlockWidget).markdown, '3. Aufgabe\ngeg.: $E_1$');
+});
+
+test('a preview shows only the lines a suggestion changes, each run on its own', () => {
+  const doc = ['## Prüfschema', 'Fall 1: parallel', 'Fall 1: identisch', 'Fall 3: schneiden', '', 'Ende'].join('\n');
+  const from = doc.indexOf('Fall 1: parallel');
+  const to = doc.indexOf('\n\nEnde');
+  const text = ['Fall 1: parallel', 'Fall 2: identisch', 'Fall 3: schneiden', 'Fall 4: windschief'].join('\n');
+  const suggestion = item({ id: 's1', kind: 'suggestion', from, to, text, secondary: doc.slice(from, to) });
+  let state = stateWith(doc, [suggestion], 'inline');
+  state = state.update({ effects: [togglePreviewEffect.of('s1'), toggleExpandedEffect.of('s1')] }).state;
+  const found = decorationsOf(state);
+  const previews = found.filter((d) => d.widget instanceof PreviewBlockWidget);
+  assert.equal(previews.length, 2);
+  const second = doc.indexOf('Fall 1: identisch');
+  assert.deepEqual([previews[0].from, previews[0].to], [second, second + 'Fall 1: identisch'.length], 'the changed line');
+  assert.equal((previews[0].widget as PreviewBlockWidget).markdown, 'Fall 2: identisch');
+  const blank = doc.indexOf('\n\nEnde') + 1;
+  assert.deepEqual([previews[1].from, previews[1].to], [blank, blank], 'the added line, above the blank line after it');
+  assert.equal((previews[1].widget as PreviewBlockWidget).markdown, 'Fall 4: windschief');
+  const card = found.find((d) => d.widget instanceof CardWidget);
+  assert.ok(card);
+  assert.equal(card.from, blank, 'the card follows the last preview');
+});
+
+test('lines added between paragraphs are previewed between them', () => {
+  const doc = ['Erster Absatz.', '', 'Zweiter Absatz.'].join('\n');
+  const at = doc.indexOf('Erster Absatz.') + 'Erster Absatz.'.length;
+  const suggestion = item({ id: 's1', kind: 'suggestion', from: at, to: at, text: '\n\n**Neu** dazwischen.', secondary: '' });
+  let state = stateWith(doc, [suggestion], 'inline');
+  state = state.update({ effects: [togglePreviewEffect.of('s1'), toggleExpandedEffect.of('s1')] }).state;
+  const found = decorationsOf(state);
+  const preview = found.find((d) => d.widget instanceof PreviewBlockWidget);
+  assert.ok(preview);
+  assert.equal(preview.to, preview.from, 'hides no text');
+  assert.ok(preview.from === at || preview.from === at + 1, 'between the two paragraphs');
+  assert.equal((preview.widget as PreviewBlockWidget).markdown, '**Neu** dazwischen.');
+  const card = found.find((d) => d.widget instanceof CardWidget);
+  assert.ok(card);
+  assert.equal(card.from, preview.from, 'the card sits with the preview');
+});
+
+test('a removed line is previewed as removed, the lines around it stay', () => {
+  const doc = ['Eins', 'Zwei', 'Drei'].join('\n');
+  const suggestion = item({ id: 's1', kind: 'suggestion', from: 0, to: doc.length, text: 'Eins\nDrei', secondary: doc });
+  let state = stateWith(doc, [suggestion]);
+  state = state.update({ effects: togglePreviewEffect.of('s1') }).state;
+  const previews = decorationsOf(state).filter((d) => d.widget instanceof PreviewBlockWidget);
+  assert.equal(previews.length, 1);
+  assert.deepEqual([previews[0].from, previews[0].to], [doc.indexOf('Zwei'), doc.indexOf('Zwei') + 4]);
+  assert.equal((previews[0].widget as PreviewBlockWidget).markdown, '');
 });
 
 // ---------------------------------------------------------------------------
@@ -305,14 +370,34 @@ test('preview regions: in place inside plain text, rendered for markup, lines an
   const doc = Text.of(['Ein Satz mit Wort.', '', '```js', 'const a = 1;', '', 'const b = 2;', '```', '', '  - eingerückt']);
   const blocks = new NoteBlocks(doc);
   const at = (needle: string): number => doc.toString().indexOf(needle);
-  assert.deepEqual(blocks.previewRegion(at('Wort'), at('Wort') + 4, 'Begriff'), { kind: 'inline', from: at('Wort'), to: at('Wort') + 4 });
-  assert.equal(blocks.previewRegion(at('Wort'), at('Wort') + 4, '**Begriff**').kind, 'block', 'markup is shown rendered');
-  const code = blocks.previewRegion(at('b = 2'), at('b = 2') + 5, 'b = 3');
-  assert.deepEqual(code, { kind: 'block', from: at('```js'), to: at('```\n\n  -') + 3 }, 'the whole fenced block, blank line inside included');
-  const nested = blocks.previewRegion(at('eingerückt'), at('eingerückt') + 10, 'neu\n  - zwei');
+  assert.deepEqual(blocks.previewRegions(at('Wort'), at('Wort') + 4, 'Begriff'), [{ kind: 'inline', from: at('Wort'), to: at('Wort') + 4 }]);
+  assert.equal(blocks.previewRegions(at('Wort'), at('Wort') + 4, '**Begriff**')[0].kind, 'block', 'markup is shown rendered');
+  const [code] = blocks.previewRegions(at('b = 2'), at('b = 2') + 5, 'b = 3');
+  assert.equal(code.kind, 'block');
+  assert.deepEqual([code.from, code.to], [at('```js'), at('```\n\n  -') + 3], 'the whole fenced block, blank line inside included');
+  const [nested] = blocks.previewRegions(at('eingerückt'), at('eingerückt') + 10, 'neu\n  - zwei');
   assert.equal(nested.kind, 'block');
   assert.equal(previewMarkdown(doc, nested.from, nested.to, [{ from: at('eingerückt'), to: at('eingerückt') + 10, text: 'neu\n  - zwei' }]), '- neu\n- zwei', 'shared indentation removed');
   assert.equal(blocks.inTable(at('Wort')), false);
+});
+
+test('added lines join the table, quote or code block they continue or go into', () => {
+  const doc = Text.of(['Vorher', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '```', 'x = 1', '```', 'Nachher']);
+  const blocks = new NoteBlocks(doc);
+  const at = (needle: string): number => doc.toString().indexOf(needle);
+  const tableEnd = at('| 1 | 2 |') + '| 1 | 2 |'.length;
+  const [row] = blocks.previewRegions(tableEnd, tableEnd, '\n| 3 | 4 |');
+  assert.equal(row.kind, 'block');
+  assert.deepEqual([row.from, row.to], [at('| a |'), tableEnd], 'a new row is shown with its table');
+  assert.equal(row.kind === 'block' && previewMarkdown(doc, row.from, row.to, [row.replacement]), '| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |');
+  const [paragraph] = blocks.previewRegions(tableEnd, tableEnd, '\n\nEin Absatz');
+  assert.equal(paragraph.kind, 'block');
+  assert.equal(paragraph.from, paragraph.to, 'after a blank line it is not part of the table');
+  const codeEnd = at('x = 1') + 5;
+  const [code] = blocks.previewRegions(codeEnd, codeEnd, '\ny = 2');
+  assert.deepEqual(code.kind === 'block' && [code.from, code.to], [at('```\nx'), at('```\nNachher') + 3], 'a line inside a code block is shown with it');
+  const [blank] = blocks.previewRegions(at('Vorher') + 6, at('Vorher') + 6, '\n');
+  assert.deepEqual(blank.kind === 'block' && [blank.from, blank.to], [0, 6], 'a blank line is shown with the line it splits from');
 });
 
 test('a position in a table is matched to the cell as drawn', () => {

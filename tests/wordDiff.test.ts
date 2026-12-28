@@ -5,7 +5,7 @@ import { EditorState } from '@codemirror/state';
 import { buildDecorations } from '../src/editor/decorations';
 import { annotationLayerField, setItemsEffect, type RenderItem } from '../src/editor/state';
 import { ChangeRemovalWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
-import { wordChanges, type WordChange } from '../src/core/wordDiff';
+import { lineChanges, wordChanges, type WordChange } from '../src/core/wordDiff';
 
 function apply(before: string, after: string, changes: WordChange[]): string {
   let result = '';
@@ -68,6 +68,40 @@ test('applying the marked changes always gives the new text exactly', () => {
       after = after.slice(0, at) + (random(3) === 0 ? '' : text(random(4))) + after.slice(at + cut);
     }
     assert.equal(apply(before, after, wordChanges(before, after)), after, JSON.stringify({ before, after }));
+  }
+});
+
+test('changed lines are found as runs, and applying them always gives the new lines exactly', () => {
+  assert.deepEqual(lineChanges('a\nb\nc', 'a\nB\nc\nd'), [
+    { from: 1, to: 2, newFrom: 1, newTo: 2 },
+    { from: 3, to: 3, newFrom: 3, newTo: 4 },
+  ]);
+  assert.deepEqual(lineChanges('gleich', 'gleich'), []);
+  const lines = ['', '', 'Ebene', 'Gerade', '- eins', '| a |', '```', '$$', 'x', 'y'];
+  let seed = 11;
+  const random = (n: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  const text = (length: number): string[] => Array.from({ length }, () => lines[random(lines.length)]);
+  for (let round = 0; round < 2000; round++) {
+    const before = text(1 + random(12));
+    const after = [...before];
+    for (let edit = random(4); edit >= 0; edit--) {
+      after.splice(random(after.length + 1), random(3), ...text(random(3)));
+    }
+    if (after.length === 0) {
+      after.push('');
+    }
+    let result: string[] = [];
+    let at = 0;
+    for (const change of lineChanges(before.join('\n'), after.join('\n'))) {
+      assert.ok(change.from >= at, 'runs are in order and do not overlap');
+      result = [...result, ...before.slice(at, change.from), ...after.slice(change.newFrom, change.newTo)];
+      at = change.to;
+    }
+    result = [...result, ...before.slice(at)];
+    assert.deepEqual(result, after, JSON.stringify({ before, after }));
   }
 });
 
