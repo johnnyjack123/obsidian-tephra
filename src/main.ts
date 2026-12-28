@@ -32,6 +32,9 @@ import { TephraSettingTab } from './ui/SettingsTab';
 import { noticeAccepted } from './ui/dom';
 import { renderSafeMarkdown, renderSafeMath } from './ui/messageViews';
 
+/** Local storage key (per vault and device, not synced): the chat tab was added to the right sidebar. */
+const SIDEBAR_PLACED_KEY = 'tephra-chat-in-sidebar';
+
 /**
  * Tephra: a sidebar AI agent that only sees the notes the user
  * explicitly shares, proposes or applies tracked edits, comments inline and
@@ -215,6 +218,9 @@ export default class TephraPlugin extends Plugin {
         }
       }),
     );
+    // Only at startup is an open chat already back in its tab when the layout is ready. Reloaded later
+    // (an update), that tab is still empty here and would get a second chat; enabling is handled by onUserEnable.
+    const starting = !this.app.workspace.layoutReady;
     this.app.workspace.onLayoutReady(() => {
       // Registered only now: while the vault loads, Obsidian reports every existing file as created.
       this.registerEvent(
@@ -226,6 +232,9 @@ export default class TephraPlugin extends Plugin {
         }),
       );
       this.reconcileWithVault();
+      if (starting) {
+        void this.placeChatInSidebar();
+      }
     });
 
     this.addRibbonIcon('bot', t('command.openChat'), () => {
@@ -281,6 +290,11 @@ export default class TephraPlugin extends Plugin {
       }
     });
     return notes;
+  }
+
+  /** Adds the chat to the right sidebar when the user turns the plugin on, on a device where it was never added. */
+  onUserEnable(): void {
+    void this.placeChatInSidebar();
   }
 
   /** Stops running agents and writes pending session changes. */
@@ -437,6 +451,25 @@ export default class TephraPlugin extends Plugin {
     }
     const view = await this.activateView();
     view?.attachPassage({ id: newId('r'), path, anchor: createAnchor(doc, from, to) });
+  }
+
+  /**
+   * Adds the chat as a tab to the right sidebar, once per device, without
+   * opening the sidebar. Phones have no ribbon, so without the tab the chat
+   * could only be opened from the command palette. A chat the user closes
+   * later stays closed: the device remembers that the tab was added.
+   */
+  private async placeChatInSidebar(): Promise<void> {
+    if (this.app.loadLocalStorage(SIDEBAR_PLACED_KEY) === true) {
+      return;
+    }
+    try {
+      // Keeps a chat that is already open anywhere instead of adding a second one.
+      await this.app.workspace.ensureSideLeaf(VIEW_TYPE_CHAT, 'right', { active: false, reveal: false });
+      this.app.saveLocalStorage(SIDEBAR_PLACED_KEY, true);
+    } catch (error) {
+      console.warn('[tephra] The chat could not be added to the sidebar', error);
+    }
   }
 
   private async activateView(): Promise<ChatView | null> {

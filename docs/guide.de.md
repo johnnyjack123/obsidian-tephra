@@ -240,7 +240,7 @@ Jede Anmerkung speichert die Stelle als **Textanker**: den markierten Text, ein 
 
 ## Installation
 
-In Obsidian *Einstellungen → Community-Plugins* öffnen und Community-Plugins einschalten, falls sie noch aus sind. Dann **Durchsuchen** wählen, nach **Tephra** suchen, **Installieren** und anschließend **Aktivieren**. Neue Versionen bietet Obsidian danach unter *Einstellungen → Community-Plugins → Nach Updates suchen* an.
+In Obsidian *Einstellungen → Community-Plugins* öffnen und Community-Plugins einschalten, falls sie noch aus sind. Dann **Durchsuchen** wählen, nach **Tephra** suchen, **Installieren** und anschließend **Aktivieren**. Der Chat liegt danach als Tab in der rechten Seitenleiste, auch am Handy, wo es kein Menüband am Rand gibt. Das passiert einmal pro Gerät: Schließt du den Tab, bleibt er zu, und du öffnest den Chat wieder über das Roboter-Symbol im Menüband oder den Befehl „Chat öffnen“. Neue Versionen bietet Obsidian danach unter *Einstellungen → Community-Plugins → Nach Updates suchen* an.
 
 Von Hand: Die ZIP-Datei des [neuesten Releases](https://github.com/johnnyjack123/obsidian-tephra/releases/latest) in `<Vault>/.obsidian/plugins/` entpacken (es entsteht der Ordner `tephra`) und das Plugin unter *Einstellungen → Community-Plugins* aktivieren.
 

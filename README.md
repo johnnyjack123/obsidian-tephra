@@ -85,7 +85,7 @@ To install by hand instead, download `tephra-<version>.zip` from the [latest rel
 ## Getting started
 
 1. In *Settings → Tephra*, add a model profile with the **+** next to *Models*. There are presets for llama.cpp, Anthropic, OpenRouter and other OpenAI-compatible servers. Select a profile to edit it.
-2. Open a note and click the robot icon in the ribbon (or run **Open agent chat** from the command palette).
+2. Open a note and the chat tab in the right sidebar. Tephra adds this tab once on each device, also on phones, which have no ribbon. If you close it, open the chat again with the robot icon in the ribbon or **Open agent chat** from the command palette.
 3. Send a message. The first time, the plugin asks whether the agent may see the note.
 
 Type `/` in the chat for commands such as `/edit`, `/web`, `/model`, `/cards` or `/compact`.
