@@ -1,6 +1,7 @@
 import { getLinkpath, parseYaml, type App } from 'obsidian';
 import { createAnchor } from '../core/anchor';
 import { baseFiles, formatBaseResults } from '../core/baseResults';
+import { calculate, formatCalcLines, MAX_CALCULATIONS, MAX_EXPRESSION_LENGTH, type CalcLine } from '../core/calculator';
 import { canvasLinks } from '../core/canvas';
 import { MAX_CARDS_PER_CALL, MAX_SET_TITLE, MAX_SETS_PER_DECK, parseCardInputs } from '../core/flashcards';
 import { assessCumulative, mergeHunks, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
@@ -11,7 +12,7 @@ import { MAX_SEARCH_PLACES, MAX_SEARCH_TERMS, searchNote } from '../core/search'
 import { grantAccess, resolveHandle, scopeEntryFor } from '../core/session';
 import { contentHash, escapeBlockEnds, shorten } from '../core/text';
 import { isKnownUrl, parseFetchableUrl, urlCandidates } from '../core/web';
-import { t } from '../i18n';
+import { t, tCount } from '../i18n';
 import type { ToolSpec } from '../llm/types';
 import type { AnnotationService } from '../services/AnnotationService';
 import type { BaseReader, BaseReading } from '../services/BaseReader';
@@ -43,6 +44,8 @@ export interface ToolOutcome {
   links?: WebLink[];
   /** Note the agent read (fully, in part or just its outline) with this call. */
   readPath?: string;
+  /** Expressions the calculator evaluated, to show under the activity line. */
+  calculations?: CalcLine[];
 }
 
 /** Dependencies of the tool executor. */
@@ -250,6 +253,22 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
         additionalProperties: false,
       },
     },
+    {
+      name: 'calculate',
+      description: `Evaluate arithmetic exactly, instead of computing in your head. Use it for every number you calculate and then state, check or write into a note: sums, differences, percentages, VAT, discounts, averages, unit or currency conversions, totals of tables and invoices. Decimal numbers are exact (0.1 + 0.2 = 0.3). Results that do not terminate are rounded to 15 significant digits and marked ≈ (with the exact fraction); results of sqrt, ln, log, exp and the angle functions are marked ≈ and rounded to 12. Syntax: numbers with a dot as decimal separator and without thousands separators, units or currency signs (1234.5, 2.5e-3); + - * / ^ and parentheses; functions abs, sqrt, round(x, places) (halves away from zero), floor, ceil and trunc (also with places), min, max, sum, avg, mod(a, b), ln, log(x) (base 10), log(x, base), exp, sin, cos, tan, asin, acos, atan (radians), fact(n), binom(n, k); constants pi and e. Write percentages as fractions: 19% of x is x * 19 / 100. A line "name = expression" defines a variable for the following lines of the same call, so put all steps of one task into one call. Expressions are evaluated by the plugin, not by code; nothing else can run.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          expressions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: `Expressions to evaluate in order (at most ${MAX_CALCULATIONS}, each at most ${MAX_EXPRESSION_LENGTH} characters), e.g. ["net = 120 + 80.5", "vat = net * 0.19", "round(net + vat, 2)"].`,
+          },
+        },
+        required: ['expressions'],
+        additionalProperties: false,
+      },
+    },
   ];
   if (options.clientWebSearch) {
     tools.push({
@@ -343,6 +362,8 @@ export class ToolExecutor {
           return this.createFlashcards(session, call.arguments);
         case 'list_flashcards':
           return this.listFlashcards(session, call.arguments);
+        case 'calculate':
+          return this.calculate(call.arguments);
         case 'web_search':
           return await this.webSearch(session, call.arguments);
         case 'web_fetch':
@@ -983,6 +1004,22 @@ export class ToolExecutor {
       lines.push(`… and ${set.cards.length - 200} more.`);
     }
     return ok(`Set "${set.title}" (${set.id}, ${set.cards.length} cards):\n${lines.join('\n')}`, t('tool.cards.listSet', { set: set.title, count: set.cards.length }), 'layers');
+  }
+
+  private calculate(args: Record<string, unknown>): ToolOutcome {
+    const raw = typeof args.expressions === 'string' ? [args.expressions] : args.expressions;
+    if (!Array.isArray(raw) || raw.length === 0 || !raw.every((item): item is string => typeof item === 'string')) {
+      return fail(`Pass expressions as a list of 1 to ${MAX_CALCULATIONS} strings, e.g. ["(120 + 80.5) * 1.19"].`, t('tool.calc.invalid'));
+    }
+    if (raw.length > MAX_CALCULATIONS) {
+      return fail(`At most ${MAX_CALCULATIONS} expressions per call. Split them into several calls, or combine steps with sum().`, t('tool.calc.invalid'));
+    }
+    const lines = calculate(raw);
+    const failed = lines.filter((line) => line.error !== undefined).length;
+    const content = failed > 0 ? `${formatCalcLines(lines)}\nCorrect the lines with errors and call calculate again; never fill in a result yourself.` : formatCalcLines(lines);
+    const summary =
+      failed === lines.length ? tCount('tool.calc.failed', failed) : failed > 0 ? t('tool.calc.partly', { failed, total: lines.length }) : tCount('tool.calc', lines.length);
+    return { content, isError: failed === lines.length, summary, icon: failed === lines.length ? 'circle-alert' : 'calculator', calculations: lines };
   }
 
   private webOff(session: Session): ToolOutcome | null {

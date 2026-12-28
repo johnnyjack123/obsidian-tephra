@@ -49,6 +49,7 @@ const TOOL_LABELS: Record<string, MessageKey> = {
   web_fetch: 'live.tool.fetch',
   create_flashcards: 'live.tool.cards',
   list_flashcards: 'live.tool.cardsList',
+  calculate: 'live.tool.calc',
 };
 
 const EFFORT_LABELS: Record<EffortSetting, MessageKey> = {

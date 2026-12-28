@@ -1992,7 +1992,8 @@ body.is-mobile .tephra-context__text {
 
 .tephra-research > summary,
 .tephra-stats > summary,
-.tephra-activity__links > summary {
+.tephra-activity__links > summary,
+.tephra-activity__calc > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2009,20 +2010,23 @@ body.is-mobile .tephra-context__text {
 
 .tephra-research > summary::-webkit-details-marker,
 .tephra-stats > summary::-webkit-details-marker,
-.tephra-activity__links > summary::-webkit-details-marker {
+.tephra-activity__links > summary,
+.tephra-activity__calc > summary::-webkit-details-marker {
   display: none;
 }
 
 .tephra-research > summary:hover,
 .tephra-stats > summary:hover,
-.tephra-activity__links > summary:hover {
+.tephra-activity__links > summary,
+.tephra-activity__calc > summary:hover {
   background: var(--tephra-surface-hover);
   color: var(--tephra-text);
 }
 
 .tephra-research > summary:focus-visible,
 .tephra-stats > summary:focus-visible,
-.tephra-activity__links > summary:focus-visible {
+.tephra-activity__links > summary,
+.tephra-activity__calc > summary:focus-visible {
   outline: none;
   box-shadow: var(--tephra-focus-ring);
 }
@@ -2286,8 +2290,44 @@ body.is-mobile .tephra-context__text {
 }
 
 .tephra-activity__links,
-.tephra-activity__diff {
+.tephra-activity__diff,
+.tephra-activity__calc {
   padding-left: var(--tephra-space-4);
+}
+
+/* What the calculator evaluated: expression, result and, for rounded fractions, the exact value. */
+.tephra-calc {
+  font-size: var(--tephra-font-xs);
+  color: var(--tephra-text-muted);
+}
+
+.tephra-calc__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tephra-space-hair);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tephra-calc > summary + .tephra-calc__list {
+  margin-top: var(--tephra-space-1);
+}
+
+.tephra-calc__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--tephra-space-2);
+  font-family: var(--tephra-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.tephra-calc__result {
+  color: var(--tephra-text);
+}
+
+.tephra-calc__line.is-error .tephra-calc__result {
+  color: var(--tephra-warning-fg);
 }
 
 /* Unchanged lines of a canvas or base, folded away between the changes. */

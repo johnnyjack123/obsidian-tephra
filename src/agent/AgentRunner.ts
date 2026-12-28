@@ -384,6 +384,7 @@ export class AgentRunner extends Events {
             icon: outcome.icon,
             target: outcome.target,
             links: outcome.links,
+            calculations: outcome.calculations,
           });
           if (outcome.readPath) {
             readPaths.add(outcome.readPath);

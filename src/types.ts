@@ -2,6 +2,7 @@
  * Shared domain types for sessions, scope, annotations and chat history.
  * Everything in here is plain JSON so it can be persisted as-is.
  */
+import type { CalcLine } from './core/calculator';
 import type { CoverageRecord } from './core/outline';
 
 /**
@@ -328,6 +329,8 @@ export interface ToolMessage extends ChatMessageBase {
   target?: ChatTarget;
   /** Web pages found or read by a research tool, shown as a source list. */
   links?: WebLink[];
+  /** Expressions the calculator evaluated, with their results. */
+  calculations?: CalcLine[];
 }
 
 /** A UI-only notice (errors, mode switches, …); never sent to the model. */

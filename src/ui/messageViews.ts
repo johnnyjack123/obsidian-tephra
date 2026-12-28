@@ -1,4 +1,5 @@
 import { finishRenderMath, getLinkpath, MarkdownRenderer, Notice, renderMath, type App, type Component } from 'obsidian';
+import type { CalcLine } from '../core/calculator';
 import { lineDiff } from '../core/editValidator';
 import { isLocalReference, isSafeLinkHref, isUnsafeAttribute, restoreNeutralized, sanitizeChatMarkdown, UNSAFE_ELEMENTS } from '../core/markdownSafety';
 import { noteKindOf } from '../core/noteFiles';
@@ -529,7 +530,41 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
       renderLinks(details, message.links);
     }
   }
+  if (message.calculations && message.calculations.length > 0) {
+    renderCalculations(wrapper, message.calculations);
+  }
   return wrapper;
+}
+
+/** Most calculations shown under the activity line before they fold away. */
+const VISIBLE_CALCULATIONS = 3;
+
+/**
+ * Lists what the calculator evaluated, so the user sees which numbers the
+ * agent's answer rests on. A few lines stay visible; more fold into a list.
+ */
+function renderCalculations(wrapper: HTMLElement, lines: CalcLine[]): void {
+  let parent: HTMLElement;
+  if (lines.length <= VISIBLE_CALCULATIONS) {
+    parent = wrapper.createDiv({ cls: 'tephra-calc tephra-activity__calc' });
+  } else {
+    parent = wrapper.createEl('details', { cls: 'tephra-calc tephra-activity__calc' });
+    parent.createEl('summary', { text: t('activity.calcAll') });
+  }
+  const list = parent.createEl('ul', { cls: 'tephra-calc__list' });
+  for (const line of lines) {
+    const failed = line.error !== undefined || line.result === undefined;
+    const item = list.createEl('li', { cls: `tephra-calc__line${failed ? ' is-error' : ''}` });
+    item.createSpan({ cls: 'tephra-calc__expr', text: line.expression });
+    if (failed) {
+      item.createSpan({ cls: 'tephra-calc__result', text: `→ ${t('activity.calcError')}` });
+      continue;
+    }
+    item.createSpan({ cls: 'tephra-calc__result', text: `${line.approximate ? '≈' : '='} ${line.result ?? ''}` });
+    if (line.fraction) {
+      item.createSpan({ cls: 'tephra-calc__exact', text: t('activity.calcExact', { fraction: line.fraction }) });
+    }
+  }
 }
 
 function renderEvent(message: EventMessage): HTMLElement {

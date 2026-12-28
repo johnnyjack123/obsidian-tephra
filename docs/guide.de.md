@@ -82,6 +82,10 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
 - **Suche in Notizen (wie Strg+F):** Sucht der Agent etwas Bestimmtes, etwa einen Begriff, einen Namen oder eine Zahl, durchsucht er die freigegebene Notiz, statt sie zu lesen. Er bekommt jede Fundstelle (bis zu 25) als kurzen Auszug mit der Nummer des Abschnitts und liest danach nur die Abschnitte mit Treffern.
   - Groß- und Kleinschreibung und Zeilenumbrüche zwischen Wörtern spielen keine Rolle. Mehrere Varianten trennt er mit `|`, z. B. `Lernrate|learning rate`.
   - Gesucht wird nur in freigegebenen Notizen, nie im ganzen Vault. Die Auszüge zählen zu dem, was er von der Notiz gelesen hat, und werden beim Entziehen der Freigabe aus dem Verlauf entfernt.
+- **Taschenrechner:** Für jede Zahl, die der Agent ausrechnet, prüft oder in eine Notiz schreibt (Summen, Prozente, Mehrwertsteuer, Durchschnitte, Rechnungsbeträge), nutzt er einen eingebauten Rechner, statt im Kopf zu rechnen.
+  - Dezimalzahlen rechnet er exakt (0,1 + 0,2 = 0,3), gerundet wird kaufmännisch. Zwischenergebnisse kann er benennen (`netto = 120 + 80.5`) und in den nächsten Zeilen weiterverwenden.
+  - Im Chat steht jede Rechnung mit ihrem Ergebnis. Ein ≈ heißt gerundet, etwa bei 10 / 3 oder Wurzeln.
+  - Der Rechner ist Teil des Plugins. Er wertet nur Rechenausdrücke aus, führt keinen Code aus und sieht keine Notizen.
 - **Automatisches Zusammenfassen:** Füllt sich das Kontextfenster (Standard 80 %), fasst das Modell die bisherige Unterhaltung zusammen und arbeitet mit der Zusammenfassung weiter. Das geht auch mitten in einer Aufgabe.
   - Läuft eine Anfrage trotzdem über, fasst das Plugin ohne die Notizinhalte zusammen und versucht es einmal neu.
   - Im Chat bleibt alles sichtbar, eine Trennlinie zeigt die Stelle. Dort kannst du die Zusammenfassung aufklappen.
