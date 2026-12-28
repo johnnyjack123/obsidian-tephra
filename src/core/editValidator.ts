@@ -352,8 +352,12 @@ function structureRisks(before: string, after: string, guard: GuardSettings): Ri
   return risks;
 }
 
-/** HTML tags with their attributes; a `>` inside a quoted attribute does not end the tag. */
-const HTML_TAG = /<[A-Za-z!/?](?:"[^"]*"|'[^']*'|[^'">])*>?/g;
+/**
+ * HTML tags with their attributes. As in a browser, a quote starts a quoted
+ * value only right after `=`, where a `>` inside it does not end the tag;
+ * elsewhere a quote is part of the text (`title=it's`).
+ */
+const HTML_TAG = /<[A-Za-z!/?](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*>?/g;
 /**
  * A CSS `url(…)` whose target is not a plain web address (those are checked
  * as addresses). Obsidian's MathJax keeps it in a formula's
@@ -361,8 +365,24 @@ const HTML_TAG = /<[A-Za-z!/?](?:"[^"]*"|'[^']*'|[^'">])*>?/g;
  * `//host/…` becomes a web address where the app is not served from `app://`.
  */
 const STYLE_URL = /url\s*\(\s*["']?(?!https?:\/\/)[^)\n]*\)?/gi;
-/** Reference definitions (`[ref]: target`), which give images written as `![alt][ref]` their target. */
-const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]+\]:[^\n]*/gm;
+/** Reference definitions (`[ref]: target`), which give images written as `![alt][ref]` their target; the target may stand on the next line. */
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?[^\n]*/gm;
+/** Start of a `<style>` element, whose content (`@import`, `url(…)`) the browser applies. */
+const STYLE_START = /<style\b/gi;
+
+/** The `<style>` elements of a text with their content; one left open runs to the end. */
+function styleBlocks(text: string): string[] {
+  const lower = text.toLowerCase();
+  const blocks: string[] = [];
+  STYLE_START.lastIndex = 0;
+  for (let match = STYLE_START.exec(text); match; match = STYLE_START.exec(text)) {
+    const close = lower.indexOf('</style', match.index + 6);
+    const end = close === -1 ? text.length : close;
+    blocks.push(text.slice(match.index, end));
+    STYLE_START.lastIndex = end;
+  }
+  return blocks;
+}
 
 /** Longest stretch scanned for the end of an image. */
 const MAX_IMAGE_LENGTH = 2000;
@@ -467,7 +487,7 @@ export function activeContentRisks(before: string, after: string, isKnownUrl: (u
   if (addedItems(images(before), images(after)).length > 0) {
     risks.push({ code: 'adds-embeds', message: t('risk.addsEmbeds') });
   }
-  if (addsAny(before, after, HTML_TAG)) {
+  if (addsAny(before, after, HTML_TAG) || addedItems(styleBlocks(before), styleBlocks(after)).length > 0) {
     risks.push({ code: 'adds-html', message: t('risk.addsHtml') });
   }
   if (pluginCodeChanged(before, after)) {

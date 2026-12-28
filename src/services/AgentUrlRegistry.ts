@@ -204,18 +204,23 @@ function linkpathOf(target: string): string {
  * The links `after` has and `before` lacks, as `path`, NUL and the link key
  * or `@` and the path the link leads to. A note that `before` already
  * linked to, in whatever form, counts as linked by the user.
+ *
+ * The user's links are only those outside code and comments; after the
+ * write, every link-like text counts, also in comments or code whose limits
+ * Obsidian may see differently. A few links counted as the agent's that are
+ * none only add a label to a request.
  */
 function introducedLinks(path: string, before: string, after: string, resolve: LinkResolver): string[] {
   const kind = noteKindOf(path);
-  const links = (text: string): Array<{ key: string; resolved: string | null }> => {
-    const list = kind === 'canvas' ? canvasLinks(text) : kind === 'markdown' ? linkDestinations(text) : [];
+  const links = (text: string, scope: 'prose' | 'everywhere'): Array<{ key: string; resolved: string | null }> => {
+    const list = kind === 'canvas' ? canvasLinks(text) : kind === 'markdown' ? linkDestinations(text, scope) : [];
     return list.map((target) => ({ key: linkKey(target), resolved: resolve(linkpathOf(target), path) })).filter((link) => link.key !== '' || link.resolved !== null);
   };
-  const old = links(before);
+  const old = links(before, 'prose');
   const oldKeys = new Set(old.map((link) => link.key));
   const oldTargets = new Set(old.map((link) => link.resolved));
   const introduced = new Set<string>();
-  for (const link of links(after)) {
+  for (const link of links(after, 'everywhere')) {
     if (link.resolved !== null ? oldTargets.has(link.resolved) : oldKeys.has(link.key)) {
       continue;
     }

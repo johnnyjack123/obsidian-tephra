@@ -141,8 +141,21 @@ function baseRisks(before: string, after: string, parseYaml: (yaml: string) => u
   const oldStrings = strings(old);
   const nextStrings = strings(next);
   if (oldStrings === null || nextStrings === null) {
-    // Too large to look at (YAML aliases): treat it as a change of everything.
-    return [{ code: 'changes-scope', message: t('risk.baseScope') }];
+    // Too large to decode (YAML aliases or padding): treat it as a change of everything, and look at the raw text
+    // for what can be seen there, conservatively, since a function that was already there cannot be told apart.
+    const risks = activeContentRisks(before, after, isKnownUrl);
+    risks.push({ code: 'changes-scope', message: t('risk.baseTooLarge') });
+    const found: Array<[RegExp, RiskFlag]> = [
+      [READS_VAULT, { code: 'reads-vault', message: t('risk.baseReadsVault') }],
+      [LOADS_IMAGES, { code: 'adds-embeds', message: t('risk.baseImages') }],
+      [RENDERS_HTML, { code: 'adds-html', message: t('risk.baseHtml') }],
+    ];
+    for (const [pattern, risk] of found) {
+      if (pattern.test(after) && !risks.some((known) => known.code === risk.code)) {
+        risks.push(risk);
+      }
+    }
+    return risks;
   }
   // Every string of a base, decoded: formulas, filters, names and the values in them.
   const risks = activeContentRisks(oldStrings.join('\n'), nextStrings.join('\n'), isKnownUrl);

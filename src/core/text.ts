@@ -120,17 +120,17 @@ export function linkTargets(text: string): string[] {
 }
 
 /**
- * Finds every link target in the prose of a note, generously: wiki links
- * and embeds, and the target of every Markdown link however its text is
- * written (nested brackets, line breaks, a title after the target, a target
- * in angle brackets). Links in code and comments are left out, because they
- * are no links.
+ * Finds link targets generously: wiki links and embeds, and the target of
+ * every Markdown link however its text is written (nested brackets, line
+ * breaks, a title after the target, a target in angle brackets).
  *
  * @param text - Markdown text.
+ * @param scope - `prose` leaves out code and comments, where links are no links;
+ *   `everywhere` also takes those, for text whose links must all be found even if a few are not real.
  * @returns Link targets as written, without alias or angle brackets.
  */
-export function linkDestinations(text: string): string[] {
-  const prose = proseOnly(text);
+export function linkDestinations(text: string, scope: 'prose' | 'everywhere' = 'prose'): string[] {
+  const prose = scope === 'prose' ? proseOnly(text) : text;
   const found: string[] = [];
   for (const match of prose.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
     found.push(match[1].split('|')[0].trim());

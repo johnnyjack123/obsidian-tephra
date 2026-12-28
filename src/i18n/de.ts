@@ -455,6 +455,7 @@ export const de: Messages = {
   'risk.backgrounds': 'Die Änderung setzt ein Hintergrundbild für eine Gruppe. Obsidian lädt es, sobald der Canvas angezeigt wird.',
   'risk.canvasColor': 'Die Änderung setzt ungewöhnliche Farbangaben in der Canvas: {colors}. Farben sind sonst eine Zahl von 1 bis 6 oder ein Hex-Wert; Obsidian übernimmt sie in die Darstellung.',
   'risk.baseScope': 'Die Änderung ändert Filter, Formeln, Spalten, Sortierung oder Grenzen der Base, also welche Notizen und Werte sie zeigt. Der Agent sieht danach genau das.',
+  'risk.baseTooLarge': 'Die Base ist zu groß, um sie ganz zu prüfen. Die Änderung kann Filter, Formeln und alles andere betreffen, also welche Notizen und Werte sie zeigt; die Warnungen unten beruhen nur auf dem Text der Datei.',
   'risk.baseReadsVault': 'Die Änderung nutzt file(…) oder file.properties. Damit zeigt die Base Eigenschaften, Tags und Links beliebiger Notizen, auch von Notizen, die sie nicht auflistet.',
   'risk.baseImages': 'Die Änderung nutzt image(…). Obsidian lädt die Bilder, sobald die Base angezeigt wird.',
   'risk.baseHtml': 'Die Änderung nutzt html(…). Obsidian rendert das HTML, sobald die Base angezeigt wird.',

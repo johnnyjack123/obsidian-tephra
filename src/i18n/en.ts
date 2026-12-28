@@ -456,6 +456,7 @@ export const en = {
   'risk.backgrounds': 'The edit sets a background image for a group. Obsidian loads it as soon as the canvas is shown.',
   'risk.canvasColor': 'The edit sets unusual colors in the canvas: {colors}. Colors are otherwise a number from 1 to 6 or a hex value; Obsidian puts them into the display.',
   'risk.baseScope': 'The edit changes the filters, formulas, columns, sorting or limits of the base, that is, which notes and values it shows. The agent then sees exactly that.',
+  'risk.baseTooLarge': 'The base is too large to check in full. The edit may change its filters, formulas and everything else, that is, which notes and values it shows; the warnings below rest only on the text of the file.',
   'risk.baseReadsVault': 'The edit uses file(…) or file.properties. With them the base shows properties, tags and links of any note, also of notes it does not list.',
   'risk.baseImages': 'The edit uses image(…). Obsidian loads the images as soon as the base is shown.',
   'risk.baseHtml': 'The edit uses html(…). Obsidian renders the HTML as soon as the base is shown.',
