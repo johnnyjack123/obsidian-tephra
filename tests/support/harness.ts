@@ -198,6 +198,8 @@ export interface Harness {
   fetched: string[];
   /** Answer to the next consent cards. */
   answer: ConsentStatus;
+  /** Runs while a consent card is open, e.g. to change a note as the user might. */
+  onConsent: ((card: RecordedConsent) => void) | null;
   /** What every base shows, as the base reader returns it. */
   baseReading: BaseReading;
   /** Calls a tool as the model would. */
@@ -234,7 +236,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
   const folder = PluginFolder.open(vault.adapter as never, PLUGIN_DIR);
   const sessions = new SessionManager(new SessionStore(folder));
   await sessions.load();
-  const agentUrls = new AgentUrlRegistry(folder);
+  const agentUrls = new AgentUrlRegistry(folder, (link) => app.metadataCache.getFirstLinkpathDest(link)?.path ?? null);
   notes.onWrite((write) => agentUrls.recordWrite(write));
   const annotations = new AnnotationService(sessions, notes, () => settings);
   const flashcards = new FlashcardService(folder, () => ({ ok: false, message: 'none' }) as never);
@@ -259,6 +261,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
     consents,
     fetched,
     answer: 'denied',
+    onConsent: null,
     baseReading: { ok: true, views: [] },
     executor: null as never,
     call: null as never,
@@ -284,6 +287,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
     agentUrls,
     askConsent: async (_session, card) => {
       consents.push(card);
+      harness.onConsent?.(card);
       return harness.answer;
     },
   });

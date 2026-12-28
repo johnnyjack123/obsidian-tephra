@@ -66,7 +66,7 @@ export default class TephraPlugin extends Plugin {
     await this.sessions.load();
     this.notes = new NoteAccess(this.app);
     this.sessions.useAlwaysShared(() => ({ paths: this.config.alwaysShared, exists: (path) => this.notes.getFile(path) !== null }));
-    this.agentUrls = new AgentUrlRegistry(folder);
+    this.agentUrls = new AgentUrlRegistry(folder, (linkpath, source) => this.app.metadataCache.getFirstLinkpathDest(linkpath, source)?.path ?? null);
     await this.agentUrls.load();
     this.register(this.notes.onWrite((write) => this.agentUrls.recordWrite(write)));
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
@@ -199,6 +199,7 @@ export default class TephraPlugin extends Plugin {
         } else if (file instanceof TFolder) {
           this.sessions.handleFolderRename(oldPath, file.path);
         }
+        this.agentUrls.rename(oldPath, file.path);
         // A note may have entered or left a shared folder.
         this.scheduleFolderSync();
       }),

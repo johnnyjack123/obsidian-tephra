@@ -1,6 +1,6 @@
 import { canvasLinks } from '../core/canvas';
 import { noteKindOf } from '../core/noteFiles';
-import { linkKey, linkTargets } from '../core/text';
+import { linkDestinations, linkKey } from '../core/text';
 import { introducedUrls, normalizeUrl } from '../core/web';
 import type { PluginFolder } from '../security/FileGuard';
 import type { NoteWrite } from './NoteAccess';
@@ -13,9 +13,19 @@ interface StoredRegistry {
   schema: 1;
   /** Normalized URL → time it was first written by the agent. */
   urls: Record<string, number>;
-  /** Path of the note or canvas, a NUL character and the link key (see `linkKey`) → time the agent first wrote the link there. */
+  /**
+   * Path of the note or canvas, a NUL character and the link key (see
+   * `linkKey`) or `@` and the path the link led to → time the agent first
+   * wrote the link there.
+   */
   links?: Record<string, number>;
 }
+
+/**
+ * Resolves a link target to the path of the note, canvas or base it leads
+ * to, as Obsidian does; null if it leads nowhere.
+ */
+export type LinkResolver = (linkpath: string, sourcePath: string) => string | null;
 
 /**
  * Remembers every web address the agent wrote into a note, directly or
@@ -39,8 +49,12 @@ export class AgentUrlRegistry {
 
   /**
    * @param folder - The plugin's own folder, as the guard confines it.
+   * @param resolve - Finds the note a link leads to, so that every way of writing a link to it counts as the same link.
    */
-  constructor(private readonly folder: PluginFolder) {}
+  constructor(
+    private readonly folder: PluginFolder,
+    private readonly resolve: LinkResolver = () => null,
+  ) {}
 
   /** Loads the stored addresses; a missing or broken file starts empty. */
   async load(): Promise<void> {
@@ -77,7 +91,7 @@ export class AgentUrlRegistry {
       return;
     }
     const urls = introducedUrls(write.before, write.after, 'all');
-    const links = introducedLinks(write.path, write.before, write.after);
+    const links = introducedLinks(write.path, write.before, write.after, this.resolve);
     if (urls.length === 0 && links.length === 0) {
       return;
     }
@@ -95,7 +109,29 @@ export class AgentUrlRegistry {
    */
   linkedByAgent(path: string, link: string): boolean {
     const key = linkKey(link);
-    return key !== '' && this.links.has(`${path}\u0000${key}`);
+    return (key !== '' && this.links.has(`${path}\u0000${key}`)) || this.links.has(`${path}\u0000@${link}`);
+  }
+
+  /**
+   * Follows a renamed note or folder, both as the place of a link and as its target.
+   *
+   * @param oldPath - Path before the rename.
+   * @param newPath - Path after it.
+   */
+  rename(oldPath: string, newPath: string): void {
+    const moved = (path: string): string => (path === oldPath ? newPath : path.startsWith(`${oldPath}/`) ? `${newPath}${path.slice(oldPath.length)}` : path);
+    let changed = false;
+    const renamed = new Map<string, number>();
+    for (const [key, time] of this.links) {
+      const [path, target] = key.split('\u0000');
+      const next = `${moved(path)}\u0000${target.startsWith('@') ? `@${moved(target.slice(1))}` : target}`;
+      changed ||= next !== key;
+      renamed.set(next, time);
+    }
+    if (changed) {
+      this.links = renamed;
+      this.scheduleSave();
+    }
   }
 
   /**
@@ -154,13 +190,41 @@ function remember(map: Map<string, number>, keys: string[]): void {
   }
 }
 
-/** The link targets that `after` has and `before` lacks, as `path`, NUL and link key. */
-function introducedLinks(path: string, before: string, after: string): string[] {
+/** The target of a link without heading, block or alias part, with URL escapes decoded. */
+function linkpathOf(target: string): string {
+  const path = target.split(/[#|^]/)[0].trim();
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * The links `after` has and `before` lacks, as `path`, NUL and the link key
+ * or `@` and the path the link leads to. A note that `before` already
+ * linked to, in whatever form, counts as linked by the user.
+ */
+function introducedLinks(path: string, before: string, after: string, resolve: LinkResolver): string[] {
   const kind = noteKindOf(path);
-  const targets = (text: string): Set<string> => {
-    const list = kind === 'canvas' ? canvasLinks(text) : kind === 'markdown' ? linkTargets(text) : [];
-    return new Set(list.map(linkKey).filter((key) => key !== ''));
+  const links = (text: string): Array<{ key: string; resolved: string | null }> => {
+    const list = kind === 'canvas' ? canvasLinks(text) : kind === 'markdown' ? linkDestinations(text) : [];
+    return list.map((target) => ({ key: linkKey(target), resolved: resolve(linkpathOf(target), path) })).filter((link) => link.key !== '' || link.resolved !== null);
   };
-  const old = targets(before);
-  return [...targets(after)].filter((key) => !old.has(key)).map((key) => `${path}\u0000${key}`);
+  const old = links(before);
+  const oldKeys = new Set(old.map((link) => link.key));
+  const oldTargets = new Set(old.map((link) => link.resolved));
+  const introduced = new Set<string>();
+  for (const link of links(after)) {
+    if (link.resolved !== null ? oldTargets.has(link.resolved) : oldKeys.has(link.key)) {
+      continue;
+    }
+    if (link.key !== '') {
+      introduced.add(`${path}\u0000${link.key}`);
+    }
+    if (link.resolved !== null) {
+      introduced.add(`${path}\u0000@${link.resolved}`);
+    }
+  }
+  return [...introduced];
 }

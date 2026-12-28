@@ -352,19 +352,93 @@ function structureRisks(before: string, after: string, guard: GuardSettings): Ri
   return risks;
 }
 
-/** Markdown images (a remote one is loaded automatically); wiki embeds of notes (`![[…]]`) are excluded. */
-const EMBED = /!\[(?!\[)/g;
-const HTML_TAG = /<[A-Za-z!/?]/g;
+/** HTML tags with their attributes; a `>` inside a quoted attribute does not end the tag. */
+const HTML_TAG = /<[A-Za-z!/?](?:"[^"]*"|'[^']*'|[^'">])*>?/g;
 /**
- * A CSS `url(` whose target is not a plain web address (those are checked as
- * addresses). Obsidian's MathJax keeps it in a formula's `\style{cursor:…}`,
- * and the browser loads it when the formula is shown; `//host/…` becomes a
- * web address where the app is not served from `app://`.
+ * A CSS `url(…)` whose target is not a plain web address (those are checked
+ * as addresses). Obsidian's MathJax keeps it in a formula's
+ * `\style{cursor:…}`, and the browser loads it when the formula is shown;
+ * `//host/…` becomes a web address where the app is not served from `app://`.
  */
-const STYLE_URL = /url\s*\(\s*["']?(?!https?:\/\/)/gi;
+const STYLE_URL = /url\s*\(\s*["']?(?!https?:\/\/)[^)\n]*\)?/gi;
+/** Reference definitions (`[ref]: target`), which give images written as `![alt][ref]` their target. */
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]+\]:[^\n]*/gm;
 
-function occurrences(text: string, pattern: RegExp): number {
-  return text.match(pattern)?.length ?? 0;
+/** Longest stretch scanned for the end of an image. */
+const MAX_IMAGE_LENGTH = 2000;
+
+/** Index after the bracket or parenthesis that closes the one at `start`, honoring escapes, nesting and quotes; -1 if none. */
+function closing(text: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  const end = Math.min(text.length, start + MAX_IMAGE_LENGTH);
+  for (let i = start; i < end; i++) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i++;
+    } else if (open === '(' && depth === 1 && (((ch === '"' || ch === "'") && /\s/.test(text[i - 1])) || (ch === '<' && i === start + 1))) {
+      // A title in quotes after a space, or a target in angle brackets, may contain parentheses.
+      const quote = ch === '<' ? '>' : ch;
+      const to = text.indexOf(quote, i + 1);
+      i = to === -1 ? end : to;
+    } else if (ch === open) {
+      depth++;
+    } else if (ch === close && --depth === 0) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The Markdown images of a text, each with its target (`![alt](target)` or
+ * `![alt][ref]`), plus reference definitions; wiki embeds of notes
+ * (`![[…]]`) are excluded. A remote image is loaded when the note is shown.
+ */
+function images(text: string): string[] {
+  const found: string[] = [];
+  for (let at = text.indexOf('!['); at !== -1; at = text.indexOf('![', at + 2)) {
+    if (text[at + 2] === '[') {
+      continue;
+    }
+    const altEnd = closing(text, at + 1, '[', ']');
+    if (altEnd === -1) {
+      found.push(text.slice(at, at + 300));
+      continue;
+    }
+    const next = text[altEnd];
+    const end = next === '(' ? closing(text, altEnd, '(', ')') : next === '[' ? closing(text, altEnd, '[', ']') : altEnd;
+    found.push(text.slice(at, end === -1 ? altEnd + 300 : end));
+  }
+  return [...found, ...(text.match(REFERENCE_DEFINITION) ?? [])];
+}
+
+/**
+ * Items of `after` that `before` does not have, counting repeats.
+ *
+ * @param before - Items before a change.
+ * @param after - Items after it.
+ * @returns The new items, in the order of `after`.
+ */
+export function addedItems(before: readonly string[], after: readonly string[]): string[] {
+  const remaining = new Map<string, number>();
+  for (const item of before) {
+    remaining.set(item, (remaining.get(item) ?? 0) + 1);
+  }
+  const result: string[] = [];
+  for (const item of after) {
+    const left = remaining.get(item) ?? 0;
+    if (left > 0) {
+      remaining.set(item, left - 1);
+    } else {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+/** Whether `after` has an occurrence of `pattern` that `before` lacks; a changed attribute or target counts as new. */
+function addsAny(before: string, after: string, pattern: RegExp): boolean {
+  return addedItems(before.match(pattern) ?? [], after.match(pattern) ?? []).length > 0;
 }
 
 /**
@@ -387,13 +461,13 @@ export function activeContentRisks(before: string, after: string, isKnownUrl: (u
     const listed = urls.slice(0, 5).join(', ') + (urls.length > 5 ? ', …' : '');
     risks.push({ code: 'adds-urls', message: t('risk.addsUrls', { count: urls.length, urls: listed }) });
   }
-  if (occurrences(after, STYLE_URL) > occurrences(before, STYLE_URL)) {
+  if (addsAny(before, after, STYLE_URL)) {
     risks.push({ code: 'adds-urls', message: t('risk.addsStyleUrl') });
   }
-  if (occurrences(after, EMBED) > occurrences(before, EMBED)) {
+  if (addedItems(images(before), images(after)).length > 0) {
     risks.push({ code: 'adds-embeds', message: t('risk.addsEmbeds') });
   }
-  if (occurrences(after, HTML_TAG) > occurrences(before, HTML_TAG)) {
+  if (addsAny(before, after, HTML_TAG)) {
     risks.push({ code: 'adds-html', message: t('risk.addsHtml') });
   }
   if (pluginCodeChanged(before, after)) {

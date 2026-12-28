@@ -7,17 +7,29 @@
  * a base shows.
  */
 import { t } from '../i18n';
-import { activeContentRisks, type RiskFlag } from './editValidator';
+import { activeContentRisks, addedItems, type RiskFlag } from './editValidator';
 
 /** Most items named in one risk message. */
 const LISTED = 5;
 
-/** Base functions that read other notes than the ones listed (`file("Path")`, `file.properties`). */
-const READS_VAULT = /\bfile\s*\(|\bfile\.properties\b/g;
+/** Base functions that read other notes than the ones listed (`file("Path")`, `file.properties`, `link("X").asFile()`). */
+const READS_VAULT = /\bfile\s*\(|\bfile\.properties\b|\.asFile\s*\(/i;
 
 /** Base functions that load images or render HTML when the base is shown. */
-const LOADS_IMAGES = /\bimage\s*\(/g;
-const RENDERS_HTML = /\bhtml\s*\(/g;
+const LOADS_IMAGES = /\bimage\s*\(/i;
+const RENDERS_HTML = /\bhtml\s*\(/i;
+
+/** Colors as JSON Canvas defines them: a preset from 1 to 6 or a hex value. */
+const CANVAS_COLOR = /^(?:[1-6]|#[0-9a-f]{3,8})$/i;
+
+/** Settings of a view that only change how it looks, not which notes and values it shows. */
+const COSMETIC_VIEW_KEYS = new Set(['name', 'columnSize', 'rowHeight', 'cardSize', 'imageAspectRatio', 'imageFit']);
+
+/** Most values looked at in one base; YAML aliases can make a short file expand enormously. */
+const MAX_BASE_NODES = 20000;
+
+/** Deepest nesting looked at in one base. */
+const MAX_BASE_DEPTH = 200;
 
 /**
  * Checks an edit of a canvas or base for content that acts on its own once
@@ -44,18 +56,20 @@ export function fileRisks(kind: 'canvas' | 'base', before: string, after: string
 }
 
 interface CanvasContent {
-  /** The Markdown of all text cards, ordered by card id. */
-  markdown: string;
+  /** The Markdown of each text card, by card id. */
+  texts: Map<string, string>;
   /** Addresses of link cards. */
   urls: string[];
   /** Files shown by file cards, with their subpath. */
   files: string[];
   /** Background images of groups. */
   backgrounds: string[];
+  /** Colors of cards and connections that are neither a preset nor a hex value; Obsidian puts them into the page's styles. */
+  oddColors: string[];
 }
 
 function canvasContent(text: string): CanvasContent {
-  const content: CanvasContent = { markdown: '', urls: [], files: [], backgrounds: [] };
+  const content: CanvasContent = { texts: new Map(), urls: [], files: [], backgrounds: [], oddColors: [] };
   let data: unknown;
   try {
     data = text.trim() ? JSON.parse(text) : {};
@@ -65,11 +79,11 @@ function canvasContent(text: string): CanvasContent {
   if (!isRecord(data) || !Array.isArray(data.nodes)) {
     return content;
   }
-  const nodes = (data.nodes as unknown[]).filter(isRecord).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const texts: string[] = [];
-  for (const node of nodes) {
+  const nodes = (data.nodes as unknown[]).filter(isRecord);
+  nodes.forEach((node, index) => {
     if (node.type === 'text' && typeof node.text === 'string') {
-      texts.push(node.text);
+      const id = typeof node.id === 'string' && !content.texts.has(node.id) ? node.id : `\u0000${index}`;
+      content.texts.set(id, node.text);
     } else if (node.type === 'link' && typeof node.url === 'string') {
       content.urls.push(node.url.trim());
     } else if (node.type === 'file' && typeof node.file === 'string') {
@@ -78,27 +92,45 @@ function canvasContent(text: string): CanvasContent {
     if (typeof node.background === 'string' && node.background.trim()) {
       content.backgrounds.push(node.background.trim());
     }
+  });
+  const edges = Array.isArray(data.edges) ? (data.edges as unknown[]).filter(isRecord) : [];
+  for (const item of [...nodes, ...edges]) {
+    if (typeof item.color === 'string' && !CANVAS_COLOR.test(item.color.trim())) {
+      content.oddColors.push(item.color);
+    }
   }
-  content.markdown = texts.join('\n\n');
   return content;
 }
 
 function canvasRisks(before: string, after: string, isKnownUrl: (url: string) => boolean): RiskFlag[] {
   const old = canvasContent(before);
   const next = canvasContent(after);
-  // Text cards are Markdown that Obsidian renders: the same checks as for a note.
-  const risks = activeContentRisks(old.markdown, next.markdown, isKnownUrl);
-  const urls = added(old.urls, next.urls).filter((url) => !isKnownUrl(url));
+  // Text cards are Markdown that Obsidian renders: the same checks as for a note, card by card,
+  // because each card is rendered on its own (an open code fence in one card does not hide the next).
+  const risks: RiskFlag[] = [];
+  for (const id of new Set([...old.texts.keys(), ...next.texts.keys()])) {
+    const before = old.texts.get(id) ?? '';
+    const after = next.texts.get(id) ?? '';
+    if (before !== after) {
+      risks.push(...activeContentRisks(before, after, isKnownUrl));
+    }
+  }
+  // Obsidian shows a link card as the web page itself, which can read every part of the address:
+  // a new one always needs a look, even with an address from search results.
+  const urls = addedItems(old.urls, next.urls);
   if (urls.length > 0) {
-    // Obsidian shows a link card as the web page itself.
     risks.push({ code: 'adds-urls', message: t('risk.linkCards', { count: urls.length, urls: listed(urls) }) });
   }
-  const files = added(old.files, next.files);
+  const files = addedItems(old.files, next.files);
   if (files.length > 0) {
     risks.push({ code: 'adds-embeds', message: t('risk.fileCards', { count: files.length, files: listed(files) }) });
   }
-  if (added(old.backgrounds, next.backgrounds).length > 0) {
+  if (addedItems(old.backgrounds, next.backgrounds).length > 0) {
     risks.push({ code: 'adds-embeds', message: t('risk.backgrounds') });
+  }
+  const colors = addedItems(old.oddColors, next.oddColors);
+  if (colors.length > 0) {
+    risks.push({ code: 'adds-html', message: t('risk.canvasColor', { colors: listed(colors) }) });
   }
   return risks;
 }
@@ -106,21 +138,27 @@ function canvasRisks(before: string, after: string, isKnownUrl: (url: string) =>
 function baseRisks(before: string, after: string, parseYaml: (yaml: string) => unknown, isKnownUrl: (url: string) => boolean): RiskFlag[] {
   const old = parseBase(before, parseYaml);
   const next = parseBase(after, parseYaml);
-  const oldStrings = strings(old).join('\n');
-  const nextStrings = strings(next).join('\n');
+  const oldStrings = strings(old);
+  const nextStrings = strings(next);
+  if (oldStrings === null || nextStrings === null) {
+    // Too large to look at (YAML aliases): treat it as a change of everything.
+    return [{ code: 'changes-scope', message: t('risk.baseScope') }];
+  }
   // Every string of a base, decoded: formulas, filters, names and the values in them.
-  const risks = activeContentRisks(oldStrings, nextStrings, isKnownUrl);
+  const risks = activeContentRisks(oldStrings.join('\n'), nextStrings.join('\n'), isKnownUrl);
   if (scope(old) !== scope(next)) {
     risks.push({ code: 'changes-scope', message: t('risk.baseScope') });
   }
-  if (count(nextStrings, READS_VAULT) > count(oldStrings, READS_VAULT)) {
+  // A new or changed formula with one of these functions counts, not only one more of them.
+  const adds = (pattern: RegExp): boolean => addedItems(oldStrings.filter((text) => pattern.test(text)), nextStrings.filter((text) => pattern.test(text))).length > 0;
+  if (adds(READS_VAULT)) {
     risks.push({ code: 'reads-vault', message: t('risk.baseReadsVault') });
   }
   // image() and html() build their content from values, so they are flagged even without a literal tag or address.
-  if (count(nextStrings, LOADS_IMAGES) > count(oldStrings, LOADS_IMAGES) && !risks.some((risk) => risk.code === 'adds-embeds')) {
+  if (adds(LOADS_IMAGES) && !risks.some((risk) => risk.code === 'adds-embeds')) {
     risks.push({ code: 'adds-embeds', message: t('risk.baseImages') });
   }
-  if (count(nextStrings, RENDERS_HTML) > count(oldStrings, RENDERS_HTML) && !risks.some((risk) => risk.code === 'adds-html')) {
+  if (adds(RENDERS_HTML) && !risks.some((risk) => risk.code === 'adds-html')) {
     risks.push({ code: 'adds-html', message: t('risk.baseHtml') });
   }
   return risks;
@@ -135,60 +173,69 @@ function parseBase(text: string, parseYaml: (yaml: string) => unknown): Record<s
   }
 }
 
-/** What decides which notes and values a base shows: filters, formulas and the columns of each view. */
+/**
+ * What decides which notes and values a base shows: everything except view
+ * names, sizes and the display names of properties. Filters, formulas,
+ * columns, sorting, grouping, limits and summaries all count.
+ */
 function scope(config: Record<string, unknown>): string {
   const views = Array.isArray(config.views) ? config.views.filter(isRecord) : [];
-  return JSON.stringify({
-    filters: config.filters ?? null,
-    formulas: config.formulas ?? null,
-    views: views.map((view) => ({ filters: view.filters ?? null, order: view.order ?? null })),
-  });
+  const properties = isRecord(config.properties) ? config.properties : {};
+  const shown = {
+    ...config,
+    properties: Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, isRecord(value) ? { ...value, displayName: null } : value])),
+    views: views.map((view) => Object.fromEntries(Object.entries(view).filter(([key]) => !COSMETIC_VIEW_KEYS.has(key)))),
+  };
+  return canonical(shown, { left: MAX_BASE_NODES }) ?? '\u0000too large';
 }
 
-/** All keys and string values of a parsed YAML value, depth first. */
-function strings(value: unknown, out: string[] = [], depth = 0): string[] {
-  if (depth > 50) {
-    return out;
+/** A stable text form of a parsed YAML value; null beyond the budget of values or the depth limit. */
+function canonical(value: unknown, budget: { left: number }, depth = 0): string | null {
+  if (--budget.left < 0 || depth > MAX_BASE_DEPTH) {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    const items = value.map((item) => canonical(item, budget, depth + 1));
+    return items.includes(null) ? null : `[${items.join(',')}]`;
+  }
+  if (isRecord(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => {
+        const item = canonical(value[key], budget, depth + 1);
+        return item === null ? null : `${JSON.stringify(key)}:${item}`;
+      });
+    return entries.includes(null) ? null : `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value ?? null) ?? 'null';
+}
+
+/** All keys and string values of a parsed YAML value, depth first; null beyond the budget of values or the depth limit. */
+function strings(value: unknown, out: string[] = [], budget = { left: MAX_BASE_NODES }, depth = 0): string[] | null {
+  if (--budget.left < 0 || depth > MAX_BASE_DEPTH) {
+    return null;
   }
   if (typeof value === 'string') {
     out.push(value);
   } else if (Array.isArray(value)) {
     for (const item of value) {
-      strings(item, out, depth + 1);
+      if (strings(item, out, budget, depth + 1) === null) {
+        return null;
+      }
     }
   } else if (isRecord(value)) {
     for (const [key, item] of Object.entries(value)) {
       out.push(key);
-      strings(item, out, depth + 1);
+      if (strings(item, out, budget, depth + 1) === null) {
+        return null;
+      }
     }
   }
   return out;
 }
 
-/** Items of `after` that `before` does not have (counting repeats). */
-function added(before: string[], after: string[]): string[] {
-  const remaining = new Map<string, number>();
-  for (const item of before) {
-    remaining.set(item, (remaining.get(item) ?? 0) + 1);
-  }
-  const result: string[] = [];
-  for (const item of after) {
-    const left = remaining.get(item) ?? 0;
-    if (left > 0) {
-      remaining.set(item, left - 1);
-    } else {
-      result.push(item);
-    }
-  }
-  return result;
-}
-
 function listed(items: string[]): string {
   return items.slice(0, LISTED).join(', ') + (items.length > LISTED ? ', …' : '');
-}
-
-function count(text: string, pattern: RegExp): number {
-  return text.match(pattern)?.length ?? 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

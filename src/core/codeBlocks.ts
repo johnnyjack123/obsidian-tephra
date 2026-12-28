@@ -42,6 +42,40 @@ export const CLASSIC_CODE_LANGUAGES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The prose of a note: fenced code blocks, inline code and comments
+ * (`%%…%%`, `<!--…-->`) are replaced by line breaks or nothing, since links
+ * in them are no links.
+ *
+ * @param text - Note text.
+ * @returns The text outside code and comments.
+ */
+export function proseOnly(text: string): string {
+  const prose: string[] = [];
+  let open: string | null = null;
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const fence = matchFence(line);
+    if (open) {
+      if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && fence[3].trim() === '') {
+        open = null;
+      }
+      prose.push('');
+      continue;
+    }
+    if (fence) {
+      open = fence[2];
+      prose.push('');
+      continue;
+    }
+    prose.push(line);
+  }
+  return prose
+    .join('\n')
+    .replace(/%%[^]*?(?:%%|$)/g, '')
+    .replace(/<!--[^]*?(?:-->|$)/g, '')
+    .replace(/(`+)[^]*?\1/g, '');
+}
+
+/**
  * Tells whether a code block language is rendered or run by a plugin.
  *
  * @param language - First word of the fence's info string.

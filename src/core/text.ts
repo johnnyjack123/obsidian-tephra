@@ -1,6 +1,7 @@
 /**
  * Small text helpers without any Obsidian dependency.
  */
+import { proseOnly } from './codeBlocks';
 
 /**
  * Computes a short, stable content hash (FNV-1a, 32 bit) used to detect
@@ -119,6 +120,28 @@ export function linkTargets(text: string): string[] {
 }
 
 /**
+ * Finds every link target in the prose of a note, generously: wiki links
+ * and embeds, and the target of every Markdown link however its text is
+ * written (nested brackets, line breaks, a title after the target, a target
+ * in angle brackets). Links in code and comments are left out, because they
+ * are no links.
+ *
+ * @param text - Markdown text.
+ * @returns Link targets as written, without alias or angle brackets.
+ */
+export function linkDestinations(text: string): string[] {
+  const prose = proseOnly(text);
+  const found: string[] = [];
+  for (const match of prose.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+    found.push(match[1].split('|')[0].trim());
+  }
+  for (const match of prose.matchAll(/\]\(\s*(<[^>\n]*>|[^)\s]+)/g)) {
+    found.push(match[1].replace(/^<|>$/g, '').trim());
+  }
+  return found.filter((target) => target !== '');
+}
+
+/**
  * Counts the links of `before` that are missing in `after`, link by link.
  *
  * @param before - Text before a change.
@@ -218,10 +241,11 @@ export function codeFence(text: string): string {
  */
 export function parseErrorReason(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  // Parsers put the excerpt after the first line or in double quotes; quotes inside the excerpt make it impossible to cut out exactly.
   const reason = message
     .split('\n')[0]
-    .replace(/,?\s*"(?:[^"\\]|\\.)*"\s+is not valid JSON/, ' is not valid JSON')
-    .replace(/:\s*$/, '');
+    .split('"')[0]
+    .replace(/[\s,.:…]+$/, '');
   return shorten(reason, 160);
 }
 

@@ -836,7 +836,9 @@ export class ToolExecutor {
     // A base decides which notes the agent sees, so the user always confirms changes to it.
     const suggest = session.mode === 'propose' || kind === 'base';
     // JSON and YAML escapes hide active content from checks on the raw text: check what Obsidian will show.
-    const found = kind === 'markdown' ? plan.risks : [...plan.risks.filter((risk) => !ACTIVE_CONTENT_CODES.has(risk.code)), ...fileRisks(kind, content, plan.resultText, parseYaml, isKnown)];
+    const assess = (base: string, planRisks: RiskFlag[], result: string): RiskFlag[] =>
+      kind === 'markdown' ? planRisks : [...planRisks.filter((risk) => !ACTIVE_CONTENT_CODES.has(risk.code)), ...fileRisks(kind, base, result, parseYaml, isKnown)];
+    const found = assess(content, plan.risks, plan.resultText);
 
     let risks: RiskFlag[];
     let warnings: string[] = [];
@@ -882,6 +884,15 @@ export class ToolExecutor {
         plan = validateEdits(current, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, current), isKnown);
         if (!plan.ok || noteProblems(entry.path, plan.resultText, parseYaml).length > 0) {
           return fail(`The note changed while waiting for confirmation${plan.ok ? '' : `: ${plan.errors.join(' ')}`}. Read it again.`, t('tool.edit.changedMeanwhile', { title }));
+        }
+        // The confirmation covers what the user saw: an edit that now does more needs a new one.
+        const now = assess(current, plan.risks, plan.resultText);
+        const confirmed = new Set(risks.map((risk) => risk.message));
+        if ((suggest ? now.filter((risk) => !REVIEWED_ON_ACCEPT.has(risk.code)) : now).some((risk) => !confirmed.has(risk.message))) {
+          return fail('The note changed while waiting for confirmation, and the edit would now do more than the user confirmed. Read it again.', t('tool.edit.changedMeanwhile', { title }));
+        }
+        if (suggest && kind !== 'markdown') {
+          warnings = now.filter((risk) => REVIEWED_ON_ACCEPT.has(risk.code)).map((risk) => risk.message);
         }
       }
       planned = current;
