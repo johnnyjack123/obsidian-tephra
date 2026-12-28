@@ -262,3 +262,13 @@ test('rounding, mod and negative powers keep the error bound honest', () => {
   assert.equal(calc('mod(7, 3)'), '= 1');
   assert.equal(calc('sqrt(2)^-2'), '≈ 0.5');
 });
+
+test('rounding a huge rounded number finishes', () => {
+  for (const expression of ['round(pi * 10^400)', 'floor(sqrt(2) * 10^400)', 'mod(pi * 10^400, 7)', 'round(pi * 10^320)']) {
+    const started = Date.now();
+    const line = calculate([expression])[0];
+    assert.ok(Date.now() - started < 2000, expression);
+    assert.ok(line.error || line.result, expression);
+  }
+  assert.match(calc('round(pi * 10^400)'), /^≈ 3\.14159265359e400/);
+});

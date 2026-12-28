@@ -589,8 +589,15 @@ function parseLiteral(text: string): Value {
 // ---------------------------------------------------------------------------
 // Floating point bridge
 
-/** The exact value of a finite double: doubling it until it is whole never rounds. */
+/**
+ * The exact value of a finite double: doubling it until it is whole never rounds.
+ *
+ * @throws {CalcError} If `x` is not finite, which would never become whole.
+ */
 function exactDouble(x: number): Value {
+  if (!Number.isFinite(x)) {
+    throw new CalcError('a number is too large for this function');
+  }
   let scaled = x;
   let shift = 0;
   while (!Number.isInteger(scaled)) {
@@ -923,8 +930,9 @@ function roundTo(value: Value, places: number, mode: RoundingMode): Value {
   if (!Number.isFinite(source.err)) {
     return { ...rounded, approx: true, err: source.err };
   }
-  // Slightly widened, so that converting the bound to a double cannot make it smaller.
-  const reach = exactDouble(10 ** source.err * (1 + 1e-9) || Number.MIN_VALUE);
+  // Slightly widened, so that converting the bound to a double cannot make it smaller; beyond doubles, a power of ten.
+  const width = 10 ** source.err * (1 + 1e-9);
+  const reach = Number.isFinite(width) ? exactDouble(width || Number.MIN_VALUE) : make(pow10(Math.ceil(source.err)), ONE, EXACT);
   const lowest = wholeOf(multiply(exact(add(source, negate(reach))), scale), mode);
   const highest = wholeOf(multiply(exact(add(source, reach)), scale), mode);
   const span = lowest === highest ? EXACT : magnitude(divide(integer(highest - lowest), scale));
