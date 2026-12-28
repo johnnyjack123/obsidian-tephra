@@ -511,7 +511,13 @@ export class AnnotationService extends Events {
     }
     const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.oldText, annotation.newText, asUser(session), 'accept');
     if (!result.ok) {
-      new Notice(result.reason === 'changed' ? t('notice.suggestionChanged', { label: annotation.label }) : t('notice.suggestionWriteFailed', { label: annotation.label }));
+      new Notice(
+        result.reason === 'changed'
+          ? t('notice.suggestionChanged', { label: annotation.label })
+          : result.reason === 'invalid'
+            ? t('notice.fileInvalid', { label: annotation.label })
+            : t('notice.suggestionWriteFailed', { label: annotation.label }),
+      );
       return 'failed';
     }
     const now = Date.now();
@@ -667,7 +673,7 @@ export class AnnotationService extends Events {
     }
     const result = await this.notes.replaceRange(annotation.path, range.from, range.to, annotation.newText, annotation.oldText, asUser(session), 'revert');
     if (!result.ok) {
-      new Notice(t('notice.revertFailed', { label: annotation.label }));
+      new Notice(result.reason === 'invalid' ? t('notice.fileInvalid', { label: annotation.label }) : t('notice.revertFailed', { label: annotation.label }));
       return false;
     }
     annotation.status = 'reverted';

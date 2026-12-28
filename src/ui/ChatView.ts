@@ -1,6 +1,7 @@
-import { Component, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
+import { Component, FileView, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import type { LiveTurn } from '../agent/AgentRunner';
 import { searchModels, splitModelName, summarizeCost } from '../core/models';
+import { noteKindOf } from '../core/noteFiles';
 import { noteShown, type EditorNoteState } from '../core/noteFollow';
 import { MAX_REFERENCES } from '../core/references';
 import { groupScope, normalizeFolder, parseDroppedText, revokeNote, shareFolder, shareNote, subfolderOf, unshareFolder } from '../core/folders';
@@ -191,7 +192,7 @@ export class ChatView extends ItemView {
     this.registerEvent(
       this.app.workspace.on('file-open', (file) => {
         // Also a note Obsidian opens inside another view, such as a card on a canvas.
-        if (file instanceof TFile && file.extension === 'md') {
+        if (file instanceof TFile && noteKindOf(file.path) !== null) {
           this.editorNoteShown(file.path);
         }
       }),
@@ -401,6 +402,7 @@ export class ChatView extends ItemView {
   /**
    * The note the user sees in the editor: the active one, or, while the chat
    * or another side view has the focus, the one last used in the main area.
+   * A canvas or base counts as a note too.
    */
   private visibleNotePath(): string | null {
     const workspace = this.app.workspace;
@@ -410,11 +412,16 @@ export class ChatView extends ItemView {
     }
     // An editor inside another view, such as a card on a canvas.
     const embedded = workspace.activeEditor?.file;
-    if (embedded && embedded.extension === 'md') {
+    if (embedded && noteKindOf(embedded.path) !== null) {
       return embedded.path;
     }
+    const shownFile = workspace.getActiveViewOfType(FileView)?.file;
+    if (shownFile && noteKindOf(shownFile.path) !== null) {
+      return shownFile.path;
+    }
     const recent = workspace.getMostRecentLeaf();
-    return recent?.view instanceof MarkdownView && recent.view.file ? recent.view.file.path : null;
+    const recentFile = recent?.view instanceof FileView ? recent.view.file : null;
+    return recentFile && noteKindOf(recentFile.path) !== null ? recentFile.path : null;
   }
 
   private syncWithEditor(): void {
@@ -864,7 +871,7 @@ export class ChatView extends ItemView {
     if (!(file instanceof TFile)) {
       return;
     }
-    const open = this.app.workspace.getLeavesOfType('markdown').find((leaf) => leaf.view instanceof MarkdownView && leaf.view.file?.path === path);
+    const open = this.services.notes.leafFor(path);
     if (open) {
       await this.app.workspace.revealLeaf(open);
     } else {
@@ -1003,7 +1010,8 @@ export class ChatView extends ItemView {
     el.createDiv({ cls: 'tephra-empty__title', text: t('empty.title', { title: noteTitle(this.notePath) }) });
     el.createDiv({ cls: 'tephra-empty__text', text: t('empty.text') });
     const prompts = el.createDiv({ cls: 'tephra-empty__prompts' });
-    for (const key of QUICK_PROMPTS) {
+    const markdown = noteKindOf(this.notePath) === 'markdown';
+    for (const key of QUICK_PROMPTS.filter((prompt) => markdown || prompt !== 'empty.prompt.proofread')) {
       const chip = prompts.createEl('button', { cls: 'tephra-prompt-chip', attr: { type: 'button' } });
       chip.setText(t(key));
       chip.addEventListener('click', () => this.setDraft(t(key)));
@@ -1962,7 +1970,7 @@ export class ChatView extends ItemView {
    */
   private renderScopeRow(parent: HTMLElement, session: Session, entry: ScopeEntry, folder?: string): void {
     const row = parent.createDiv({ cls: 'tephra-row tephra-row--scope', attr: { role: 'listitem' } });
-    icon(row, 'file-text', 'tephra-row__icon');
+    icon(row, noteIcon(entry.path), 'tephra-row__icon');
     const main = row.createDiv({ cls: 'tephra-row__main' });
     const titleLine = main.createDiv({ cls: 'tephra-row__title' });
     const link = titleLine.createEl('a', { cls: 'tephra-row__link', text: noteTitle(entry.path), attr: { href: '#' } });
@@ -2126,7 +2134,7 @@ export class ChatView extends ItemView {
         shareFolder(session, item.path, notes);
         this.expandedFolders.add(normalizeFolder(item.path));
         this.pushEvent(session, t('event.folderShared', { folder: item.path, count: notes.length }), 'info');
-      } else if (item.extension === 'md') {
+      } else if (noteKindOf(item.path) !== null) {
         if (item.path === session.originPath) {
           shareNote(session, item.path).source = 'origin';
         } else {
@@ -2358,6 +2366,12 @@ function contextRing(ratio: number): SVGSVGElement {
   bar.setAttribute('stroke-dasharray', `${(circumference * ratio).toFixed(2)} ${circumference.toFixed(2)}`);
   bar.setAttribute('transform', 'rotate(-90 8 8)');
   return svg;
+}
+
+/** Icon for a shared note in lists: a page, a canvas or a base. */
+function noteIcon(path: string): string {
+  const kind = noteKindOf(path);
+  return kind === 'canvas' ? 'layout-dashboard' : kind === 'base' ? 'table' : 'file-text';
 }
 
 /** Vault paths of all Markdown notes in a folder and its subfolders. */

@@ -6,6 +6,7 @@
 // The mock itself, so the constructors type-check; at runtime "obsidian" resolves to the same module.
 import { TFile, TFolder, type TAbstractFile } from './obsidian-mock';
 import { ToolExecutor } from '../../src/agent/tools';
+import type { BaseReading } from '../../src/services/BaseReader';
 import { grantAccess } from '../../src/core/session';
 import { AgentUrlRegistry } from '../../src/services/AgentUrlRegistry';
 import { AnnotationService } from '../../src/services/AnnotationService';
@@ -197,6 +198,8 @@ export interface Harness {
   fetched: string[];
   /** Answer to the next consent cards. */
   answer: ConsentStatus;
+  /** What every base shows, as the base reader returns it. */
+  baseReading: BaseReading;
   /** Calls a tool as the model would. */
   call: (name: string, args: Record<string, unknown>) => ReturnType<ToolExecutor['execute']>;
   /** Text of a note. */
@@ -217,7 +220,14 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
   const app = {
     vault,
     workspace: { getLeavesOfType: () => [] },
-    metadataCache: { getFileCache: () => null, getFirstLinkpathDest: () => null },
+    metadataCache: {
+      getFileCache: () => null,
+      // Resolves a link by exact path or by the path without ".md", like Obsidian for unique names.
+      getFirstLinkpathDest: (link: string) => {
+        const found = [link, `${link}.md`].find((candidate) => vault.docs.has(candidate)) ?? [...vault.docs.keys()].find((doc) => doc.split('/').pop() === `${link}.md`);
+        return found ? new TFile(found) : null;
+      },
+    },
   };
   const settings: TephraSettings = structuredClone(DEFAULT_SETTINGS);
   const notes = new NoteAccess(app as never);
@@ -249,6 +259,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
     consents,
     fetched,
     answer: 'denied',
+    baseReading: { ok: true, views: [] },
     executor: null as never,
     call: null as never,
     doc: (path) => vault.docs.get(path) ?? '',
@@ -268,6 +279,7 @@ export async function makeHarness(options: { mode: SessionMode; web?: boolean; n
       },
     } as never,
     flashcards,
+    bases: { read: async () => harness.baseReading },
     settings: () => settings,
     agentUrls,
     askConsent: async (_session, card) => {

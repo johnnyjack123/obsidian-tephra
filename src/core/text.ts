@@ -190,5 +190,5 @@ export function frontmatterRange(doc: string): { from: number; to: number } | nu
  * @returns The text with `</note` written as `<\/note` (and likewise for the other blocks).
  */
 export function escapeBlockEnds(text: string): string {
-  return text.replace(/<\/(?=(?:note|outline|selections?|search|web_page)\b)/gi, '<\\/');
+  return text.replace(/<\/(?=(?:note|outline|selections?|search|web_page|base_results)\b)/gi, '<\\/');
 }

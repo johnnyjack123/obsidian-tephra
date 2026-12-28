@@ -1,8 +1,11 @@
-import { getLinkpath, type App } from 'obsidian';
+import { getLinkpath, parseYaml, type App } from 'obsidian';
 import { createAnchor } from '../core/anchor';
+import { baseFiles, formatBaseResults } from '../core/baseResults';
+import { canvasLinks } from '../core/canvas';
 import { MAX_CARDS_PER_CALL, MAX_SET_TITLE, MAX_SETS_PER_DECK, parseCardInputs } from '../core/flashcards';
-import { assessCumulative, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
-import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
+import { assessCumulative, mergeHunks, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
+import { noteKindOf, noteProblems, outlineFor } from '../core/noteFiles';
+import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
 import { describeQuoteFailure, findQuote } from '../core/quote';
 import { MAX_SEARCH_PLACES, MAX_SEARCH_TERMS, searchNote } from '../core/search';
 import { grantAccess, resolveHandle, scopeEntryFor } from '../core/session';
@@ -11,6 +14,7 @@ import { isKnownUrl, parseFetchableUrl, urlCandidates } from '../core/web';
 import { t } from '../i18n';
 import type { ToolSpec } from '../llm/types';
 import type { AnnotationService } from '../services/AnnotationService';
+import type { BaseReader, BaseReading } from '../services/BaseReader';
 import type { CursorService } from '../services/CursorService';
 import type { FlashcardService } from '../services/FlashcardService';
 import type { NoteAccess } from '../services/NoteAccess';
@@ -57,6 +61,8 @@ export interface ToolContext {
   web: WebResearch;
   /** Flashcard decks per note. */
   flashcards: FlashcardService;
+  /** Reads what a shared base shows. */
+  bases: Pick<BaseReader, 'read'>;
   /** Current settings. */
   settings: () => TephraSettings;
   /** Web addresses the agent wrote into notes; they never count as known. */
@@ -99,7 +105,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     {
       name: 'read_note',
       description:
-        'Read a shared note, plus your open annotations on it. Short notes come back whole. For a long note, a call without section returns its outline (numbered headings with sizes) instead of the content: then read only the sections you need by passing section. Pass full: true only when the task needs the entire note. Read the current version before quoting or editing a passage.',
+        'Read a shared note, plus your open annotations on it. Short notes come back whole. For a long note, a call without section returns its outline (numbered headings with sizes) instead of the content: then read only the sections you need by passing section. Pass full: true only when the task needs the entire note. Read the current version before quoting or editing a passage. A canvas comes back as its JSON and a base as its YAML plus the notes it shows; neither has sections.',
       parameters: {
         type: 'object',
         properties: {
@@ -127,11 +133,11 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     },
     {
       name: 'request_note_access',
-      description: 'Ask the user for access to a note that is linked from a shared note. Only use it when you need that note to help. The user may decline; do not ask again for a declined note.',
+      description: 'Ask the user for access to a note that is linked from a shared note, shown on a shared canvas or listed by a shared base. Only use it when you need that note to help. The user may decline; do not ask again for a declined note.',
       parameters: {
         type: 'object',
         properties: {
-          link: { type: 'string', description: 'The link target as written in the shared note, e.g. "Project plan" for [[Project plan]].' },
+          link: { type: 'string', description: 'The link target as written in the shared note, e.g. "Project plan" for [[Project plan]]; for a canvas card or a base entry, the note\'s file name or path.' },
           reason: { type: 'string', description: 'One short sentence telling the user why you need the note.' },
         },
         required: ['link', 'reason'],
@@ -141,7 +147,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     {
       name: 'add_comment',
       description:
-        'Attach a comment to a passage of a shared note: feedback, a question or an explanation that belongs to a specific place. Shown inline, never written into the file. Allowed in every mode. Do not put a ready-made replacement text into a comment when the mode allows edit_note; propose the edit instead.',
+        'Attach a comment to a passage of a shared Markdown note: feedback, a question or an explanation that belongs to a specific place. Shown inline, never written into the file. Allowed in every mode. Do not put a ready-made replacement text into a comment when the mode allows edit_note; propose the edit instead.',
       parameters: {
         type: 'object',
         properties: { note: NOTE_PARAM, quote: QUOTE_PARAM, comment: { type: 'string', description: 'The comment, plain text or simple Markdown, at most a few sentences.' } },
@@ -151,7 +157,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     },
     {
       name: 'add_ping',
-      description: "Place a short-lived marker with a short label on a passage to draw the user's attention to it. Allowed in every mode.",
+      description: "Place a short-lived marker with a short label on a passage of a Markdown note to draw the user's attention to it. Allowed in every mode.",
       parameters: {
         type: 'object',
         properties: { note: NOTE_PARAM, quote: QUOTE_PARAM, label: { type: 'string', description: 'A few words in the language of the conversation, e.g. "contradicts the intro".' } },
@@ -161,7 +167,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     },
     {
       name: 'move_cursor',
-      description: 'Move your visible cursor to a passage and highlight it while you talk about it. Nothing is stored. Allowed in every mode.',
+      description: 'Move your visible cursor to a passage of a Markdown note and highlight it while you talk about it. Nothing is stored. Allowed in every mode.',
       parameters: {
         type: 'object',
         properties: { note: NOTE_PARAM, quote: QUOTE_PARAM, label: { type: 'string', description: 'Optional short label next to the cursor.' } },
@@ -182,7 +188,7 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
     {
       name: 'edit_note',
       description:
-        'Change a shared note by replacing exact passages. Only works in the modes "propose" (the edits become suggestions the user accepts with one click) and "edit" (the edits are applied right away, highlighted and revertible); in "feedback" mode it is refused. Each old_text must be copied from the latest read_note output and occur exactly once. To write into an empty note or to add text at the end of a note, use one edit with an empty old_text (""). Keep edits small and targeted; one call may contain several replacements.',
+        'Change a shared note by replacing exact passages. Only works in the modes "propose" (the edits become suggestions the user accepts with one click) and "edit" (the edits are applied right away, highlighted and revertible); in "feedback" mode it is refused. Each old_text must be copied from the latest read_note output and occur exactly once. To write into an empty note or to add text at the end of a note, use one edit with an empty old_text (""). Keep edits small and targeted; one call may contain several replacements. Works the same on a canvas (JSON) and a base (YAML); the result must stay valid, and edits to a base are always suggestions.',
       parameters: {
         type: 'object',
         properties: {
@@ -367,6 +373,22 @@ export class ToolExecutor {
     return fail(`Note ${entry.handle} no longer exists.`, t('tool.noteMissing', { title: this.title(entry.path) }));
   }
 
+  /** Reads what a shared base shows; `null` if the base no longer exists. */
+  private async readBase(session: Session, entry: ScopeEntry, definition?: string): Promise<BaseReading | null> {
+    const text = definition ?? (await this.ctx.notes.readContent(entry.path, asAgent(session)));
+    return text === null ? null : this.ctx.bases.read(entry.path, text);
+  }
+
+  /** The `<base_results>` block for a shared base, or a line saying why there is none. */
+  private async baseResults(session: Session, entry: ScopeEntry, definition: string): Promise<string> {
+    const reading = await this.readBase(session, entry, definition);
+    if (reading?.ok) {
+      return formatBaseResults(entry.handle, this.title(entry.path), reading.views);
+    }
+    const why = reading?.reason === 'invalid' ? 'its definition is not valid YAML' : reading?.reason === 'timeout' ? 'Obsidian took too long to evaluate it' : 'Obsidian could not evaluate it (is the Bases core plugin on?)';
+    return `(The notes this base shows could not be read: ${why}.)`;
+  }
+
   private async readNote(session: Session, args: Record<string, unknown>): Promise<ToolOutcome> {
     const entry = this.entry(session, args);
     if (isOutcome(entry)) {
@@ -378,10 +400,14 @@ export class ToolExecutor {
     }
     const settings = this.ctx.settings();
     const title = this.title(entry.path);
-    const outline = parseOutline(content);
+    const kind = noteKindOf(entry.path) ?? 'markdown';
+    const outline = outlineFor(entry.path, content);
     const coverage = (session.coverage ??= {});
     const sectionArg = typeof args.section === 'string' ? args.section.trim() : typeof args.section === 'number' ? String(args.section) : '';
     const offsetArg = typeof args.offset === 'number' && args.offset > 0 ? Math.floor(args.offset) : 0;
+    if (sectionArg && kind !== 'markdown') {
+      return fail(`${entry.handle} is a ${kind} and has no sections. Call read_note without section.`, t('tool.sectionNotFound', { section: shorten(sectionArg, 40), title }));
+    }
 
     if (!sectionArg && offsetArg === 0 && args.full !== true && readsBySection(outline, settings.outlineThreshold)) {
       // A long note without a requested part: the outline first, so the agent can pick sections.
@@ -439,17 +465,22 @@ export class ToolExecutor {
     const start = Math.min(from + offsetArg, to);
     const end = Math.min(start + settings.maxNoteChars, to);
     const chunk = content.slice(start, end);
-    session.lastSeen[entry.path] = contentHash(content);
+    const results = kind === 'base' ? await this.baseResults(session, entry, content) : null;
+    session.lastSeen[entry.path] = contentHash(results === null ? content : `${content}\n${results}`);
     coverage[entry.path] = recordRead(coverage[entry.path], content, outline, start, end);
 
     const attributes = [
       `handle="${entry.handle}"`,
       `title="${escapeAttr(title)}"`,
+      kind !== 'markdown' ? `kind="${kind}"` : '',
       sectionLabel ? `section="${escapeAttr(sectionLabel)}"` : '',
       `chars="${content.length}"`,
       start > 0 || end < content.length ? `range="${start}-${end}"` : '',
     ].filter(Boolean);
     const parts = [`<note ${attributes.join(' ')}>`, escapeBlockEnds(chunk), '</note>'];
+    if (results !== null) {
+      parts.push(results);
+    }
     if (content.trim().length === 0) {
       parts.push(EMPTY_NOTE_HINT);
     }
@@ -494,7 +525,7 @@ export class ToolExecutor {
     if (content === null) {
       return this.missing(entry);
     }
-    const outline = parseOutline(content);
+    const outline = outlineFor(entry.path, content);
     const result = searchNote(content, outline, query);
     if (!result) {
       return fail('Pass query: the words or phrase to find.', t('tool.search.noQuery', { title }));
@@ -584,7 +615,7 @@ export class ToolExecutor {
       return fail('link is required.', t('tool.access.noLink'));
     }
 
-    // Only links that literally appear in a shared note may be requested.
+    // Only links that literally appear in a shared note, cards of a shared canvas and entries of a shared base may be requested.
     let sourcePath: string | null = null;
     let targetPath: string | null = null;
     for (const entry of session.scope) {
@@ -592,16 +623,24 @@ export class ToolExecutor {
       if (!file) {
         continue;
       }
-      const cache = this.ctx.app.metadataCache.getFileCache(file);
-      const links = [...(cache?.links ?? []), ...(cache?.embeds ?? []), ...(cache?.frontmatterLinks ?? [])];
-      for (const candidate of links) {
-        const linkpath = getLinkpath(candidate.link);
-        if (linkpath.toLowerCase() !== link.toLowerCase()) {
+      const kind = noteKindOf(entry.path);
+      let candidates: string[];
+      if (kind === 'canvas') {
+        candidates = canvasLinks((await this.ctx.notes.readContent(entry.path, asAgent(session))) ?? '');
+      } else if (kind === 'base') {
+        const reading = await this.readBase(session, entry);
+        candidates = reading?.ok ? baseFiles(reading.views) : [];
+      } else {
+        const cache = this.ctx.app.metadataCache.getFileCache(file);
+        candidates = [...(cache?.links ?? []), ...(cache?.embeds ?? []), ...(cache?.frontmatterLinks ?? [])].map((candidate) => getLinkpath(candidate.link));
+      }
+      for (const linkpath of candidates) {
+        if (!linkMatches(linkpath, link, kind !== 'markdown')) {
           continue;
         }
         const dest = this.ctx.app.metadataCache.getFirstLinkpathDest(linkpath, entry.path);
         sourcePath = entry.path;
-        targetPath = dest && dest.extension === 'md' ? dest.path : null;
+        targetPath = dest && noteKindOf(dest.path) !== null ? dest.path : null;
         break;
       }
       if (sourcePath) {
@@ -615,7 +654,7 @@ export class ToolExecutor {
       );
     }
     if (!targetPath) {
-      return fail('That link does not point to an existing Markdown note.', t('tool.access.noNote', { link: shorten(link, 40) }));
+      return fail('That link does not point to an existing note, canvas or base.', t('tool.access.noNote', { link: shorten(link, 40) }));
     }
 
     const existing = scopeEntryFor(session, targetPath);
@@ -649,6 +688,12 @@ export class ToolExecutor {
     const entry = this.entry(session, args);
     if (isOutcome(entry)) {
       return entry;
+    }
+    if (noteKindOf(entry.path) !== 'markdown') {
+      return fail(
+        `${entry.handle} is a ${noteKindOf(entry.path)}: comments, pings and the cursor only work in Markdown notes. Say it in the chat, or propose an edit with edit_note if the mode allows it.`,
+        t('tool.markdownOnly', { title: this.title(entry.path) }),
+      );
     }
     const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
@@ -754,9 +799,16 @@ export class ToolExecutor {
     if (!plan.ok) {
       return fail(plan.errors.join('\n'), t('tool.edit.rejected', { title }));
     }
+    const kind = noteKindOf(entry.path) ?? 'markdown';
+    const broken = noteProblems(entry.path, plan.resultText, parseYaml);
+    if (broken.length > 0) {
+      return fail(`The edit would break the ${kind}, so nothing was changed:\n${broken.join('\n')}\nRead it again and keep its structure valid.`, t('tool.edit.broken', { title }));
+    }
+    // A base decides which notes the agent sees, so the user always confirms changes to it.
+    const suggest = session.mode === 'propose' || kind === 'base';
 
     let risks: RiskFlag[];
-    if (session.mode === 'propose') {
+    if (suggest) {
       // A suggestion is only applied when the user accepts it, after seeing the new text: active content needs no extra card.
       risks = plan.risks.filter((risk) => !ACTIVE_CONTENT_CODES.has(risk.code));
     } else if (plan.risks.length > 0) {
@@ -794,31 +846,41 @@ export class ToolExecutor {
       }
       if (current !== content) {
         plan = validateEdits(current, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, current), isKnown);
-        if (!plan.ok) {
-          return fail(`The note changed while waiting for confirmation: ${plan.errors.join(' ')} Read it again.`, t('tool.edit.changedMeanwhile', { title }));
+        if (!plan.ok || noteProblems(entry.path, plan.resultText, parseYaml).length > 0) {
+          return fail(`The note changed while waiting for confirmation${plan.ok ? '' : `: ${plan.errors.join(' ')}`}. Read it again.`, t('tool.edit.changedMeanwhile', { title }));
         }
       }
       planned = current;
       consented = true;
     }
 
-    if (session.mode === 'propose') {
-      const suggestions = this.ctx.annotations.addSuggestions(session, entry.path, planned, plan.hunks, summary);
+    // The parts of an edit to a canvas or base stand or fall together.
+    const hunks = kind === 'markdown' ? plan.hunks : mergeHunks(planned, plan.hunks);
+    if (suggest) {
+      const suggestions = this.ctx.annotations.addSuggestions(session, entry.path, planned, hunks, summary);
       const first = suggestions[0];
-      this.ctx.cursor.moveTo(entry.path, planned, first.anchor.start, first.anchor.end, t('cursor.suggesting'), 'editing');
+      if (kind === 'markdown') {
+        this.ctx.cursor.moveTo(entry.path, planned, first.anchor.start, first.anchor.end, t('cursor.suggesting'), 'editing');
+      }
       const labels = suggestions.map((s) => s.label).join(', ');
+      const where = kind === 'markdown' ? 'They are shown inline with accept and reject buttons' : 'They are shown in the chat with accept and reject buttons';
+      const why = kind === 'base' && session.mode === 'edit' ? ' Edits to a base are always suggestions, also in edit mode.' : '';
       return ok(
-        `Created suggestion(s) ${labels}. They are shown inline with accept and reject buttons; the user decides. They are NOT applied yet, so do not describe them as done.`,
+        `Created suggestion(s) ${labels}. ${where}; the user decides. They are NOT applied yet, so do not describe them as done.${why}`,
         suggestions.length === 1 ? t('tool.suggest.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.suggest.many', { count: suggestions.length, title, summary: summary ? `: ${summary}` : '' }),
         'git-pull-request-draft',
         { path: entry.path, annotationId: first.id },
       );
     }
 
-    const written = await this.ctx.notes.applyPlanned(entry.path, planned, plan.hunks, asAgent(session));
+    const written = await this.ctx.notes.applyPlanned(entry.path, planned, hunks, asAgent(session));
     if (!written.ok) {
       return fail(
-        written.reason === 'changed' ? 'The note changed before the edit could be applied (the user is probably typing). Call read_note and try again.' : 'The edit could not be written.',
+        written.reason === 'changed'
+          ? 'The note changed before the edit could be applied (the user is probably typing). Call read_note and try again.'
+          : written.reason === 'invalid'
+            ? `The edit would break the ${kind}: ${written.problems.join(' ')}`
+            : 'The edit could not be written.',
         t('tool.edit.notWritten', { title }),
       );
     }
@@ -827,7 +889,7 @@ export class ToolExecutor {
     const tracked = this.runBaselines.get(runKey);
     const baseline = consented ? written.content : tracked && tracked.lastWritten === planned ? tracked.baseline : planned;
     this.runBaselines.set(runKey, { baseline, lastWritten: written.content });
-    const changes = this.ctx.annotations.addChanges(session, entry.path, written.content, resultRanges(plan.hunks), summary);
+    const changes = this.ctx.annotations.addChanges(session, entry.path, written.content, resultRanges(hunks), summary);
     session.lastSeen[entry.path] = contentHash(written.content);
     const known = session.coverage?.[entry.path];
     if (known) {
@@ -835,9 +897,12 @@ export class ToolExecutor {
       session.coverage![entry.path] = carryOverEdit(known, planned, written.content);
     }
     const first = changes[0];
-    this.ctx.cursor.moveTo(entry.path, written.content, first.anchor.start, first.anchor.end, t('cursor.edited'), 'editing');
+    if (kind === 'markdown') {
+      this.ctx.cursor.moveTo(entry.path, written.content, first.anchor.start, first.anchor.end, t('cursor.edited'), 'editing');
+    }
+    const shown = kind === 'markdown' ? 'highlighted for the user' : 'shown to the user in the chat';
     return ok(
-      `Applied ${changes.length} edit(s) (${changes.map((c) => c.label).join(', ')}). They are in the note now, highlighted for the user, who can revert them.`,
+      `Applied ${changes.length} edit(s) (${changes.map((c) => c.label).join(', ')}). They are in the ${kind === 'markdown' ? 'note' : kind} now, ${shown}, who can revert them.`,
       changes.length === 1 ? t('tool.edit.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.edit.many', { count: changes.length, title, summary: summary ? `: ${summary}` : '' }),
       'pencil',
       { path: entry.path, annotationId: first.id },
@@ -1043,6 +1108,29 @@ export class ToolExecutor {
     }
     return urls;
   }
+}
+
+/**
+ * Tells whether a link the agent asked for names a candidate link. Links in
+ * a note must match as written; a canvas card or base entry also matches by
+ * its file name, with or without the `.md` extension.
+ *
+ * @param candidate - A link path from a shared note, canvas or base.
+ * @param requested - The link the agent asked for, normalized.
+ * @param byName - Whether file names count (canvas cards and base entries).
+ * @returns `true` if the request names the candidate.
+ */
+export function linkMatches(candidate: string, requested: string, byName: boolean): boolean {
+  const wanted = requested.toLowerCase();
+  if (candidate.toLowerCase() === wanted) {
+    return true;
+  }
+  if (!byName) {
+    return false;
+  }
+  const bare = (value: string): string => value.toLowerCase().replace(/\.md$/, '');
+  const name = candidate.slice(candidate.lastIndexOf('/') + 1);
+  return bare(candidate) === bare(wanted) || bare(name) === bare(wanted);
 }
 
 /**

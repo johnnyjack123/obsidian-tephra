@@ -2285,8 +2285,29 @@ body.is-mobile .tephra-context__text {
   gap: var(--tephra-space-1);
 }
 
-.tephra-activity__links {
+.tephra-activity__links,
+.tephra-activity__diff {
   padding-left: var(--tephra-space-4);
+}
+
+/* Unchanged lines of a canvas or base, folded away between the changes. */
+.tephra-diff__fold {
+  padding: 0 var(--tephra-space-2);
+  color: var(--tephra-text-muted);
+  font-size: var(--tephra-font-xs);
+  font-style: italic;
+}
+
+/* A base is rendered here, out of sight, only to read the notes it shows. */
+.tephra-base-reader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 600px;
+  height: 400px;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .tephra-consent__hint {

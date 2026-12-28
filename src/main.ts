@@ -2,6 +2,7 @@ import { Component, getLanguage, loadMathJax, MarkdownView, Notice, Plugin, TFil
 import { AgentRunner, type ProviderResolution } from './agent/AgentRunner';
 import { createAnchor } from './core/anchor';
 import { changesRecents, rememberModel, splitModelName } from './core/models';
+import { noteKindOf } from './core/noteFiles';
 import { grantAccess, newId } from './core/session';
 import { shorten } from './core/text';
 import { EditorBridge } from './editor/EditorBridge';
@@ -12,6 +13,7 @@ import { createProvider, readApiKey } from './llm/factory';
 import { AgentUrlRegistry } from './services/AgentUrlRegistry';
 import { EndpointApprovals } from './services/EndpointApprovals';
 import { AnnotationService } from './services/AnnotationService';
+import { BaseReader } from './services/BaseReader';
 import { CursorService } from './services/CursorService';
 import { FlashcardService } from './services/FlashcardService';
 import { ModelCatalog } from './services/ModelCatalog';
@@ -88,6 +90,7 @@ export default class TephraPlugin extends Plugin {
       sessions: this.sessions,
       web: this.web,
       flashcards: this.flashcards,
+      bases: new BaseReader(this.app),
       settings: () => this.config,
       agentUrls: this.agentUrls,
       providerFor: (session) => this.resolveProvider(session),
@@ -210,7 +213,7 @@ export default class TephraPlugin extends Plugin {
       // Registered only now: while the vault loads, Obsidian reports every existing file as created.
       this.registerEvent(
         this.app.vault.on('create', (file) => {
-          if (file instanceof TFile && file.extension === 'md') {
+          if (file instanceof TFile && noteKindOf(file.path) !== null) {
             this.flashcards.adoptDeck(file.path);
           }
           this.scheduleFolderSync();
@@ -519,12 +522,12 @@ export default class TephraPlugin extends Plugin {
         const view = this.chatView();
         const session = view?.currentSession();
         const file = this.app.workspace.getActiveFile();
-        if (!view || !session || !file || file.extension !== 'md' || session.scope.some((entry) => entry.path === file.path)) {
+        if (!view || !session || !file || noteKindOf(file.path) === null || session.scope.some((entry) => entry.path === file.path)) {
           return false;
         }
         if (!checking) {
           grantAccess(session, file.path, file.path === session.originPath ? 'origin' : 'user');
-          session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: t('event.shared', { title: file.basename }), tone: 'info' });
+          session.messages.push({ id: newId('m'), createdAt: Date.now(), role: 'event', text: t('event.shared', { title: file.extension === 'md' ? file.basename : file.name }), tone: 'info' });
           this.sessions.touch(session);
         }
         return true;

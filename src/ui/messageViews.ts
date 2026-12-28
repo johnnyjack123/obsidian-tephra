@@ -1,11 +1,29 @@
 import { finishRenderMath, getLinkpath, MarkdownRenderer, Notice, renderMath, type App, type Component } from 'obsidian';
+import { lineDiff } from '../core/editValidator';
 import { isLocalReference, isSafeLinkHref, isUnsafeAttribute, restoreNeutralized, sanitizeChatMarkdown, UNSAFE_ELEMENTS } from '../core/markdownSafety';
+import { noteKindOf } from '../core/noteFiles';
 import { summarizeCost } from '../core/models';
 import { summarizeStats } from '../core/stats';
 import { shorten } from '../core/text';
-import { formatCost, formatDuration, formatNumber, formatTokens, t } from '../i18n';
+import { formatCost, formatDuration, formatNumber, formatTokens, t, tCount } from '../i18n';
 import type { PluginServices } from '../services/PluginServices';
-import type { AssistantMessage, CallStats, ChatMessage, ConsentMessage, ConsentStatus, EventMessage, PartialRead, ResearchItem, Session, SummaryMessage, ToolMessage, UserMessage, WebLink } from '../types';
+import type {
+  AssistantMessage,
+  CallStats,
+  ChangeAnnotation,
+  ChatMessage,
+  ConsentMessage,
+  ConsentStatus,
+  EventMessage,
+  PartialRead,
+  ResearchItem,
+  Session,
+  SuggestionAnnotation,
+  SummaryMessage,
+  ToolMessage,
+  UserMessage,
+  WebLink,
+} from '../types';
 import { badge, button, formatTime, icon, noteTitle, noticeAccepted, windowOf } from './dom';
 
 /** Context passed to the message renderers. */
@@ -488,6 +506,10 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
   } else if (owned && owned.annotation.kind === 'change' && owned.annotation.status !== 'open') {
     badge(el, owned.annotation.status === 'reverted' ? t('activity.reverted') : t('activity.kept'), 'neutral');
   }
+  if (owned && (owned.annotation.kind === 'suggestion' || owned.annotation.kind === 'change') && noteKindOf(owned.annotation.path) !== 'markdown') {
+    // A canvas or base has no editor to show the change in: the chat shows it.
+    renderFileChange(ctx, wrapper, el, owned.annotation);
+  }
   if (message.name === 'create_flashcards' && !message.isError && ctx.openCards) {
     const openCards = ctx.openCards;
     const actions = el.createDiv({ cls: 'tephra-activity__actions' });
@@ -566,6 +588,51 @@ function renderFullUrl(el: HTMLElement, url: string): void {
   el.appendText(url.slice(0, start));
   el.createEl('strong', { text: parsed.host });
   el.appendText(url.slice(start + parsed.host.length));
+}
+
+/** Most unchanged lines shown around a change before the rest is folded away. */
+const DIFF_CONTEXT_LINES = 1;
+
+/**
+ * Shows what a suggestion or change does to a canvas or base, line by line,
+ * and offers to undo an applied change.
+ */
+function renderFileChange(ctx: MessageRenderContext, wrapper: HTMLElement, line: HTMLElement, annotation: SuggestionAnnotation | ChangeAnnotation): void {
+  const batch = ctx.session.annotations.filter(
+    (item): item is SuggestionAnnotation | ChangeAnnotation => (item.kind === 'suggestion' || item.kind === 'change') && item.kind === annotation.kind && item.batchId === annotation.batchId,
+  );
+  const open = batch.filter((item): item is ChangeAnnotation => item.kind === 'change' && item.status === 'open');
+  if (open.length > 0) {
+    const actions = line.createDiv({ cls: 'tephra-activity__actions' });
+    button(actions, { icon: 'undo-2', label: t('activity.revert'), variant: 'reject', cls: 'tephra-btn--small' }, () => {
+      void (async () => {
+        for (const change of [...open].reverse()) {
+          await ctx.services.annotations.revertChange(change.id);
+        }
+      })();
+    });
+  }
+  const details = wrapper.createEl('details', { cls: 'tephra-diff tephra-activity__diff' });
+  // Open while the user still decides, so the change is seen before it is accepted.
+  details.open = batch.some((item) => item.kind === 'suggestion' && item.status === 'pending');
+  details.createEl('summary', { text: t('activity.diff') });
+  for (const item of batch) {
+    const block = details.createDiv({ cls: 'tephra-diff__hunk' });
+    for (const part of lineDiff(item.oldText, item.newText)) {
+      if (part.op !== 'same') {
+        block.createDiv({ cls: `tephra-diff__line tephra-diff__line--${part.op}`, text: part.text.replace(/\n$/, '') });
+        continue;
+      }
+      const lines = part.text.replace(/\n$/, '').split('\n');
+      if (lines.length <= DIFF_CONTEXT_LINES * 2 + 1) {
+        block.createDiv({ cls: 'tephra-diff__line', text: lines.join('\n') });
+        continue;
+      }
+      block.createDiv({ cls: 'tephra-diff__line', text: lines.slice(0, DIFF_CONTEXT_LINES).join('\n') });
+      block.createDiv({ cls: 'tephra-diff__fold', text: tCount('activity.diffSame', lines.length - DIFF_CONTEXT_LINES * 2) });
+      block.createDiv({ cls: 'tephra-diff__line', text: lines.slice(-DIFF_CONTEXT_LINES).join('\n') });
+    }
+  }
 }
 
 function renderConsent(ctx: MessageRenderContext, message: ConsentMessage): HTMLElement {

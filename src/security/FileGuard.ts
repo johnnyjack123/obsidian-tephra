@@ -1,4 +1,5 @@
 import { TFile, type App, type DataAdapter, type PluginManifest } from 'obsidian';
+import { noteKindOf } from '../core/noteFiles';
 import type { Session } from '../types';
 
 /*
@@ -8,7 +9,8 @@ import type { Session } from '../types';
  *   through a {@link PluginFolder} only, which refuses every path that could
  *   leave it.
  * - Note content is reachable through a {@link NoteGate} only, and only for
- *   notes the user shared with the chat that asks.
+ *   notes the user shared with the chat that asks. Notes are Markdown files,
+ *   canvases and bases; no other file type can be shared.
  *
  * Nothing here takes a path from outside the vault, and no module of the
  * plugin may use Node's file system, the vault adapter or the vault's file
@@ -52,16 +54,17 @@ export function isUnsafePath(path: string): boolean {
 }
 
 /**
- * Tells whether a path names an ordinary Markdown note: a clean vault path
- * ending in `.md`, outside the config folder and outside any hidden folder
- * (`.obsidian`, `.trash`, `.git`, ...).
+ * Tells whether a path names an ordinary note: a clean vault path of a
+ * Markdown note (`.md`), a canvas (`.canvas`) or a base (`.base`), outside
+ * the config folder and outside any hidden folder (`.obsidian`, `.trash`,
+ * `.git`, ...).
  *
  * @param path - Vault path.
  * @param configDir - The vault's config folder, usually `.obsidian`.
  * @returns `true` if the path may name a shareable note.
  */
 export function isPlainNotePath(path: unknown, configDir: string): path is string {
-  if (typeof path !== 'string' || isUnsafePath(path) || !path.endsWith('.md')) {
+  if (typeof path !== 'string' || isUnsafePath(path) || noteKindOf(path) === null) {
     return false;
   }
   if (path === configDir || path.startsWith(`${configDir}/`)) {
@@ -155,7 +158,7 @@ export class NoteGate {
   file(path: string, requester: NoteRequester): TFile | null {
     this.check(path, requester);
     const file = this.app.vault.getAbstractFileByPath(path);
-    return file instanceof TFile && file.extension === 'md' ? file : null;
+    return file instanceof TFile && noteKindOf(file.path) !== null ? file : null;
   }
 
   /**

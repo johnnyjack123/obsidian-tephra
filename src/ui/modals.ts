@@ -1,8 +1,9 @@
 import { FuzzySuggestModal, Modal, type App, type TFile } from 'obsidian';
+import { noteKindOf } from '../core/noteFiles';
 import { t } from '../i18n';
 import { button } from './dom';
 
-/** Lets the user pick a Markdown note to share with the agent. */
+/** Lets the user pick a note, canvas or base to share with the agent. */
 export class NotePickerModal extends FuzzySuggestModal<TFile> {
   /**
    * @param app - The Obsidian app.
@@ -15,12 +16,12 @@ export class NotePickerModal extends FuzzySuggestModal<TFile> {
   }
 
   /**
-   * Lists all Markdown notes that are not shared yet.
+   * Lists all notes, canvases and bases that are not shared yet.
    *
    * @returns Candidate notes.
    */
   getItems(): TFile[] {
-    return this.app.vault.getMarkdownFiles().filter((file) => !this.exclude.has(file.path));
+    return this.app.vault.getFiles().filter((file) => noteKindOf(file.path) !== null && !this.exclude.has(file.path));
   }
 
   /**

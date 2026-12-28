@@ -2,7 +2,8 @@ import { Events, type EventRef } from 'obsidian';
 import { resolveAnchor } from '../core/anchor';
 import { COMPACTION_REQUEST, lastSummaryIndex, slimHistory } from '../core/compaction';
 import { estimateCost } from '../core/models';
-import { parseOutline, readsBySection, summarizeCoverage } from '../core/outline';
+import { outlineFor } from '../core/noteFiles';
+import { readsBySection, summarizeCoverage } from '../core/outline';
 import { buildReferenceContext, type ReferenceSource } from '../core/references';
 import { grantAccess, newId, scopeEntryFor } from '../core/session';
 import { locale, t } from '../i18n';
@@ -244,6 +245,7 @@ export class AgentRunner extends Events {
         { enabled: session.web === true, problem: resolution.nativeWeb ? null : this.ctx.web.problem() },
         { now: new Date(), language: locale(), model: resolution.profile.model.trim() ? `${resolution.profile.model.trim()} via ${resolution.profile.name}` : resolution.profile.name },
         this.ctx.flashcards.stats(session.originPath),
+        this.ctx.bases,
       );
       const sources: ReferenceSource[] = [];
       for (const reference of references) {
@@ -622,7 +624,7 @@ export class AgentRunner extends Events {
       if (content === null) {
         continue;
       }
-      const outline = parseOutline(content);
+      const outline = outlineFor(path, content);
       if (!readsBySection(outline, settings.outlineThreshold) && content.length <= settings.maxNoteChars) {
         continue;
       }

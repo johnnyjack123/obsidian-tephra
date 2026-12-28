@@ -118,6 +118,62 @@ export class TFolder extends TAbstractFile {
 /** Placeholder; tests never have open Markdown views. */
 export class MarkdownView {}
 
+/** Placeholder; tests never have open file views. */
+export class FileView {}
+
+/** Placeholder; tests never have open canvas or base views. */
+export class TextFileView {}
+
+/** Placeholder for the Bases view class the base reader extends. */
+export class BasesView {
+  /**
+   * @param _controller - Ignored.
+   */
+  constructor(_controller?: unknown) {}
+}
+
+/** Placeholder for Obsidian's component lifecycle. */
+export class Component {
+  /** No-op. */
+  load(): void {}
+  /** No-op. */
+  unload(): void {}
+}
+
+/** Placeholder; the plugin class is never instantiated in tests. */
+export class Plugin extends Component {}
+
+/**
+ * A small YAML stand-in for the checks Tephra runs on bases: it refuses tab
+ * indentation and lines that are neither keys, list items nor comments, and
+ * returns a list for a top-level sequence, otherwise an object.
+ *
+ * @param text - YAML text.
+ * @returns A rough parse result.
+ * @throws {Error} For text the stand-in considers invalid.
+ */
+export function parseYaml(text: string): unknown {
+  const lines = text.split('\n').filter((line) => line.trim() && !line.trim().startsWith('#'));
+  for (const line of lines) {
+    if (/^\t/.test(line) || !/^\s*(-\s|-$|[^\s:][^:]*:(\s|$))/.test(line)) {
+      throw new Error(`cannot parse: ${line}`);
+    }
+  }
+  if (lines.length > 0 && lines[0].startsWith('-')) {
+    return [];
+  }
+  return lines.some((line) => /^views:\s*\S/.test(line)) ? { views: 'scalar' } : {};
+}
+
+/**
+ * Not used in tests.
+ *
+ * @returns An empty string.
+ */
+export function stringifyYaml(): string {
+  return '';
+}
+
 /** Placeholder for UI classes some modules extend. */
 export class Modal {}
 

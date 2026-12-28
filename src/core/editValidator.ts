@@ -212,6 +212,57 @@ export function applyHunks(doc: string, hunks: PlannedHunk[]): string {
 }
 
 /**
+ * Joins hunks into one that spans whole lines from the first to the last, so
+ * they can only be accepted, applied or undone together and show as complete
+ * lines. Used for canvases and bases, where one part of an edit alone can
+ * leave the file invalid (a card removed without its connections) and each
+ * line is a card or a setting.
+ *
+ * @param doc - The text the hunks were planned against.
+ * @param hunks - Non-overlapping hunks planned against `doc`.
+ * @returns One hunk with the same result, or no hunk if there were none.
+ */
+export function mergeHunks(doc: string, hunks: PlannedHunk[]): PlannedHunk[] {
+  if (hunks.length === 0) {
+    return hunks;
+  }
+  const first = Math.min(...hunks.map((hunk) => hunk.from));
+  const last = Math.max(...hunks.map((hunk) => hunk.to));
+  const from = first > 0 ? doc.lastIndexOf('\n', first - 1) + 1 : 0;
+  const lineEnd = doc.indexOf('\n', last);
+  const to = lineEnd === -1 ? doc.length : lineEnd;
+  const result = applyHunks(doc, hunks);
+  const end = to + (result.length - doc.length);
+  return [{ from, to, oldText: doc.slice(from, to), newText: result.slice(from, end) }];
+}
+
+/** One run of lines in a line diff. */
+export interface LineDiffPart {
+  /** Whether the lines were kept, removed or added. */
+  op: 'same' | 'delete' | 'insert';
+  /** The lines, each with its line break except perhaps the last. */
+  text: string;
+}
+
+/**
+ * Compares two texts line by line, for showing a change to a canvas or base
+ * (one card per line) without repeating the lines that stayed the same.
+ *
+ * @param before - Old text.
+ * @param after - New text.
+ * @returns Runs of kept, removed and added lines in order.
+ */
+export function lineDiff(before: string, after: string): LineDiffPart[] {
+  const dmp = engine();
+  const { chars1, chars2, lineArray } = dmp.diff_linesToChars_(before, after);
+  const diffs = dmp.diff_main(chars1, chars2, false);
+  dmp.diff_charsToLines_(diffs, lineArray);
+  return diffs
+    .filter(([, text]) => text.length > 0)
+    .map(([op, text]) => ({ op: op === DiffMatchPatch.DIFF_DELETE ? 'delete' : op === DiffMatchPatch.DIFF_INSERT ? 'insert' : 'same', text }));
+}
+
+/**
  * Computes where each hunk's new text ends up after all hunks were applied.
  *
  * @param hunks - Non-overlapping hunks planned against the same text.

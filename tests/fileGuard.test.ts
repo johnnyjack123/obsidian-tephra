@@ -97,11 +97,15 @@ test('path syntax checks', () => {
     assert.equal(isUnsafePath(path), true, JSON.stringify(path));
   }
   assert.equal(isUnsafePath('sessions/s1.json'), false);
-  for (const path of ['.obsidian/app.json', '.obsidian/plugins/x/data.json', '.obsidian/notes.md', '.trash/old.md', 'Notes/.hidden/a.md', 'a.txt', 'Notes/a.canvas', '../a.md', 'C:/a.md']) {
+  const refused = ['.obsidian/app.json', '.obsidian/plugins/x/data.json', '.obsidian/notes.md', '.trash/old.md', 'Notes/.hidden/a.md', 'a.txt', 'a.json', 'a.pdf', 'Notes/a.md.bak', '../a.md', 'C:/a.md'];
+  for (const path of [...refused, '.obsidian/workspace.canvas', '.trash/a.base', 'Notes/.canvas', '../a.canvas', 'C:/a.base']) {
     assert.equal(isPlainNotePath(path, '.obsidian'), false, path);
   }
   assert.equal(isPlainNotePath('.config/x.md', '.config'), false, 'a renamed config folder');
-  assert.equal(isPlainNotePath('Kurs/Woche 1.md', '.obsidian'), true);
+  // Notes are Markdown files, canvases and bases.
+  for (const path of ['Kurs/Woche 1.md', 'Notes/a.canvas', 'Projekte/Aufgaben.base']) {
+    assert.equal(isPlainNotePath(path, '.obsidian'), true, path);
+  }
 });
 
 test('the agent cannot read or write a note that is not shared, even when called past the tools', async () => {

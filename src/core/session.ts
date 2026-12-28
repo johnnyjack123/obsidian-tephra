@@ -244,7 +244,9 @@ function stripEmbeddedNote(context: string, handle: string, placeholder: string)
   const outline = new RegExp(`<outline handle="${handle}"[\\s\\S]*?</outline>`, 'g');
   // Passages the user attached from this note are removed as well.
   const selection = new RegExp(`<selection [^>]*note="${handle}"[^>]*>[\\s\\S]*?</selection>`, 'g');
-  return context.replace(pattern, placeholder).replace(outline, placeholder).replace(selection, placeholder);
+  // What a shared base showed names other notes; it goes with the base.
+  const results = new RegExp(`<base_results handle="${handle}"[\\s\\S]*?</base_results>`, 'g');
+  return context.replace(pattern, placeholder).replace(outline, placeholder).replace(selection, placeholder).replace(results, placeholder);
 }
 
 /**

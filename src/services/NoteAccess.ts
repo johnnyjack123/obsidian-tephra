@@ -1,12 +1,17 @@
 import { Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { MarkdownView, TFile, type App } from 'obsidian';
+import { MarkdownView, parseYaml, TextFileView, TFile, type App, type WorkspaceLeaf } from 'obsidian';
 import { applyHunks, type PlannedHunk } from '../core/editValidator';
+import { NOTE_VIEW_TYPES, noteKindOf, noteProblems } from '../core/noteFiles';
 import { agentEditAnnotation } from '../editor/state';
 import { NoteGate, type NoteRequester } from '../security/FileGuard';
 
-/** Outcome of a write that is only performed if the note still has the expected content. */
-export type GuardedWriteResult = { ok: true; content: string } | { ok: false; reason: 'missing' | 'changed' | 'failed' };
+/**
+ * Outcome of a write that is only performed if the note still has the
+ * expected content. `invalid`: the result would not be a valid canvas or
+ * base, so nothing was written; `problems` says why.
+ */
+export type GuardedWriteResult = { ok: true; content: string } | { ok: false; reason: 'missing' | 'changed' | 'failed' } | { ok: false; reason: 'invalid'; problems: string[] };
 
 /**
  * Who caused a write: an edit by the agent, a suggestion of the agent the
@@ -78,15 +83,57 @@ export class NoteAccess {
   }
 
   /**
-   * Returns the Markdown file at a path. Only looks the file up (to check that
-   * it exists or to open it); its content is read through the gate.
+   * Returns the note file at a path: a Markdown note, a canvas or a base.
+   * Only looks the file up (to check that it exists or to open it); its
+   * content is read through the gate.
    *
    * @param path - Vault path.
-   * @returns The file, or `null` if it does not exist or is not Markdown.
+   * @returns The file, or `null` if it does not exist or is no note.
    */
   getFile(path: string): TFile | null {
     const file = this.app.vault.getAbstractFileByPath(path);
-    return file instanceof TFile && file.extension === 'md' ? file : null;
+    return file instanceof TFile && noteKindOf(file.path) !== null ? file : null;
+  }
+
+  /**
+   * Returns a tab that shows a note, in any of the views notes open in
+   * (editor, canvas, base).
+   *
+   * @param path - Vault path.
+   * @returns The first such tab, or `null` if the note is not open.
+   */
+  leafFor(path: string): WorkspaceLeaf | null {
+    for (const type of NOTE_VIEW_TYPES) {
+      for (const leaf of this.app.workspace.getLeavesOfType(type)) {
+        const file = (leaf.view as { file?: TFile | null }).file;
+        if (file?.path === path) {
+          return leaf;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Lists the canvas and base views that show a file. They keep the file's
+   * state in memory and save it a moment after each change.
+   *
+   * @param path - Vault path of a canvas or base.
+   * @returns Matching views.
+   */
+  private fileViewsFor(path: string): TextFileView[] {
+    const views: TextFileView[] = [];
+    for (const type of NOTE_VIEW_TYPES) {
+      if (type === 'markdown') {
+        continue;
+      }
+      for (const leaf of this.app.workspace.getLeavesOfType(type)) {
+        if (leaf.view instanceof TextFileView && leaf.view.file?.path === path) {
+          views.push(leaf.view);
+        }
+      }
+    }
+    return views;
   }
 
   /**
@@ -130,7 +177,8 @@ export class NoteAccess {
   }
 
   /**
-   * Reads the current text of a note, preferring an open editor's buffer.
+   * Reads the current text of a note, preferring what an open editor, canvas
+   * or base shows (it may be ahead of the file on disk).
    *
    * @param path - Vault path.
    * @param requester - Who asks, for which chat.
@@ -142,6 +190,10 @@ export class NoteAccess {
     const cm = this.editorFor(path);
     if (cm) {
       return cm.state.doc.toString();
+    }
+    const view = this.fileViewsFor(path)[0];
+    if (view && this.gate.file(path, requester)) {
+      return view.getViewData();
     }
     return this.gate.read(path, requester);
   }
@@ -168,6 +220,9 @@ export class NoteAccess {
   }
 
   private async writePlanned(path: string, expected: string, hunks: PlannedHunk[], requester: NoteRequester): Promise<GuardedWriteResult> {
+    if (noteKindOf(path) !== 'markdown') {
+      return this.writeFilePlanned(path, expected, hunks, requester);
+    }
     const cm = this.editorFor(path);
     if (cm) {
       if (cm.state.doc.toString() !== expected) {
@@ -185,6 +240,44 @@ export class NoteAccess {
           return data;
         }
         const next = applyHunks(data, hunks);
+        outcome = { ok: true, content: next };
+        return next;
+      });
+      if (!found) {
+        return { ok: false, reason: 'missing' };
+      }
+    } catch (error) {
+      console.error('[tephra] Write failed', error);
+      return { ok: false, reason: 'failed' };
+    }
+    return outcome;
+  }
+
+  /**
+   * Writes a canvas or base. The result must be a valid file of its kind.
+   * An open view first saves what the user changed in it, so the check
+   * against `expected` sees that change and the view loads the new text
+   * afterwards instead of overwriting it.
+   */
+  private async writeFilePlanned(path: string, expected: string, hunks: PlannedHunk[], requester: NoteRequester): Promise<GuardedWriteResult> {
+    const next = applyHunks(expected, hunks);
+    const problems = noteProblems(path, next, parseYaml);
+    if (problems.length > 0) {
+      return { ok: false, reason: 'invalid', problems };
+    }
+    let outcome: GuardedWriteResult = { ok: false, reason: 'failed' };
+    try {
+      if (!this.gate.file(path, requester)) {
+        return { ok: false, reason: 'missing' };
+      }
+      for (const view of this.fileViewsFor(path)) {
+        await view.save();
+      }
+      const found = await this.gate.process(path, requester, (data) => {
+        if (data !== expected) {
+          outcome = { ok: false, reason: 'changed' };
+          return data;
+        }
         outcome = { ok: true, content: next };
         return next;
       });

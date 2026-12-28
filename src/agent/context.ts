@@ -1,7 +1,10 @@
+import { formatBaseResults } from '../core/baseResults';
 import type { DeckStats } from '../core/flashcards';
 import { groupScope } from '../core/folders';
-import { formatChars, formatOutline, outlineSignature, parseOutline, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
+import { noteKindOf, outlineFor } from '../core/noteFiles';
+import { formatChars, formatOutline, outlineSignature, readsBySection, recordRead, summarizeCoverage, type NoteOutline } from '../core/outline';
 import { contentHash, escapeBlockEnds, shorten } from '../core/text';
+import type { BaseReader } from '../services/BaseReader';
 import type { NoteAccess } from '../services/NoteAccess';
 import { asAgent } from '../security/FileGuard';
 import type { TephraSettings } from '../settings';
@@ -44,6 +47,8 @@ interface NoteInfo {
   content: string | null;
   outline: NoteOutline | null;
   attached: 'content' | 'outline' | null;
+  /** For a base: the `<base_results>` block (or why it is missing), read once per turn. */
+  results?: string;
 }
 
 /** Most section titles listed per note in the context. */
@@ -56,6 +61,8 @@ const MAX_LISTED_SECTIONS = 6;
  * changes since the last turn, and, if enabled, the origin note when the
  * agent has not seen its current version: short notes in full, long notes
  * (see {@link readsBySection}) as an outline the agent can pick sections from.
+ * A base comes with the notes it shows, so a change there counts as a new
+ * version too.
  *
  * Everything that varies between turns lives here, inside the new user
  * message, so the system prompt and tool list stay byte-identical and the
@@ -69,9 +76,18 @@ const MAX_LISTED_SECTIONS = 6;
  * @param web - Web research state.
  * @param env - Date, time, language and the answering model.
  * @param cards - Number of flashcard sets and cards of the session's note.
+ * @param bases - Reads what a shared base shows; without it, bases are sent without their notes.
  * @returns The context block and the attached notes.
  */
-export async function buildTurnContext(session: Session, notes: NoteAccess, settings: TephraSettings, web: WebState, env: TurnEnvironment, cards?: DeckStats): Promise<TurnContext> {
+export async function buildTurnContext(
+  session: Session,
+  notes: NoteAccess,
+  settings: TephraSettings,
+  web: WebState,
+  env: TurnEnvironment,
+  cards?: DeckStats,
+  bases?: Pick<BaseReader, 'read'>,
+): Promise<TurnContext> {
   const lastUserAt = [...session.messages].reverse().find((m) => m.role === 'user')?.createdAt ?? 0;
   const modeLine = `Mode: ${describeMode(session.mode)}`;
   const changed = session.announcedMode && session.announcedMode !== session.mode ? ` - changed from "${session.announcedMode}" since your last turn` : '';
@@ -94,50 +110,27 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
   const infos: NoteInfo[] = [];
   for (const entry of detailedEntries) {
     const content = await notes.readContent(entry.path, asAgent(session));
-    infos.push({
+    const info: NoteInfo = {
       entry,
       title: titleOf(entry.path),
       content,
-      outline: content === null ? null : parseOutline(content),
+      outline: content === null ? null : outlineFor(entry.path, content),
       attached: null,
-    });
+    };
+    if (content !== null && noteKindOf(entry.path) === 'base' && bases) {
+      const reading = await bases.read(entry.path, content);
+      info.results = reading.ok ? formatBaseResults(entry.handle, info.title, reading.views) : '(The notes this base shows could not be read.)';
+    }
+    infos.push(info);
   }
 
   // Decide what of the origin note goes along with this message.
   const attachments: string[] = [];
   const embeddedPaths: string[] = [];
-  const origin = infos.find((info) => info.entry.path === session.originPath);
-  if (settings.autoAttachOrigin && origin?.content != null && origin.outline) {
-    const { entry, content, outline } = origin;
-    const name = escapeAttr(origin.title);
-    if (!readsBySection(outline, settings.outlineThreshold)) {
-      const hash = contentHash(content);
-      if (session.lastSeen[entry.path] !== hash) {
-        const chunk = content.slice(0, settings.maxNoteChars);
-        const more = chunk.length < content.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
-        attachments.push(`<note handle="${entry.handle}" title="${name}" chars="${content.length}">`, escapeBlockEnds(chunk), '</note>' + more);
-        if (content.trim().length === 0) {
-          attachments.push(EMPTY_NOTE_HINT);
-        }
-        session.lastSeen[entry.path] = hash;
-        coverage[entry.path] = recordRead(coverage[entry.path], content, outline, 0, chunk.length);
-        embeddedPaths.push(entry.path);
-        origin.attached = 'content';
-      }
-    } else {
-      const signature = outlineSignature(outline);
-      if (coverage[entry.path]?.outline !== signature) {
-        attachments.push(
-          `<outline handle="${entry.handle}" title="${name}" chars="${content.length}" sections="${outline.sections.length}">`,
-          ...formatOutline(outline, content),
-          '</outline>',
-          '(Long note: only its outline is attached. Read the sections you need with read_note and its section parameter.)',
-        );
-        coverage[entry.path] = { ...(coverage[entry.path] ?? { hash: contentHash(content), ranges: [], blocks: {} }), outline: signature };
-        // Headings are note content too: listed so a revoke removes the outline as well.
-        embeddedPaths.push(entry.path);
-        origin.attached = 'outline';
-      }
+  for (const info of infos) {
+    const isOrigin = info.entry.path === session.originPath;
+    if (isOrigin && settings.autoAttachOrigin) {
+      attach(info, session, settings, attachments, embeddedPaths);
     }
   }
 
@@ -205,6 +198,55 @@ export async function buildTurnContext(session: Session, notes: NoteAccess, sett
 }
 
 /**
+ * Attaches a note the agent has not seen in its current version: in full if
+ * it is short, as an outline if it is long, a base with the notes it shows.
+ */
+function attach(info: NoteInfo, session: Session, settings: TephraSettings, attachments: string[], embeddedPaths: string[]): void {
+  const { entry, content, outline } = info;
+  if (content === null || outline === null) {
+    return;
+  }
+  const coverage = (session.coverage ??= {});
+  const name = escapeAttr(info.title);
+  const kind = noteKindOf(entry.path) ?? 'markdown';
+  if (!readsBySection(outline, settings.outlineThreshold)) {
+    const hash = contentHash(info.results === undefined ? content : `${content}\n${info.results}`);
+    if (session.lastSeen[entry.path] === hash) {
+      return;
+    }
+    const chunk = content.slice(0, settings.maxNoteChars);
+    const more = chunk.length < content.length ? `\n(The note continues. Call read_note with offset ${chunk.length} to read more.)` : '';
+    const kindAttr = kind === 'markdown' ? '' : ` kind="${kind}"`;
+    attachments.push(`<note handle="${entry.handle}" title="${name}"${kindAttr} chars="${content.length}">`, escapeBlockEnds(chunk), '</note>' + more);
+    if (info.results !== undefined) {
+      attachments.push(info.results);
+    }
+    if (content.trim().length === 0) {
+      attachments.push(EMPTY_NOTE_HINT);
+    }
+    session.lastSeen[entry.path] = hash;
+    coverage[entry.path] = recordRead(coverage[entry.path], content, outline, 0, chunk.length);
+    embeddedPaths.push(entry.path);
+    info.attached = 'content';
+    return;
+  }
+  const signature = outlineSignature(outline);
+  if (coverage[entry.path]?.outline === signature) {
+    return;
+  }
+  attachments.push(
+    `<outline handle="${entry.handle}" title="${name}" chars="${content.length}" sections="${outline.sections.length}">`,
+    ...formatOutline(outline, content),
+    '</outline>',
+    '(Long note: only its outline is attached. Read the sections you need with read_note and its section parameter.)',
+  );
+  coverage[entry.path] = { ...(coverage[entry.path] ?? { hash: contentHash(content), ranges: [], blocks: {} }), outline: signature };
+  // Headings are note content too: listed so a revoke removes the outline as well.
+  embeddedPaths.push(entry.path);
+  info.attached = 'outline';
+}
+
+/**
  * Describes a moment unambiguously for the model, e.g.
  * `Wednesday, 2026-12-16, 20:41 (time zone Europe/Berlin, UTC+01:00)`.
  *
@@ -253,7 +295,9 @@ export function languageName(tag: string): string {
 /** One line per shared note: handle, title, size and what the agent knows of it. */
 function describeNote(session: Session, info: NoteInfo, settings: TephraSettings): string {
   const { entry, content, outline } = info;
-  const role = entry.path === session.originPath ? ' (origin)' : '';
+  const kind = noteKindOf(entry.path);
+  const roles = [entry.path === session.originPath ? 'origin' : '', kind === 'canvas' ? 'canvas' : kind === 'base' ? 'base' : ''].filter(Boolean);
+  const role = roles.length > 0 ? ` (${roles.join(', ')})` : '';
   const head = `- ${entry.handle} "${info.title}"${role}`;
   if (content === null || outline === null) {
     return `${head} - deleted`;
