@@ -17,8 +17,11 @@ export interface WordChange {
  * single line breaks and single other characters. Formulas, code spans,
  * links and HTML tags stay whole, so a change inside one replaces all of it
  * instead of leaving half a formula unrendered.
+ * Each of those has a length limit, so that a long run of `[` or `<` costs
+ * a bounded scan per character instead of one to the end of the line;
+ * a longer one is split into smaller units, which only shows coarser marks.
  */
-const TOKEN = /\$\$[^]*?\$\$|\$[^$\n]+\$|(`+)[^`\n]*?\1|!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\n]*>|\n|[^\S\n]+|[\p{L}\p{N}_]+|[^]/gu;
+const TOKEN = /\$\$[^]{0,2000}?\$\$|\$[^$\n]{1,500}\$|(`{1,16})[^`\n]{0,500}?\1|!?\[\[[^\]\n]{0,500}\]\]|!?\[[^\]\n]{0,500}\]\([^)\n]{0,1000}\)|<[^>\n]{0,500}>|\n|[^\S\n]+|[\p{L}\p{N}_]+|[^]/gu;
 
 /** Above this many characters the passage is shown as one change; the diff would cost too much while typing. */
 const MAX_DIFF_CHARS = 20_000;
@@ -29,8 +32,14 @@ const MAX_CHANGES = 40;
 /** Each distinct token becomes one character for the diff; this stays below the surrogate range. */
 const MAX_TOKENS = 0xd7ff;
 
-const CACHE_SIZE = 64;
+/**
+ * Characters the cache may hold; enough for every suggestion visible at once,
+ * since dropping one that is still shown would recompute it on each keystroke.
+ */
+const CACHE_CHARS = 4_000_000;
+/** Most recently used last. */
 const cache = new Map<string, WordChange[]>();
+let cachedChars = 0;
 
 let diffEngine: DiffMatchPatch | null = null;
 
@@ -183,15 +192,20 @@ export function wordChanges(before: string, after: string): WordChange[] {
   const key = `${before.length}\u0000${before}\u0000${after}`;
   const cached = cache.get(key);
   if (cached) {
+    // Moved to the end, so that the entries still in use are the last to go.
+    cache.delete(key);
+    cache.set(key, cached);
     return cached;
   }
   const changes = diffTokens(before, after);
   cache.set(key, changes);
-  if (cache.size > CACHE_SIZE) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) {
-      cache.delete(oldest);
+  cachedChars += key.length;
+  for (const oldest of cache.keys()) {
+    if (cachedChars <= CACHE_CHARS) {
+      break;
     }
+    cache.delete(oldest);
+    cachedChars -= oldest.length;
   }
   return changes;
 }
