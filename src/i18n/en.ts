@@ -301,6 +301,7 @@ export const en = {
   'widget.previewEnd': 'End preview',
   'widget.previewOf': 'Preview of suggestion {label}',
   'widget.previewRemoved': 'Text removed here',
+  'widget.changeRemoved': 'Text was removed here',
   'widget.newText': 'New text:',
   'widget.copy': 'Copy',
   'widget.copyComment': 'Copy comment',

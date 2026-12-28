@@ -539,12 +539,25 @@ export class PingWidget extends ItemWidget {
 
 /** The proposed text of a suggestion, shown right after the text it would replace; the buttons are on its card. */
 export class SuggestionTextWidget extends ItemWidget {
-  constructor(item: RenderItem, agentName: string, private readonly active: boolean, private readonly actions: EditorActions) {
+  /**
+   * @param item - The suggestion.
+   * @param agentName - Name of the agent.
+   * @param active - Whether its card is pointed at or holds the cursor.
+   * @param actions - Provides the formula renderer.
+   * @param text - The part of the proposed text shown here; a suggestion that keeps some words is shown in several parts.
+   */
+  constructor(
+    item: RenderItem,
+    agentName: string,
+    private readonly active: boolean,
+    private readonly actions: EditorActions,
+    private readonly text: string = item.text,
+  ) {
     super(item, agentName);
   }
 
   protected extraEq(other: ItemWidget): boolean {
-    return other instanceof SuggestionTextWidget && other.active === this.active;
+    return other instanceof SuggestionTextWidget && other.active === this.active && other.text === this.text;
   }
 
   ignoreEvent(event: Event): boolean {
@@ -557,11 +570,22 @@ export class SuggestionTextWidget extends ItemWidget {
     const el = createSpan({ cls, attr: { 'data-tephra-id': this.item.id } });
     if (addsActiveContent(this.item)) {
       // As on its card: text that acts on its own once accepted is shown exactly as written.
-      el.setText(this.item.text);
+      el.setText(this.text);
       return el;
     }
-    appendWithMath(el, this.item.text, this.actions);
+    appendWithMath(el, this.text, this.actions);
     return el;
+  }
+}
+
+/** Where a change removed text: a thin marker, since there is no new text to mark. */
+export class ChangeRemovalWidget extends ItemWidget {
+  ignoreEvent(event: Event): boolean {
+    return event.type !== 'mouseover';
+  }
+
+  toDOM(): HTMLElement {
+    return createSpan({ cls: 'tephra-mark tephra-mark--removal', attr: { 'data-tephra-id': this.item.id, 'aria-label': t('widget.changeRemoved') } });
   }
 }
 

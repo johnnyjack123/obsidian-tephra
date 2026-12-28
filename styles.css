@@ -519,7 +519,8 @@ body.is-mobile {
   white-space: pre-wrap;
 }
 
-.tephra-preview--removal {
+.tephra-preview--removal,
+.tephra-mark--removal {
   display: inline-block;
   width: var(--tephra-caret-width);
   height: 1em;

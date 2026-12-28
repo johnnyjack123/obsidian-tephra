@@ -3,10 +3,47 @@ import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } f
 import { t } from '../i18n';
 import { NoteBlocks, previewMarkdown } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
-import { CardWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
+import { CardWidget, ChangeRemovalWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
+import { wordChanges } from '../core/wordDiff';
 
 function mark(cls: string, item: RenderItem, active: boolean): Decoration {
   return Decoration.mark({ class: active ? `${cls} is-active` : cls, attributes: { 'data-tephra-id': item.id } });
+}
+
+/** A passage of a suggestion or change that really differs, in note offsets. */
+interface ChangedPart {
+  from: number;
+  to: number;
+  /** The text that replaces the passage. */
+  text: string;
+}
+
+/**
+ * Splits a suggestion into the passages it really changes, so the words it
+ * keeps stay unmarked. When the note no longer holds the text the suggestion
+ * was made for, the whole passage is marked as before.
+ */
+function suggestionParts(state: EditorState, item: RenderItem, from: number, to: number): ChangedPart[] {
+  const current = state.doc.sliceString(from, to);
+  const changes = item.outdated || current !== item.secondary ? [] : wordChanges(current, item.text);
+  if (changes.length === 0) {
+    return [{ from, to, text: item.text }];
+  }
+  return changes.map((change) => ({ from: from + change.from, to: from + change.to, text: item.text.slice(change.newFrom, change.newTo) }));
+}
+
+/**
+ * Splits a change into the passages of new text it really wrote; a removal
+ * becomes an empty part where the text was. When the text was edited since,
+ * the whole passage is marked as before.
+ */
+function changeParts(state: EditorState, item: RenderItem, from: number, to: number): ChangedPart[] {
+  const current = state.doc.sliceString(from, to);
+  const changes = current === item.secondary ? wordChanges(item.text, current) : [];
+  if (changes.length === 0) {
+    return [{ from, to, text: current }];
+  }
+  return changes.map((change) => ({ from: from + change.newFrom, to: from + change.newTo, text: current.slice(change.newFrom, change.newTo) }));
 }
 
 interface BlockPreview {
@@ -125,11 +162,14 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
       case 'suggestion':
         // Previews were drawn above.
         if (!isPreviewing(layerState, item)) {
-          if (to > from) {
-            ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(from, to));
-          }
-          if (item.text.length > 0) {
-            ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions), side: 1 }).range(to));
+          // Only the words it changes: struck through where they go, the new words right after them.
+          for (const part of suggestionParts(state, item, from, to)) {
+            if (part.to > part.from) {
+              ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(part.from, part.to));
+            }
+            if (part.text.length > 0) {
+              ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions, part.text), side: 1 }).range(part.to));
+            }
           }
         }
         pushCard(item, to);
@@ -138,8 +178,12 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         if (!options.showChanges) {
           break;
         }
-        if (to > from) {
-          ranges.push(mark('tephra-mark tephra-mark--change', item, isActive).range(from, to));
+        for (const part of changeParts(state, item, from, to)) {
+          if (part.to > part.from) {
+            ranges.push(mark('tephra-mark tephra-mark--change', item, isActive).range(part.from, part.to));
+          } else if (item.text.length > 0) {
+            ranges.push(Decoration.widget({ widget: new ChangeRemovalWidget(item, options.agentName), side: 1 }).range(part.from));
+          }
         }
         pushCard(item, to);
         break;

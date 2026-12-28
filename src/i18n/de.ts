@@ -300,6 +300,7 @@ export const de: Messages = {
   'widget.previewEnd': 'Vorschau beenden',
   'widget.previewOf': 'Vorschau von Vorschlag {label}',
   'widget.previewRemoved': 'Hier wird Text entfernt',
+  'widget.changeRemoved': 'Hier wurde Text entfernt',
   'widget.newText': 'Neuer Text:',
   'widget.copy': 'Kopieren',
   'widget.copyComment': 'Kommentar kopieren',

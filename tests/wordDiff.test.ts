@@ -1,0 +1,132 @@
+// A suggestion or change marks only the words it really changes, and never leaves a change unmarked.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EditorState } from '@codemirror/state';
+import { buildDecorations } from '../src/editor/decorations';
+import { annotationLayerField, setItemsEffect, type RenderItem } from '../src/editor/state';
+import { ChangeRemovalWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
+import { wordChanges, type WordChange } from '../src/core/wordDiff';
+
+function apply(before: string, after: string, changes: WordChange[]): string {
+  let result = '';
+  let at = 0;
+  for (const change of changes) {
+    assert.ok(change.from >= at, 'changes are in order and do not overlap');
+    result += before.slice(at, change.from) + after.slice(change.newFrom, change.newTo);
+    at = change.to;
+  }
+  return result + before.slice(at);
+}
+
+const parts = (before: string, after: string): Array<[string, string]> =>
+  wordChanges(before, after).map((change) => [before.slice(change.from, change.to), after.slice(change.newFrom, change.newTo)]);
+
+const OLD_LIST = '1. Ein Schnittpunkt (Durchstoßpunkt)\n   → Eine Lösung\n2. Parallel\n   → Widerspruch\n3. Gerade liegt in der Ebene\n   → Unendlich viele Lösungen';
+const NEW_LIST = '1. Ein Schnittpunkt (Durchstoßpunkt)\n   -> Eine Lösung\n2. Parallel (echt parallel)\n   -> Widerspruch\n3. Gerade liegt in der Ebene (identisch)\n   -> Unendlich viele Lösungen';
+
+test('a list with a few changed words marks only those words', () => {
+  assert.deepEqual(parts(OLD_LIST, NEW_LIST), [
+    ['→', '->'],
+    ['', ' (echt parallel)'],
+    ['→', '->'],
+    ['', ' (identisch)'],
+    ['→', '->'],
+  ]);
+});
+
+test('neighbouring changed words are shown as one change, formulas and links stay whole', () => {
+  assert.deepEqual(parts('Es gibt Ein Schnittpunkt hier.', 'Es gibt Zwei Schnittpunkte hier.'), [['Ein Schnittpunkt', 'Zwei Schnittpunkte']]);
+  assert.deepEqual(parts('Fläche $A = x^2$ in m².', 'Fläche $A = x^3$ in m².'), [['$A = x^2$', '$A = x^3$']]);
+  assert.deepEqual(parts('Siehe [[Plan A]] dazu.', 'Siehe [[Plan B]] dazu.'), [['[[Plan A]]', '[[Plan B]]']]);
+  assert.deepEqual(parts('Code `a + b` hier', 'Code `a - b` hier'), [['`a + b`', '`a - b`']]);
+  assert.deepEqual(parts('gleich', 'gleich'), []);
+});
+
+test('a new line follows the line above instead of standing before the next list marker', () => {
+  const before = '- eins\n- drei';
+  const after = '- eins\n- zwei\n- drei';
+  const changes = wordChanges(before, after);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].from, '- eins'.length, 'at the end of the line above');
+  assert.equal(after.slice(changes[0].newFrom, changes[0].newTo), '\n- zwei');
+});
+
+test('applying the marked changes always gives the new text exactly', () => {
+  const words = ['Ebene', 'Gerade', ' ', '  ', '\n', '\n\n', '→', '->', '$x^2$', '`code`', '[[Link]]', '(', ')', '.', ',', 'ß', 'Äpfel', '😀', '- ', '1. ', '|', '**'];
+  let seed = 7;
+  const random = (n: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  const text = (length: number): string => Array.from({ length }, () => words[random(words.length)]).join('');
+  for (let round = 0; round < 3000; round++) {
+    const before = text(random(40));
+    let after = before;
+    for (let edit = random(5); edit >= 0; edit--) {
+      const at = random(after.length + 1);
+      const cut = random(6);
+      after = after.slice(0, at) + (random(3) === 0 ? '' : text(random(4))) + after.slice(at + cut);
+    }
+    assert.equal(apply(before, after, wordChanges(before, after)), after, JSON.stringify({ before, after }));
+  }
+});
+
+test('a long rewrite or a huge text is shown as one change', () => {
+  const before = Array.from({ length: 200 }, (_, i) => `w${i}`).join(' ');
+  const after = Array.from({ length: 200 }, (_, i) => (i % 2 === 0 ? `w${i}` : `x${i}`)).join(' ');
+  assert.ok(wordChanges(before, after).length <= 40);
+  assert.equal(apply(before, after, wordChanges(before, after)), after);
+  const big = 'a '.repeat(12_000);
+  assert.deepEqual(wordChanges(big, `${big}b`), [{ from: 0, to: big.length, newFrom: 0, newTo: big.length + 1 }]);
+});
+
+const ACTIONS = { renderMath: () => null } as unknown as EditorActions;
+const OPTIONS = { showChanges: true, commentsExpanded: false, agentName: 'Agent' };
+
+function item(partial: Partial<RenderItem> & Pick<RenderItem, 'id' | 'kind' | 'from' | 'to'>): RenderItem {
+  return { label: partial.id, revision: 1, text: '', secondary: '', note: '', outdated: false, revertible: false, idle: false, ...partial };
+}
+
+function drawn(doc: string, items: RenderItem[]): Array<{ from: number; to: number; cls: string; text?: string; removal?: boolean }> {
+  const state = EditorState.create({ doc, extensions: [annotationLayerField] }).update({ effects: setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }) }).state;
+  const found: Array<{ from: number; to: number; cls: string; text?: string; removal?: boolean }> = [];
+  const cursor = buildDecorations(state, ACTIONS).iter();
+  while (cursor.value) {
+    const spec = cursor.value.spec as { widget?: unknown; class?: string };
+    const widget = spec.widget;
+    found.push({
+      from: cursor.from,
+      to: cursor.to,
+      cls: spec.class ?? '',
+      ...(widget instanceof SuggestionTextWidget ? { text: (widget as unknown as { text: string }).text } : {}),
+      ...(widget instanceof ChangeRemovalWidget ? { removal: true } : {}),
+    });
+    cursor.next();
+  }
+  return found;
+}
+
+test('in the note, a suggestion strikes through only the changed words and adds the new ones right after them', () => {
+  const doc = `Intro\n${OLD_LIST}\nEnde`;
+  const from = doc.indexOf('1.');
+  const found = drawn(doc, [item({ id: 's1', kind: 'suggestion', from, to: from + OLD_LIST.length, text: NEW_LIST, secondary: OLD_LIST })]);
+  const struck = found.filter((d) => d.cls.includes('suggestion-old')).map((d) => doc.slice(d.from, d.to));
+  assert.deepEqual(struck, ['→', '→', '→']);
+  assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), ['->', ' (echt parallel)', '->', ' (identisch)', '->']);
+  assert.equal(found.find((d) => d.text === ' (echt parallel)')?.from, doc.indexOf('Parallel') + 'Parallel'.length);
+
+  const outdated = drawn(doc, [item({ id: 's1', kind: 'suggestion', from, to: from + OLD_LIST.length, text: NEW_LIST, secondary: OLD_LIST, outdated: true })]);
+  assert.deepEqual(outdated.filter((d) => d.cls.includes('suggestion-old')).map((d) => [d.from, d.to]), [[from, from + OLD_LIST.length]], 'an outdated one is marked as a whole');
+});
+
+test('in the note, a change marks only the words it wrote, and a marker where it removed some', () => {
+  const doc = 'Die Gerade liegt in der Ebene (identisch).';
+  const found = drawn(doc, [item({ id: 'e1', kind: 'change', from: 0, to: doc.length, text: 'Die lange Gerade liegt in der Ebene.', secondary: doc })]);
+  assert.deepEqual(found.filter((d) => d.cls.includes('tephra-mark--change')).map((d) => doc.slice(d.from, d.to)), [' (identisch)']);
+  const removals = found.filter((d) => d.removal).map((d) => d.from);
+  assert.equal(removals.length, 1);
+  assert.ok(removals[0] === 3 || removals[0] === 4, 'where "lange" was');
+
+  const edited = drawn(`${doc}!`, [item({ id: 'e1', kind: 'change', from: 0, to: doc.length, text: 'Die lange Gerade liegt in der Ebene.', secondary: 'anders' })]);
+  assert.deepEqual(edited.filter((d) => d.cls.includes('tephra-mark--change')).map((d) => [d.from, d.to]), [[0, doc.length]], 'text edited since is marked as a whole');
+});
