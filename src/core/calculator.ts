@@ -21,8 +21,18 @@ const EXACT_DIGITS = 15;
  */
 const APPROX_DIGITS = 12;
 
-/** Working precision of powers too large to compute exactly, in significant digits. */
+/**
+ * Significant digits a power too large to compute exactly keeps beyond the
+ * digits of its exponent: rounding the base to p digits makes an error of
+ * about k × 10^-p in base^k, so the working precision grows with k.
+ */
 const POWER_DIGITS = 40;
+
+/** Highest whole exponent for a base that is already rounded (≈): its error grows with the exponent. */
+const MAX_APPROX_EXPONENT = 1000n;
+
+/** Relative size below which a sine or cosine of a rounded angle is rounding noise, e.g. sin(pi). */
+const TRIG_NOISE = 4 * Number.EPSILON;
 
 /** Largest exact numerator or denominator, in bits (about 1200 decimal digits). */
 const MAX_BITS = 4096;
@@ -95,7 +105,7 @@ export function calculate(expressions: readonly string[]): CalcLine[] {
         throw new CalcError('the expression is empty');
       }
       if (expression.length > MAX_EXPRESSION_LENGTH) {
-        throw new CalcError(`the expression is longer than ${MAX_EXPRESSION_LENGTH} characters; split it with variables`);
+        return { expression: `${expression.slice(0, 60)}…`, error: `the expression is longer than ${MAX_EXPRESSION_LENGTH} characters; split it with variables` };
       }
       const assignment = /^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)([\s\S]*)$/.exec(expression);
       let variable: string | undefined;
@@ -543,6 +553,9 @@ function power(base: Value, exponent: Value): Value {
       return integer(k === ZERO ? ONE : ZERO, base.approx);
     }
     const magnitude = abs(k);
+    if (base.approx && magnitude > MAX_APPROX_EXPONENT) {
+      throw new CalcError(`the base is already rounded (≈), so a power above ${MAX_APPROX_EXPONENT} would not be accurate`);
+    }
     if (abs(base.n) === ONE && base.d === ONE) {
       return integer(base.n < ZERO && magnitude % TWO === ONE ? -ONE : ONE, base.approx);
     }
@@ -579,24 +592,90 @@ function roundSignificant(value: Value, count: number): Value {
 }
 
 /**
- * A whole power whose exact value would be too large, by squaring with every
- * step rounded to {@link POWER_DIGITS} digits. Far more accurate than
- * `Math.pow`, whose error grows with the exponent (1.0001^100000).
+ * A whole power whose exact value would be too large, by squaring in decimal
+ * floating point whose precision grows with the exponent (see
+ * {@link POWER_DIGITS}). Far more accurate than `Math.pow`, whose error grows
+ * with the exponent (1.0001^100000).
  */
 function roundedPower(base: Value, k: bigint): Value {
-  let result = integer(ONE, true);
-  let square = roundSignificant(base, POWER_DIGITS);
-  let rest = abs(k);
+  const magnitude = abs(k);
+  const precision = POWER_DIGITS + magnitude.toString().length;
+  const start = significantDigits(base, precision);
+  if (!start) {
+    return integer(ZERO, true);
+  }
+  // A number is m × 10^e with a positive mantissa m of at most `precision` digits.
+  let square: [bigint, number] = [BigInt(start.digits), start.exponent - start.digits.length + 1];
+  let result: [bigint, number] = [ONE, 0];
+  const beyond = ([m, e]: [bigint, number]): boolean => Math.abs(e + m.toString().length - 1) > MAX_LITERAL_EXPONENT;
+  let rest = magnitude;
   while (rest > ZERO) {
     if ((rest & ONE) === ONE) {
-      result = roundSignificant(multiply(result, square), POWER_DIGITS);
+      result = roundMantissa(result[0] * square[0], result[1] + square[1], precision);
     }
     rest >>= ONE;
     if (rest > ZERO) {
-      square = roundSignificant(multiply(square, square), POWER_DIGITS);
+      square = roundMantissa(square[0] * square[0], square[1] * 2, precision);
+      if (beyond(square)) {
+        // Every factor still to come is at least this far from 1, so the result cannot come back into range.
+        break;
+      }
     }
   }
-  return k < ZERO ? roundSignificant(divide(integer(ONE), result), POWER_DIGITS) : result;
+  const outOfRange = rest > ZERO || beyond(result);
+  const growing = compare({ n: abs(base.n), d: base.d, approx: false }, integer(ONE)) > 0;
+  if (outOfRange) {
+    throw new CalcError(growing === k > ZERO ? 'the result is too large' : 'the result is too close to zero to compute');
+  }
+  const [m, e] = roundMantissa(result[0], result[1], POWER_DIGITS);
+  const negative = base.n < ZERO && (magnitude & ONE) === ONE;
+  const value = e >= 0 ? make(m * pow10(e), ONE, true) : make(m, pow10(-e), true);
+  const signed = negative ? negate(value) : value;
+  return k < ZERO ? roundSignificant(divide(integer(ONE, true), signed), POWER_DIGITS) : signed;
+}
+
+/** Rounds the mantissa of m × 10^e (m > 0) to `precision` digits, halves away from zero. */
+function roundMantissa(m: bigint, e: number, precision: number): [bigint, number] {
+  const digits = m.toString().length;
+  if (digits <= precision) {
+    return [m, e];
+  }
+  const drop = digits - precision;
+  let rounded = roundHalfAway(m, pow10(drop));
+  let exponent = e + drop;
+  if (rounded.toString().length > precision) {
+    rounded /= TEN;
+    exponent++;
+  }
+  return [rounded, exponent];
+}
+
+/**
+ * Sine, cosine or tangent. A rounded angle near a multiple of pi gives
+ * rounding noise instead of 0 (sin(pi) = 1.2e-16 in floating point), and
+ * near an odd multiple of pi/2 a huge tangent instead of none; both are
+ * recognized by their size relative to the angle.
+ */
+function trig(name: 'sin' | 'cos' | 'tan', value: Value): Value {
+  if (value.n === ZERO && !value.approx) {
+    return integer(name === 'cos' ? ONE : ZERO);
+  }
+  const x = toNumber(value);
+  const noise = TRIG_NOISE * Math.abs(x);
+  const sin = Math.sin(x);
+  const cos = Math.cos(x);
+  const sine = Math.abs(sin) < noise ? 0 : sin;
+  const cosine = Math.abs(cos) < noise ? 0 : cos;
+  if (name === 'sin') {
+    return fromNumber(sine);
+  }
+  if (name === 'cos') {
+    return fromNumber(cosine);
+  }
+  if (cosine === 0) {
+    throw new CalcError('tan is not defined at odd multiples of pi/2');
+  }
+  return fromNumber(sine / cosine);
 }
 
 /** Integer argument of a function, e.g. the digits of round. */
@@ -770,9 +849,9 @@ const FUNCTIONS: ReadonlyMap<string, CalcFunction> = new Map<string, CalcFunctio
   ['ln', { min: 1, max: 1, apply: ([x]) => logarithm(x, undefined, 'ln') }],
   ['log', { min: 1, max: 2, apply: ([x, base]) => logarithm(x, base, 'log') }],
   ['exp', { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx ? integer(ONE) : viaFloat(Math.exp, x)) }],
-  ['sin', unaryFloat(Math.sin)],
-  ['cos', { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx ? integer(ONE) : viaFloat(Math.cos, x)) }],
-  ['tan', unaryFloat(Math.tan)],
+  ['sin', { min: 1, max: 1, apply: ([x]) => trig('sin', x) }],
+  ['cos', { min: 1, max: 1, apply: ([x]) => trig('cos', x) }],
+  ['tan', { min: 1, max: 1, apply: ([x]) => trig('tan', x) }],
   ['asin', { min: 1, max: 1, apply: ([x]) => unaryFloat(Math.asin).apply([inRange(x, 'asin')]) }],
   ['acos', { min: 1, max: 1, apply: ([x]) => viaFloat(Math.acos, inRange(x, 'acos')) }],
   ['atan', unaryFloat(Math.atan)],
@@ -816,11 +895,15 @@ function significantDigits(value: Value, count: number): { negative: boolean; di
   return { negative: value.n < ZERO, digits: rounded.toString(), exponent };
 }
 
-/** Plain or scientific notation for significant digits, without trailing zeros. */
+/**
+ * Plain or scientific notation for significant digits, without trailing
+ * zeros. From 10^digits up the plain form would end in zeros that look
+ * significant but are not, so it switches to scientific notation.
+ */
 function notation(negative: boolean, digits: string, exponent: number): string {
   const trimmed = digits.replace(/0+$/, '') || '0';
   const sign = negative ? '-' : '';
-  if (exponent >= 21 || exponent < -7) {
+  if (exponent >= Math.min(21, digits.length) || exponent < -7) {
     const mantissa = trimmed.length > 1 ? `${trimmed[0]}.${trimmed.slice(1)}` : trimmed;
     return `${sign}${mantissa}e${exponent}`;
   }
