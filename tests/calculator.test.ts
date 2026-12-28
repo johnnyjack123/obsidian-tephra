@@ -188,18 +188,38 @@ test('the calculate tool reports failed lines and refuses malformed calls', asyn
 });
 
 test('huge powers keep their precision or are refused, never rounded to a wrong value', () => {
-  assert.match(calc(`0.${'9'.repeat(43)}^(10^1000)`), /too close to zero/, 'not ≈ 1');
+  assert.match(calc(`0.${'9'.repeat(43)}^(10^99)`), /too close to zero/, 'not ≈ 1');
   assert.match(calc(`1.${'0'.repeat(43)}1^(10^50)`), /too large/, 'not ≈ 1');
-  assert.equal(calc('(1 + 1e-1000)^(10^1000)'), '≈ 2.71828182846', 'tends to e');
+  assert.equal(calc('(1 + 1e-90)^(10^90)'), '≈ 2.71828182846', 'tends to e');
+  assert.match(calc('(1 + 1e-1000)^(10^1000)'), /exponent is too large/);
   assert.equal(calc('(-1.5)^3001'), '≈ -2.81752920301e528');
-  assert.match(calc('pi^2000'), /already rounded/);
+  assert.equal(calc('pi^2000'), '≈ 1.99409290498e994', 'the error of pi grows with the exponent, but stays below the digits shown');
   assert.equal(calc('pi^100'), '≈ 5.18784831432e49');
+  assert.equal(calc('(exp(0.0001)^1000)^1000'), '≈ 2.68811714e43', 'chained powers show only the digits that survive');
 });
 
-test('rounding noise of angles is not presented as a result', () => {
-  assert.equal(calc('sin(pi)'), '≈ 0');
-  assert.equal(calc('cos(pi/2)'), '≈ 0');
-  assert.equal(calc('sin(1000 * pi)'), '≈ 0');
+test('many large powers in one call finish quickly', () => {
+  const started = Date.now();
+  const line = Array.from({ length: 20 }, () => '(1+1e-90)^(10^90)').join('+');
+  const lines = calculate(Array.from({ length: MAX_CALCULATIONS }, () => line));
+  assert.ok(Date.now() - started < 2500, `took ${Date.now() - started} ms`);
+  assert.ok(lines.every((result) => result.error === undefined || /too long/.test(result.error)));
+});
+
+test('cancellation and conversion keep only the digits that are certain', () => {
+  assert.equal(calc('ln(1 + 1e-15)'), '≈ 1e-15');
+  assert.equal(calc('sqrt(10^20 + 1) - 10^10'), '≈ 5e-11');
+  assert.equal(calc('sqrt(2)^2 - 2'), '≈ 0 (±2.9e-42, rounding errors)');
+  assert.equal(calc('exp(1) - e'), '≈ 0 (±1.5e-15, rounding errors)');
+  assert.equal(calc('ln(10^500)'), '≈ 1151.2925465');
+});
+
+test('rounding noise of angles shows as 0 within its error, exact angles are computed exactly', () => {
+  assert.equal(calc('sin(pi)'), '≈ 0 (±2.4e-16, rounding errors)');
+  assert.equal(calc('cos(pi/2)'), '≈ 0 (±1.2e-16, rounding errors)');
+  assert.match(calc('sin(1000 * pi)'), /^≈ 0 \(±/);
+  assert.equal(calc('sin(1e20)'), '≈ -0.645251285266');
+  assert.match(calc('sin(10^20 + 1)'), /^≈ 0 \(±1\.1e0/, 'the double of 10^20 + 1 is 10^20');
   assert.match(calc('tan(pi/2)'), /tan is not defined/);
   assert.equal(calc('sin(pi/6)'), '≈ 0.5');
   assert.equal(calc('tan(pi/4)'), '≈ 1');

@@ -561,7 +561,9 @@ function renderCalculations(wrapper: HTMLElement, lines: CalcLine[]): void {
       continue;
     }
     item.createSpan({ cls: 'tephra-calc__result', text: `${line.approximate ? '≈' : '='} ${line.result ?? ''}` });
-    if (line.fraction) {
+    if (line.uncertainty) {
+      item.createSpan({ cls: 'tephra-calc__exact', text: t('activity.calcUncertain', { error: line.uncertainty }) });
+    } else if (line.fraction) {
       item.createSpan({ cls: 'tephra-calc__exact', text: t('activity.calcExact', { fraction: line.fraction }) });
     }
   }

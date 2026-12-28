@@ -658,6 +658,7 @@ export const de: Messages = {
   'activity.calcAll': 'Rechnungen anzeigen',
   'activity.calcExact': '(genau {fraction})',
   'activity.calcError': 'nicht berechenbar',
+  'activity.calcUncertain': '(±{error} durch Rundungsfehler)',
   'cards.noNote': 'Öffne eine Notiz, um ihre Lernkarten zu sehen.',
   'cards.empty.title': 'Noch keine Lernsets',
   'cards.empty.text': 'Bitte den Agenten, aus dieser Notiz Lernkarten zu machen. Er ordnet sie nach Themen in Lernsets, die zur Notiz gespeichert werden (außerhalb der Datei).',

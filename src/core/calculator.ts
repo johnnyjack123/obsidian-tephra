@@ -16,8 +16,9 @@ export const MAX_EXPRESSION_LENGTH = 500;
 const EXACT_DIGITS = 15;
 
 /**
- * Significant digits of approximate results. A double carries about 16, and
- * a few can be lost along the way, so only the ones that can be trusted are shown.
+ * Most significant digits of approximate results. Each approximate value
+ * carries a bound of its error, and only the digits it leaves certain are
+ * shown, at most these.
  */
 const APPROX_DIGITS = 12;
 
@@ -27,12 +28,6 @@ const APPROX_DIGITS = 12;
  * about k × 10^-p in base^k, so the working precision grows with k.
  */
 const POWER_DIGITS = 40;
-
-/** Highest whole exponent for a base that is already rounded (≈): its error grows with the exponent. */
-const MAX_APPROX_EXPONENT = 1000n;
-
-/** Relative size below which a sine or cosine of a rounded angle is rounding noise, e.g. sin(pi). */
-const TRIG_NOISE = 4 * Number.EPSILON;
 
 /** Largest exact numerator or denominator, in bits (about 1200 decimal digits). */
 const MAX_BITS = 4096;
@@ -64,6 +59,8 @@ export interface CalcLine {
   approximate?: boolean;
   /** The exact fraction, e.g. `10/3`, when `result` is rounded but the value is exact. */
   fraction?: string;
+  /** How far an approximate result may be off, e.g. `2.2e-6`, when rounding errors leave not even its first digit certain. */
+  uncertainty?: string;
   /** Why the line could not be evaluated. */
   error?: string;
 }
@@ -72,12 +69,15 @@ export interface CalcLine {
  * A number during evaluation: an exact fraction `n / d` in lowest terms with
  * `d > 0`. `approx` marks values that come from floating point (a function
  * without an exact result, or the constants pi and e); every result that
- * depends on such a value is approximate too.
+ * depends on such a value is approximate too. `err` bounds how far such a
+ * value may be from the true one, as `log10` of the absolute error
+ * (minus infinity when exact).
  */
 interface Value {
   n: bigint;
   d: bigint;
   approx: boolean;
+  err: number;
 }
 
 class CalcError extends Error {}
@@ -98,37 +98,44 @@ const TEN = 10n;
  */
 export function calculate(expressions: readonly string[]): CalcLine[] {
   const variables = new Map<string, Value>();
-  return expressions.map((raw) => {
-    const expression = raw.trim();
-    try {
-      if (expression.length === 0) {
-        throw new CalcError('the expression is empty');
-      }
-      if (expression.length > MAX_EXPRESSION_LENGTH) {
-        return { expression: `${expression.slice(0, 60)}…`, error: `the expression is longer than ${MAX_EXPRESSION_LENGTH} characters; split it with variables` };
-      }
-      const assignment = /^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)([\s\S]*)$/.exec(expression);
-      let variable: string | undefined;
-      let body = expression;
-      if (assignment) {
-        variable = assignment[1];
-        body = assignment[2];
-        if (FUNCTIONS.has(variable) || CONSTANTS.has(variable)) {
-          throw new CalcError(`"${variable}" is a built-in name; choose another variable name`);
-        }
-      }
-      const value = new Parser(tokenize(body), variables).parse();
-      if (variable) {
-        variables.set(variable, value);
-      }
-      return { expression, ...(variable ? { variable } : {}), ...present(value) };
-    } catch (error) {
-      if (error instanceof CalcError) {
-        return { expression, error: error.message };
-      }
-      throw error;
+  deadline = Date.now() + MAX_MILLISECONDS;
+  try {
+    return expressions.map((raw) => evaluateLine(raw, variables));
+  } finally {
+    deadline = Infinity;
+  }
+}
+
+function evaluateLine(raw: string, variables: Map<string, Value>): CalcLine {
+  const expression = raw.trim();
+  try {
+    if (expression.length === 0) {
+      throw new CalcError('the expression is empty');
     }
-  });
+    if (expression.length > MAX_EXPRESSION_LENGTH) {
+      return { expression: `${expression.slice(0, 60)}…`, error: `the expression is longer than ${MAX_EXPRESSION_LENGTH} characters; split it with variables` };
+    }
+    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)([\s\S]*)$/.exec(expression);
+    let variable: string | undefined;
+    let body = expression;
+    if (assignment) {
+      variable = assignment[1];
+      body = assignment[2];
+      if (FUNCTIONS.has(variable) || CONSTANTS.has(variable)) {
+        throw new CalcError(`"${variable}" is a built-in name; choose another variable name`);
+      }
+    }
+    const value = new Parser(tokenize(body), variables).parse();
+    if (variable) {
+      variables.set(variable, value);
+    }
+    return { expression, ...(variable ? { variable } : {}), ...present(value) };
+  } catch (error) {
+    if (error instanceof CalcError) {
+      return { expression, error: error.message };
+    }
+    throw error;
+  }
 }
 
 /**
@@ -154,6 +161,9 @@ export function describeResult(line: CalcLine): string {
     return `→ error: ${line.error ?? 'no result'}`;
   }
   const value = `${line.approximate ? '≈' : '='} ${line.result}`;
+  if (line.uncertainty) {
+    return `${value} (±${line.uncertainty}, rounding errors)`;
+  }
   return line.fraction ? `${value} (exactly ${line.fraction})` : value;
 }
 
@@ -393,6 +403,26 @@ class Parser {
 // ---------------------------------------------------------------------------
 // Exact arithmetic
 
+/** Error bound of an exact value (`log10` of zero). */
+const EXACT = -Infinity;
+
+/** `log10` of the relative rounding error of one floating-point function call (two units in the last place). */
+const LOG_EPSILON = Math.log10(2 * Number.EPSILON);
+
+/** Wall-clock time one call may take; the calculation runs on the main thread of Obsidian. */
+const MAX_MILLISECONDS = 1500;
+
+/** Most decimal digits of the exponent of a power that is computed rounded. */
+const MAX_ROUNDED_EXPONENT_DIGITS = 100;
+
+let deadline = Infinity;
+
+function checkTime(): void {
+  if (Date.now() > deadline) {
+    throw new CalcError('the calculation takes too long; use smaller numbers or fewer steps');
+  }
+}
+
 function abs(value: bigint): bigint {
   return value < ZERO ? -value : value;
 }
@@ -411,7 +441,44 @@ function bits(value: bigint): number {
   return abs(value).toString(16).length * 4;
 }
 
-function make(n: bigint, d: bigint, approx: boolean): Value {
+/** `log10` of a positive integer, to about 15 digits. */
+function log10Of(value: bigint): number {
+  const text = value.toString();
+  const head = text.slice(0, 17);
+  return Math.log10(Number(head)) + (text.length - head.length);
+}
+
+/** `log10 |n / d|`; minus infinity for zero. */
+function magnitude(value: { n: bigint; d: bigint }): number {
+  return value.n === ZERO ? -Infinity : log10Of(abs(value.n)) - log10Of(value.d);
+}
+
+/** `log10(10^a + 10^b)`: the sum of two error bounds given by their logarithms. */
+function plusLog(a: number, b: number): number {
+  if (Number.isNaN(a) || Number.isNaN(b)) {
+    return Infinity;
+  }
+  if (a === -Infinity) {
+    return b;
+  }
+  if (b === -Infinity) {
+    return a;
+  }
+  const high = Math.max(a, b);
+  return high + Math.log10(1 + 10 ** (Math.min(a, b) - high));
+}
+
+/** An error bound (as `log10`) times a positive factor. */
+function timesLog(error: number, factor: number): number {
+  if (error === -Infinity || factor === 0) {
+    return -Infinity;
+  }
+  const result = error + Math.log10(factor);
+  return Number.isNaN(result) ? Infinity : result;
+}
+
+function make(n: bigint, d: bigint, err: number): Value {
+  checkTime();
   if (d === ZERO) {
     throw new CalcError('division by zero');
   }
@@ -427,30 +494,37 @@ function make(n: bigint, d: bigint, approx: boolean): Value {
   if (bits(n) > MAX_BITS || bits(d) > MAX_BITS) {
     throw new CalcError('a number in the calculation is too large');
   }
-  return { n, d, approx };
+  return { n, d, approx: err !== EXACT, err };
 }
 
-function integer(value: bigint, approx = false): Value {
-  return make(value, ONE, approx);
+function integer(value: bigint, err = EXACT): Value {
+  return make(value, ONE, err);
 }
 
 function add(a: Value, b: Value): Value {
-  return make(a.n * b.d + b.n * a.d, a.d * b.d, a.approx || b.approx);
+  return make(a.n * b.d + b.n * a.d, a.d * b.d, plusLog(a.err, b.err));
 }
 
 function negate(a: Value): Value {
-  return { n: -a.n, d: a.d, approx: a.approx };
+  return { ...a, n: -a.n };
 }
 
 function multiply(a: Value, b: Value): Value {
-  return make(a.n * b.n, a.d * b.d, a.approx || b.approx);
+  const err = plusLog(plusLog(magnitude(a) + b.err, magnitude(b) + a.err), a.err + b.err);
+  return make(a.n * b.n, a.d * b.d, err);
 }
 
 function divide(a: Value, b: Value): Value {
   if (b.n === ZERO) {
     throw new CalcError('division by zero');
   }
-  return make(a.n * b.d, a.d * b.n, a.approx || b.approx);
+  const size = magnitude(b);
+  if (b.err >= size) {
+    throw new CalcError('the divisor is so rounded (≈) that it could be zero');
+  }
+  // (|Δa| + |a/b|·|Δb|) / (|b| - |Δb|)
+  const err = plusLog(a.err, magnitude(a) - size + b.err) - size - Math.log10(1 - 10 ** (b.err - size));
+  return make(a.n * b.d, a.d * b.n, err);
 }
 
 function compare(a: Value, b: Value): number {
@@ -509,22 +583,37 @@ function parseLiteral(text: string): Value {
     exponent += written;
   }
   const n = BigInt(digits);
-  return exponent >= 0 ? make(n * pow10(exponent), ONE, false) : make(n, pow10(-exponent), false);
+  return exponent >= 0 ? make(n * pow10(exponent), ONE, EXACT) : make(n, pow10(-exponent), EXACT);
 }
 
 // ---------------------------------------------------------------------------
 // Floating point bridge
 
-/** A finite double as a fraction (via 17 significant digits, enough to round-trip). */
-function fromNumber(x: number): Value {
+/** The exact value of a finite double: doubling it until it is whole never rounds. */
+function exactDouble(x: number): Value {
+  let scaled = x;
+  let shift = 0;
+  while (!Number.isInteger(scaled)) {
+    scaled *= 2;
+    shift++;
+  }
+  return make(BigInt(scaled), ONE << BigInt(shift), EXACT);
+}
+
+/**
+ * A double result with the bound of its error (as `log10`).
+ *
+ * @throws {CalcError} If the result is not a finite real number.
+ */
+function fromNumber(x: number, err: number): Value {
   if (Number.isNaN(x)) {
     throw new CalcError('the result is not a real number');
   }
   if (!Number.isFinite(x)) {
     throw new CalcError('the result is too large');
   }
-  const value = parseLiteral(Math.abs(x).toExponential(16).replace('e+', 'e'));
-  return { ...(x < 0 ? negate(value) : value), approx: true };
+  // A double cannot be closer to zero than its smallest step, so a result that underflows to 0 keeps an error too.
+  return { ...exactDouble(x), approx: true, err: Number.isNaN(err) ? Infinity : plusLog(err, Math.log10(Number.MIN_VALUE)) };
 }
 
 function toNumber(value: Value): number {
@@ -535,60 +624,123 @@ function toNumber(value: Value): number {
   return digits ? Number(`${digits.negative ? '-' : ''}${digits.digits[0]}.${digits.digits.slice(1)}e${digits.exponent}`) : 0;
 }
 
-/** Applies a floating-point function; the result is approximate. */
-function viaFloat(fn: (...xs: number[]) => number, ...values: Value[]): Value {
-  return fromNumber(fn(...values.map(toNumber)));
+/**
+ * A value as a double, with the bound of the double's error: the value's own
+ * error plus what converting it lost (10^20 + 1 becomes 10^20).
+ */
+function toDouble(value: Value): { x: number; err: number } {
+  const x = toNumber(value);
+  if (!Number.isFinite(x)) {
+    throw new CalcError('a number is too large for this function');
+  }
+  const exact = exactDouble(x);
+  const lost = magnitude({ n: exact.n * value.d - value.n * exact.d, d: exact.d * value.d });
+  return { x, err: plusLog(value.err, lost) };
+}
+
+/**
+ * Applies a floating-point function of one argument. Its error is the
+ * argument's error times the slope there, plus the function's own rounding.
+ *
+ * @param fn - The function.
+ * @param slope - |f'(x)| at the argument, given the argument and the result.
+ * @param value - The argument.
+ * @param bound - Another bound of the error (as `log10`) where the slope is no help, e.g. at the edge of sqrt or asin.
+ */
+function unary(fn: (x: number) => number, slope: (x: number, result: number) => number, value: Value, bound?: (err: number) => number): Value {
+  const { x, err } = toDouble(value);
+  const result = fn(x);
+  const linear = timesLog(err, slope(x, result));
+  const carried = bound ? Math.min(linear, bound(err)) : linear;
+  return fromNumber(result, plusLog(carried, Math.log10(Math.abs(result)) + LOG_EPSILON));
 }
 
 // ---------------------------------------------------------------------------
 // Operators and functions
 
+/** Significant digits of an approximate value that its error leaves certain, up to `limit`; 0 when not even the first one is. */
+function trustedDigits(value: Value, limit = APPROX_DIGITS): number {
+  if (!value.approx) {
+    return limit;
+  }
+  const digits = Math.floor(magnitude(value) - value.err);
+  return Number.isNaN(digits) ? 0 : Math.max(0, Math.min(limit, digits));
+}
+
+/** Relative error of a power: (1 + r)^k - 1 for a base with relative error r. */
+function powerError(base: Value, k: bigint, result: Value): number {
+  if (!base.approx) {
+    return EXACT;
+  }
+  // |k| · r, from logarithms so that neither overflows.
+  const grown = 10 ** (log10Of(abs(k)) + base.err - magnitude(base));
+  if (grown > 300) {
+    return Infinity;
+  }
+  return magnitude(result) + Math.log10(Math.expm1(grown) || grown);
+}
+
 function power(base: Value, exponent: Value): Value {
   if (isInteger(exponent) && !exponent.approx) {
     const k = exponent.n;
+    if (k === ZERO) {
+      return integer(ONE);
+    }
     if (base.n === ZERO) {
       if (k < ZERO) {
         throw new CalcError('division by zero');
       }
-      return integer(k === ZERO ? ONE : ZERO, base.approx);
+      // An error e of the base 0 becomes e^k.
+      return integer(ZERO, base.approx ? Number(k > 1000n ? 1000n : k) * base.err : EXACT);
     }
-    const magnitude = abs(k);
-    if (base.approx && magnitude > MAX_APPROX_EXPONENT) {
-      throw new CalcError(`the base is already rounded (≈), so a power above ${MAX_APPROX_EXPONENT} would not be accurate`);
-    }
+    const magnitudeOfK = abs(k);
     if (abs(base.n) === ONE && base.d === ONE) {
-      return integer(base.n < ZERO && magnitude % TWO === ONE ? -ONE : ONE, base.approx);
+      const unit = integer(base.n < ZERO && (magnitudeOfK & ONE) === ONE ? -ONE : ONE);
+      return { ...unit, approx: base.approx, err: powerError(base, k, unit) };
     }
     const size = Math.max(bits(base.n), bits(base.d));
-    if (magnitude <= BigInt(MAX_BITS) && size * Number(magnitude) <= MAX_BITS) {
-      const n = base.n ** magnitude;
-      const d = base.d ** magnitude;
-      return k < ZERO ? make(d, n, base.approx) : make(n, d, base.approx);
+    if (magnitudeOfK <= BigInt(MAX_BITS) && size * Number(magnitudeOfK) <= MAX_BITS) {
+      const n = base.n ** magnitudeOfK;
+      const d = base.d ** magnitudeOfK;
+      const exact = k < ZERO ? make(d, n, EXACT) : make(n, d, EXACT);
+      const err = powerError(base, k, exact);
+      return { ...exact, approx: base.approx, err };
     }
     return roundedPower(base, k);
   }
   if (base.n < ZERO && !isInteger(exponent)) {
     throw new CalcError('a negative number to a fractional power is not a real number');
   }
-  return viaFloat(Math.pow, base, exponent);
+  if (base.n === ZERO) {
+    if (exponent.n <= ZERO) {
+      throw new CalcError('zero to a power of zero or less is not defined here');
+    }
+    return integer(ZERO, base.approx ? toNumber(exponent) * base.err : EXACT);
+  }
+  const x = toDouble(base);
+  const y = toDouble(exponent);
+  const result = Math.pow(x.x, y.x);
+  // |∂/∂x| = |y·r/x|, |∂/∂y| = |r·ln x|
+  const err = plusLog(timesLog(x.err, Math.abs((y.x * result) / x.x)), timesLog(y.err, Math.abs(result * Math.log(x.x))));
+  return fromNumber(result, plusLog(err, Math.log10(Math.abs(result)) + LOG_EPSILON));
 }
 
 /**
- * `value` rounded to `count` significant digits, as an approximate value.
+ * `value` rounded to `count` significant digits, as an approximate value with error bound `err`.
  *
  * @throws {CalcError} If its decimal exponent is beyond what a number literal may have.
  */
-function roundSignificant(value: Value, count: number): Value {
+function roundSignificant(value: Value, count: number, err: number): Value {
   const digits = significantDigits(value, count);
   if (!digits) {
-    return integer(ZERO, true);
+    return integer(ZERO, err);
   }
   if (Math.abs(digits.exponent) > MAX_LITERAL_EXPONENT) {
     throw new CalcError(digits.exponent > 0 ? 'the result is too large' : 'the result is too close to zero to compute');
   }
   const n = digits.negative ? -BigInt(digits.digits) : BigInt(digits.digits);
   const shift = digits.exponent - digits.digits.length + 1;
-  return shift >= 0 ? make(n * pow10(shift), ONE, true) : make(n, pow10(-shift), true);
+  return shift >= 0 ? make(n * pow10(shift), ONE, err) : make(n, pow10(-shift), err);
 }
 
 /**
@@ -598,18 +750,23 @@ function roundSignificant(value: Value, count: number): Value {
  * with the exponent (1.0001^100000).
  */
 function roundedPower(base: Value, k: bigint): Value {
-  const magnitude = abs(k);
-  const precision = POWER_DIGITS + magnitude.toString().length;
+  const magnitudeOfK = abs(k);
+  const exponentDigits = magnitudeOfK.toString().length;
+  if (exponentDigits > MAX_ROUNDED_EXPONENT_DIGITS) {
+    throw new CalcError(`the exponent is too large; at most 10^${MAX_ROUNDED_EXPONENT_DIGITS} unless the result is exact`);
+  }
+  const precision = POWER_DIGITS + exponentDigits;
   const start = significantDigits(base, precision);
   if (!start) {
-    return integer(ZERO, true);
+    return integer(ZERO, base.err);
   }
   // A number is m × 10^e with a positive mantissa m of at most `precision` digits.
   let square: [bigint, number] = [BigInt(start.digits), start.exponent - start.digits.length + 1];
   let result: [bigint, number] = [ONE, 0];
   const beyond = ([m, e]: [bigint, number]): boolean => Math.abs(e + m.toString().length - 1) > MAX_LITERAL_EXPONENT;
-  let rest = magnitude;
+  let rest = magnitudeOfK;
   while (rest > ZERO) {
+    checkTime();
     if ((rest & ONE) === ONE) {
       result = roundMantissa(result[0] * square[0], result[1] + square[1], precision);
     }
@@ -623,15 +780,18 @@ function roundedPower(base: Value, k: bigint): Value {
     }
   }
   const outOfRange = rest > ZERO || beyond(result);
-  const growing = compare({ n: abs(base.n), d: base.d, approx: false }, integer(ONE)) > 0;
+  const growing = compare({ n: abs(base.n), d: base.d, approx: false, err: EXACT }, integer(ONE)) > 0;
   if (outOfRange) {
     throw new CalcError(growing === k > ZERO ? 'the result is too large' : 'the result is too close to zero to compute');
   }
   const [m, e] = roundMantissa(result[0], result[1], POWER_DIGITS);
-  const negative = base.n < ZERO && (magnitude & ONE) === ONE;
-  const value = e >= 0 ? make(m * pow10(e), ONE, true) : make(m, pow10(-e), true);
+  const negative = base.n < ZERO && (magnitudeOfK & ONE) === ONE;
+  const value = e >= 0 ? make(m * pow10(e), ONE, EXACT) : make(m, pow10(-e), EXACT);
   const signed = negative ? negate(value) : value;
-  return k < ZERO ? roundSignificant(divide(integer(ONE, true), signed), POWER_DIGITS) : signed;
+  const exact = k < ZERO ? roundSignificant(divide(integer(ONE), signed), POWER_DIGITS, EXACT) : signed;
+  // The roundings above stay below one unit in the last of POWER_DIGITS digits.
+  const err = plusLog(magnitude(exact) - POWER_DIGITS + 1, powerError(base, k, exact));
+  return { ...exact, approx: true, err };
 }
 
 /** Rounds the mantissa of m × 10^e (m > 0) to `precision` digits, halves away from zero. */
@@ -651,31 +811,33 @@ function roundMantissa(m: bigint, e: number, precision: number): [bigint, number
 }
 
 /**
- * Sine, cosine or tangent. A rounded angle near a multiple of pi gives
- * rounding noise instead of 0 (sin(pi) = 1.2e-16 in floating point), and
- * near an odd multiple of pi/2 a huge tangent instead of none; both are
- * recognized by their size relative to the angle.
+ * Sine, cosine or tangent. Their slope is at most 1, so the error of the
+ * angle carries over; sin(pi) comes out as 0 within the error of pi. A
+ * tangent whose cosine could be 0 within its error is not defined.
  */
 function trig(name: 'sin' | 'cos' | 'tan', value: Value): Value {
   if (value.n === ZERO && !value.approx) {
     return integer(name === 'cos' ? ONE : ZERO);
   }
-  const x = toNumber(value);
-  const noise = TRIG_NOISE * Math.abs(x);
+  const { x, err } = toDouble(value);
   const sin = Math.sin(x);
   const cos = Math.cos(x);
-  const sine = Math.abs(sin) < noise ? 0 : sin;
-  const cosine = Math.abs(cos) < noise ? 0 : cos;
+  const sinErr = plusLog(err, Math.log10(Math.abs(sin)) + LOG_EPSILON);
+  const cosErr = plusLog(err, Math.log10(Math.abs(cos)) + LOG_EPSILON);
   if (name === 'sin') {
-    return fromNumber(sine);
+    return fromNumber(sin, sinErr);
   }
   if (name === 'cos') {
-    return fromNumber(cosine);
+    return fromNumber(cos, cosErr);
   }
-  if (cosine === 0) {
+  const cosSize = Math.log10(Math.abs(cos));
+  if (cosErr >= cosSize) {
     throw new CalcError('tan is not defined at odd multiples of pi/2');
   }
-  return fromNumber(sine / cosine);
+  const tan = sin / cos;
+  // (|Δsin| + |tan|·|Δcos|) / (|cos| - |Δcos|)
+  const tanErr = plusLog(sinErr, Math.log10(Math.abs(tan)) + cosErr) - cosSize - Math.log10(1 - 10 ** (cosErr - cosSize));
+  return fromNumber(tan, plusLog(tanErr, Math.log10(Math.abs(tan)) + LOG_EPSILON));
 }
 
 /** Integer argument of a function, e.g. the digits of round. */
@@ -695,13 +857,16 @@ function asDecimal(value: Value): Value {
   if (!value.approx) {
     return value;
   }
-  return roundSignificant(value, APPROX_DIGITS);
+  // All certain digits, not only the ones shown: a value known to 40 digits is not made coarser.
+  const count = Math.max(1, trustedDigits(value, POWER_DIGITS));
+  const snapped = magnitude(value) - count + 1 - Math.log10(2);
+  return roundSignificant(value, count, plusLog(value.err, snapped));
 }
 
 function roundTo(value: Value, places: number, mode: 'round' | 'floor' | 'ceil' | 'trunc'): Value {
   const source = asDecimal(value);
-  const scale = places >= 0 ? make(pow10(places), ONE, false) : make(ONE, pow10(-places), false);
-  const scaled = multiply(source, scale);
+  const scale = places >= 0 ? make(pow10(places), ONE, EXACT) : make(ONE, pow10(-places), EXACT);
+  const scaled = multiply({ ...source, approx: false, err: EXACT }, scale);
   let whole: bigint;
   switch (mode) {
     case 'round':
@@ -717,9 +882,15 @@ function roundTo(value: Value, places: number, mode: 'round' | 'floor' | 'ceil' 
       whole = scaled.n / scaled.d;
       break;
   }
-  return divide(integer(whole, source.approx), scale);
+  const rounded = divide(integer(whole), scale);
+  return { ...rounded, approx: source.approx, err: source.err };
 }
 
+/**
+ * Square root. Of an exact number that is no square, it is computed with
+ * integers to {@link POWER_DIGITS} digits, so that sqrt(10^20 + 1) - 10^10
+ * still shows 5e-11.
+ */
 function sqrt(value: Value): Value {
   if (value.n < ZERO) {
     throw new CalcError('the square root of a negative number is not a real number');
@@ -728,10 +899,17 @@ function sqrt(value: Value): Value {
     const rn = isqrt(value.n);
     const rd = isqrt(value.d);
     if (rn * rn === value.n && rd * rd === value.d) {
-      return make(rn, rd, false);
+      return make(rn, rd, EXACT);
     }
+    // sqrt(v) · 10^places = sqrt(v · 10^(2·places)), rounded down by less than one unit.
+    const places = POWER_DIGITS + 2 - Math.floor(magnitude(value) / 2);
+    const radicand = places >= 0 ? (value.n * pow10(2 * places)) / value.d : value.n / (value.d * pow10(-2 * places));
+    const root = isqrt(radicand);
+    const exact = places >= 0 ? make(root, pow10(places), EXACT) : make(root * pow10(-places), ONE, EXACT);
+    return { ...exact, approx: true, err: -places };
   }
-  return viaFloat(Math.sqrt, value);
+  // Near 0 the slope is no help: sqrt(x ± e) differs from sqrt(x) by at most sqrt(e).
+  return unary(Math.sqrt, (_x, r) => (r > 0 ? 1 / (2 * r) : Infinity), value, (err) => err / 2);
 }
 
 /** `k` if `value` is exactly `base^k` for a whole `k`, else null. */
@@ -758,6 +936,26 @@ function exactLog(value: Value, base: bigint): bigint | null {
   return null;
 }
 
+/** Natural logarithm of a positive value with the bound of its error (as `log10`). */
+function naturalLog(value: Value): { ln: number; err: number } {
+  const size = magnitude(value);
+  if (Math.abs(size) > 300) {
+    // Beyond the range of a double: from the digits, to about 14 places.
+    const ln = size * Math.LN10;
+    return { ln, err: plusLog(Math.log10(Math.abs(ln)) - 14, value.err - size + Math.log10(1.5)) };
+  }
+  const offset = add({ ...value, approx: false, err: EXACT }, integer(-ONE));
+  if (!value.approx && compare({ ...offset, n: abs(offset.n) }, make(ONE, TWO, EXACT)) < 0) {
+    // Near 1, log1p of the exact difference keeps the digits that ln(1 + 1e-15) would lose.
+    const t = toDouble(offset);
+    const ln = Math.log1p(t.x);
+    return { ln, err: plusLog(timesLog(t.err, 1 / (1 + t.x)), Math.log10(Math.abs(ln)) + LOG_EPSILON) };
+  }
+  const { x, err } = toDouble(value);
+  const ln = Math.log(x);
+  return { ln, err: plusLog(timesLog(err, 1 / x), Math.log10(Math.abs(ln)) + LOG_EPSILON) };
+}
+
 function logarithm(value: Value, base: Value | undefined, name: string): Value {
   if (value.n <= ZERO) {
     throw new CalcError(`${name} of zero or a negative number is not defined`);
@@ -775,10 +973,19 @@ function logarithm(value: Value, base: Value | undefined, name: string): Value {
       return integer(k);
     }
   }
+  const x = naturalLog(value);
   if (name === 'ln') {
-    return viaFloat(Math.log, value);
+    return fromNumber(x.ln, x.err);
   }
-  return base ? viaFloat((x, b) => Math.log(x) / Math.log(b), value, base) : viaFloat(Math.log10, value);
+  const b = base ? naturalLog(base) : { ln: Math.LN10, err: Math.log10(Math.LN10) + LOG_EPSILON };
+  const bSize = Math.log10(Math.abs(b.ln));
+  if (b.err >= bSize) {
+    throw new CalcError(`the base of ${name} is so close to 1 that its rounding (≈) decides the result`);
+  }
+  const result = x.ln / b.ln;
+  // (|Δln x| + |result|·|Δln b|) / (|ln b| - |Δln b|)
+  const err = plusLog(x.err, Math.log10(Math.abs(result)) + b.err) - bSize - Math.log10(1 - 10 ** (b.err - bSize));
+  return fromNumber(result, plusLog(err, Math.log10(Math.abs(result)) + LOG_EPSILON));
 }
 
 function inRange(value: Value, name: string): Value {
@@ -817,9 +1024,14 @@ interface CalcFunction {
   apply: (args: Value[]) => Value;
 }
 
-function unaryFloat(fn: (x: number) => number): CalcFunction {
-  return { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx && fn(0) === 0 ? integer(ZERO) : viaFloat(fn, x)) };
+/** A function with f(0) = 0 exactly, e.g. atan, applied in floating point otherwise. */
+function zeroAtZero(fn: (x: number) => number, slope: (x: number) => number, bound?: (err: number) => number): CalcFunction {
+  return { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx ? integer(ZERO) : unary(fn, slope, x, bound)) };
 }
+
+/** Near ±1 the slope of asin and acos is no help: they change by at most sqrt(2e) for an error e. */
+const nearOne = (err: number): number => (err + Math.log10(2)) / 2;
+const arcSlope = (x: number): number => 1 / Math.sqrt(Math.max(0, 1 - x * x));
 
 const FUNCTIONS: ReadonlyMap<string, CalcFunction> = new Map<string, CalcFunction>([
   ['abs', { min: 1, max: 1, apply: ([x]) => ({ ...x, n: abs(x.n) }) }],
@@ -842,26 +1054,29 @@ const FUNCTIONS: ReadonlyMap<string, CalcFunction> = new Map<string, CalcFunctio
           throw new CalcError('division by zero');
         }
         const quotient = divide(a, b);
-        return add(a, negate(multiply(b, integer(floorDiv(quotient.n, quotient.d), quotient.approx))));
+        return add(a, negate(multiply(b, integer(floorDiv(quotient.n, quotient.d)))));
       },
     },
   ],
   ['ln', { min: 1, max: 1, apply: ([x]) => logarithm(x, undefined, 'ln') }],
   ['log', { min: 1, max: 2, apply: ([x, base]) => logarithm(x, base, 'log') }],
-  ['exp', { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx ? integer(ONE) : viaFloat(Math.exp, x)) }],
+  ['exp', { min: 1, max: 1, apply: ([x]) => (x.n === ZERO && !x.approx ? integer(ONE) : unary(Math.exp, (_x, r) => r, x)) }],
   ['sin', { min: 1, max: 1, apply: ([x]) => trig('sin', x) }],
   ['cos', { min: 1, max: 1, apply: ([x]) => trig('cos', x) }],
   ['tan', { min: 1, max: 1, apply: ([x]) => trig('tan', x) }],
-  ['asin', { min: 1, max: 1, apply: ([x]) => unaryFloat(Math.asin).apply([inRange(x, 'asin')]) }],
-  ['acos', { min: 1, max: 1, apply: ([x]) => viaFloat(Math.acos, inRange(x, 'acos')) }],
-  ['atan', unaryFloat(Math.atan)],
+  ['asin', { min: 1, max: 1, apply: ([x]) => zeroAtZero(Math.asin, arcSlope, nearOne).apply([inRange(x, 'asin')]) }],
+  ['acos', { min: 1, max: 1, apply: ([x]) => unary(Math.acos, arcSlope, inRange(x, 'acos'), nearOne) }],
+  ['atan', zeroAtZero(Math.atan, (x) => 1 / (1 + x * x))],
   ['fact', { min: 1, max: 1, apply: ([x]) => factorial(x) }],
   ['binom', { min: 2, max: 2, apply: ([n, k]) => binomial(n, k) }],
 ]);
 
+/** The doubles of pi and e are within half a unit in their last place: below 2.3e-16. */
+const CONSTANT_ERROR = Math.log10(2.3e-16);
+
 const CONSTANTS: ReadonlyMap<string, Value> = new Map<string, Value>([
-  ['pi', fromNumber(Math.PI)],
-  ['e', fromNumber(Math.E)],
+  ['pi', fromNumber(Math.PI, CONSTANT_ERROR)],
+  ['e', fromNumber(Math.E, CONSTANT_ERROR)],
 ]);
 
 // ---------------------------------------------------------------------------
@@ -931,7 +1146,22 @@ function terminatingPlaces(d: bigint): number | null {
   return rest === ONE ? Math.max(twos, fives) : null;
 }
 
-function present(value: Value): Pick<CalcLine, 'result' | 'approximate' | 'fraction'> {
+/** An error bound (as `log10`) for display, rounded up to two digits, e.g. `2.2e-6`. */
+function formatError(err: number): string {
+  let exponent = Math.floor(err);
+  let mantissa = Math.ceil(10 ** (err - exponent) * 10) / 10;
+  if (mantissa >= 10) {
+    mantissa = 1;
+    exponent++;
+  }
+  return `${mantissa}e${exponent}`;
+}
+
+/** @throws {CalcError} If the error of the value has no bound. */
+function present(value: Value): Pick<CalcLine, 'result' | 'approximate' | 'fraction' | 'uncertainty'> {
+  if (value.approx && !Number.isFinite(value.err)) {
+    throw new CalcError('rounding errors make this result meaningless; compute it differently');
+  }
   if (!value.approx) {
     const places = terminatingPlaces(value.d);
     if (places !== null) {
@@ -944,8 +1174,16 @@ function present(value: Value): Pick<CalcLine, 'result' | 'approximate' | 'fract
       }
     }
   }
-  const digits = significantDigits(value, value.approx ? APPROX_DIGITS : EXACT_DIGITS);
+  if (value.approx && (value.n === ZERO || magnitude(value) <= value.err)) {
+    // Zero within its error, e.g. sin(pi), or lost in rounding errors: the bound says which numbers it could be.
+    return { result: '0', approximate: true, uncertainty: formatError(value.err) };
+  }
+  const trusted = trustedDigits(value);
+  const digits = significantDigits(value, value.approx ? Math.max(1, trusted) : EXACT_DIGITS);
   const result = digits ? notation(digits.negative, digits.digits, digits.exponent) : '0';
+  if (value.approx && trusted < 1) {
+    return { result, approximate: true, uncertainty: formatError(value.err) };
+  }
   const small = value.n.toString().length + value.d.toString().length <= MAX_FRACTION_DIGITS;
   return { result, approximate: true, ...(!value.approx && small ? { fraction: `${value.n}/${value.d}` } : {}) };
 }

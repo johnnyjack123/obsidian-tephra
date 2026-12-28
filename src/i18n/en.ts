@@ -659,6 +659,7 @@ export const en = {
   'activity.calcAll': 'Show calculations',
   'activity.calcExact': '(exactly {fraction})',
   'activity.calcError': 'cannot be calculated',
+  'activity.calcUncertain': '(±{error} from rounding errors)',
   'cards.noNote': 'Open a note to see its flashcards.',
   'cards.empty.title': 'No study sets yet',
   'cards.empty.text': 'Ask the agent to make flashcards from this note. It groups them into study sets by topic, stored with the note (outside the file).',
