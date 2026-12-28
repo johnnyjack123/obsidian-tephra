@@ -667,17 +667,37 @@ function trustedDigits(value: Value, limit = APPROX_DIGITS): number {
   return Number.isNaN(digits) ? 0 : Math.max(0, Math.min(limit, digits));
 }
 
-/** Relative error of a power: (1 + r)^k - 1 for a base with relative error r. */
+/**
+ * Error bound (as `log10`) of a power `result = base^k` whose base has the
+ * relative error r: |result| · ((1 + r)^|k| - 1) for a positive exponent,
+ * and |result| · ((1 - r)^-|k| - 1) for a negative one, which grows without
+ * limit as r nears 1.
+ *
+ * @throws {CalcError} If the exponent is negative and the base could be zero.
+ */
 function powerError(base: Value, k: bigint, result: Value): number {
   if (!base.approx) {
     return EXACT;
   }
-  // |k| · r, from logarithms so that neither overflows.
-  const grown = 10 ** (log10Of(abs(k)) + base.err - magnitude(base));
+  return magnitude(result) + relativePowerError(10 ** (base.err - magnitude(base)), log10Of(abs(k)), k < ZERO);
+}
+
+/**
+ * `log10` of the relative error of x^y when x has the relative error `r`:
+ * (1 + r)^|y| - 1 ≤ exp(|y|·r) - 1, and (1 - r)^-|y| - 1 ≤ exp(|y|·r / (1 - r)) - 1.
+ *
+ * @param logY - `log10(|y|)`, so that a huge exponent does not overflow.
+ * @throws {CalcError} If `negative` and the base could be zero.
+ */
+function relativePowerError(r: number, logY: number, negative: boolean): number {
+  if (negative && !(r < 1)) {
+    throw new CalcError('the base is so rounded (≈) that it could be zero');
+  }
+  const grown = 10 ** (logY + Math.log10(negative ? r / (1 - r) : r));
   if (grown > 300) {
     return Infinity;
   }
-  return magnitude(result) + Math.log10(Math.expm1(grown) || grown);
+  return Math.log10(Math.expm1(grown) || grown);
 }
 
 function power(base: Value, exponent: Value): Value {
@@ -719,9 +739,16 @@ function power(base: Value, exponent: Value): Value {
   }
   const x = toDouble(base);
   const y = toDouble(exponent);
+  const relative = 10 ** (x.err - Math.log10(Math.abs(x.x)));
+  if (!(relative < 1) && y.x > 0) {
+    // The base could be zero: the result lies between 0 and (|x| + error)^y.
+    const top = y.x * plusLog(Math.log10(Math.abs(x.x)), x.err);
+    return integer(ZERO, plusLog(top, top + LOG_EPSILON));
+  }
   const result = Math.pow(x.x, y.x);
-  // |∂/∂x| = |y·r/x|, |∂/∂y| = |r·ln x|
-  const err = plusLog(timesLog(x.err, Math.abs((y.x * result) / x.x)), timesLog(y.err, Math.abs(result * Math.log(x.x))));
+  // The base's share is exact for any size of its error; the exponent's is |r·ln x| times its error.
+  const fromBase = Math.log10(Math.abs(result)) + relativePowerError(relative, Math.log10(Math.abs(y.x)), y.x < 0);
+  const err = plusLog(fromBase, timesLog(y.err, Math.abs(result * Math.log(x.x))));
   return fromNumber(result, plusLog(err, Math.log10(Math.abs(result)) + LOG_EPSILON));
 }
 
@@ -863,27 +890,45 @@ function asDecimal(value: Value): Value {
   return roundSignificant(value, count, plusLog(value.err, snapped));
 }
 
-function roundTo(value: Value, places: number, mode: 'round' | 'floor' | 'ceil' | 'trunc'): Value {
-  const source = asDecimal(value);
-  const scale = places >= 0 ? make(pow10(places), ONE, EXACT) : make(ONE, pow10(-places), EXACT);
-  const scaled = multiply({ ...source, approx: false, err: EXACT }, scale);
-  let whole: bigint;
+type RoundingMode = 'round' | 'floor' | 'ceil' | 'trunc';
+
+/** The whole number an exact value rounds to. */
+function wholeOf(value: Value, mode: RoundingMode): bigint {
   switch (mode) {
     case 'round':
-      whole = roundHalfAway(scaled.n, scaled.d);
-      break;
+      return roundHalfAway(value.n, value.d);
     case 'floor':
-      whole = floorDiv(scaled.n, scaled.d);
-      break;
+      return floorDiv(value.n, value.d);
     case 'ceil':
-      whole = -floorDiv(-scaled.n, scaled.d);
-      break;
+      return -floorDiv(-value.n, value.d);
     case 'trunc':
-      whole = scaled.n / scaled.d;
-      break;
+      return value.n / value.d;
   }
+}
+
+/**
+ * `value` rounded to `places` decimal places. Of an approximate value, the
+ * true value may round to another step: then the result's error spans every
+ * step the true value could round to.
+ */
+function roundTo(value: Value, places: number, mode: RoundingMode): Value {
+  const source = asDecimal(value);
+  const scale = places >= 0 ? make(pow10(places), ONE, EXACT) : make(ONE, pow10(-places), EXACT);
+  const exact = (v: Value): Value => ({ ...v, approx: false, err: EXACT });
+  const whole = wholeOf(multiply(exact(source), scale), mode);
   const rounded = divide(integer(whole), scale);
-  return { ...rounded, approx: source.approx, err: source.err };
+  if (!source.approx) {
+    return rounded;
+  }
+  if (!Number.isFinite(source.err)) {
+    return { ...rounded, approx: true, err: source.err };
+  }
+  // Slightly widened, so that converting the bound to a double cannot make it smaller.
+  const reach = exactDouble(10 ** source.err * (1 + 1e-9) || Number.MIN_VALUE);
+  const lowest = wholeOf(multiply(exact(add(source, negate(reach))), scale), mode);
+  const highest = wholeOf(multiply(exact(add(source, reach)), scale), mode);
+  const span = lowest === highest ? EXACT : magnitude(divide(integer(highest - lowest), scale));
+  return { ...rounded, approx: true, err: Math.max(source.err, span) };
 }
 
 /**
@@ -1053,8 +1098,8 @@ const FUNCTIONS: ReadonlyMap<string, CalcFunction> = new Map<string, CalcFunctio
         if (b.n === ZERO) {
           throw new CalcError('division by zero');
         }
-        const quotient = divide(a, b);
-        return add(a, negate(multiply(b, integer(floorDiv(quotient.n, quotient.d)))));
+        // A rounded quotient may lie on either side of a whole number; floor carries that into the error.
+        return add(a, negate(multiply(b, roundTo(divide(a, b), 0, 'floor'))));
       },
     },
   ],
@@ -1182,7 +1227,10 @@ function present(value: Value): Pick<CalcLine, 'result' | 'approximate' | 'fract
   const digits = significantDigits(value, value.approx ? Math.max(1, trusted) : EXACT_DIGITS);
   const result = digits ? notation(digits.negative, digits.digits, digits.exponent) : '0';
   if (value.approx && trusted < 1) {
-    return { result, approximate: true, uncertainty: formatError(value.err) };
+    // Shown with one digit, which differs from the value by up to half a step of that digit on top of the error.
+    const shown = roundSignificant(value, 1, EXACT);
+    const shownErr = plusLog(value.err, magnitude({ n: shown.n * value.d - value.n * shown.d, d: shown.d * value.d }));
+    return { result, approximate: true, uncertainty: formatError(shownErr) };
   }
   const small = value.n.toString().length + value.d.toString().length <= MAX_FRACTION_DIGITS;
   return { result, approximate: true, ...(!value.approx && small ? { fraction: `${value.n}/${value.d}` } : {}) };

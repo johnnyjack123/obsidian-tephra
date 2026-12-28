@@ -239,3 +239,26 @@ test('an over-long expression is not echoed back in full', () => {
   assert.ok(line.expression.length <= 61);
   assert.match(line.error ?? '', /longer than/);
 });
+
+test('rounding, mod and negative powers keep the error bound honest', () => {
+  const z = '(pi - 3.14159) * 1e15 - 3.2379626433';
+  const y = '(pi - 3.14159) * 1e15 + 1.761037356616720';
+  for (const [expression, truth] of [
+    [`mod(${z}, 10)`, 0.0005],
+    [`mod(${z}, 10) - 9`, -8.9995],
+    [`round(${y}, -1) - 2653589800`, -10],
+    [`floor(${y}) - 2653589794`, 0],
+  ] as Array<[string, number]>) {
+    const line = calculate([expression])[0];
+    assert.ok(!line.error, `${expression}: ${line.error}`);
+    const shown = Number(line.result);
+    const bound = line.uncertainty ? Number(line.uncertainty) : 0;
+    assert.ok(Math.abs(shown - truth) <= Math.max(bound, Math.abs(truth) * 1e-11), `${expression} shows ${describeResult(line)}, true ${truth}`);
+  }
+  assert.match(calc('sin(pi)^-1'), /could be zero/);
+  assert.match(calc('sin(pi)^-0.5'), /could be zero/);
+  assert.match(calc('sin(pi)^0.5'), /^≈ 0 \(±1\.\de-8/);
+  assert.equal(calc('round(2.5)'), '= 3');
+  assert.equal(calc('mod(7, 3)'), '= 1');
+  assert.equal(calc('sqrt(2)^-2'), '≈ 0.5');
+});
