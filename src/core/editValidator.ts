@@ -355,9 +355,13 @@ function structureRisks(before: string, after: string, guard: GuardSettings): Ri
 /**
  * HTML tags with their attributes. As in a browser, a quote starts a quoted
  * value only right after `=`, where a `>` inside it does not end the tag;
- * elsewhere a quote is part of the text (`title=it's`).
+ * elsewhere a quote is part of the text (`title=it's`). Outside quotes a
+ * blank line ends the tag, as Markdown ends a paragraph there: a stray `<`
+ * does not take the rest of the note with it and make every later edit look
+ * like new HTML. Inside quotes it does not, because raw HTML blocks such as
+ * `<pre>` pass the text to the browser unchanged. A tag left open still counts.
  */
-const HTML_TAG = /<[A-Za-z!/?](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*>?/g;
+const HTML_TAG = /<[A-Za-z!/?](?:=\s*"[^"]*"|=\s*'[^']*'|[^>\n]|\n(?![ \t]*\n))*>?/g;
 /**
  * A CSS `url(…)` whose target is not a plain web address (those are checked
  * as addresses). Obsidian's MathJax keeps it in a formula's

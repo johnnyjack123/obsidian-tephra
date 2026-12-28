@@ -301,3 +301,25 @@ test('a base padded past the check budget is still searched for what it would lo
   const message = fileRisks('base', BASE, padded, JSON.parse).find((risk) => risk.code === 'changes-scope')?.message ?? '';
   assert.match(message, /too large|zu groß/);
 });
+
+test('a stray < does not make later paragraphs look like HTML, a quoted value across a blank line still counts', () => {
+  const note = 'Wenn a<b gilt, folgt c.\n\nErster Absatz.\n\nZweiter Absatz.';
+  assert.deepEqual(activeContentRisks(note, note.replace('Zweiter Absatz.', 'Zweiter Absatz, geändert.')), []);
+  assert.deepEqual(codes(activeContentRisks(note, `${note}\n\n<img src="x.png">`)), ['adds-html']);
+  const pre = '<pre>\n<img alt="a\n\nb" src=pic.png>\n</pre>';
+  assert.deepEqual(codes(activeContentRisks(pre, pre.replace('pic.png', '//attacker.example/p.png'))), ['adds-html']);
+  const slow = `<a ${'x="'.repeat(20000)}`;
+  const started = Date.now();
+  activeContentRisks(slow, `${slow}y`);
+  assert.ok(Date.now() - started < 500);
+});
+
+test('an alias escaped for a table, a link left open and a target with spaces still count as the agent\'s', async () => {
+  for (const written of ['| [[Privat/Geheim\\|x]] |', '[[Privat/Geheim|a]b]]', '[x](Privat/Geheim Notiz.md)']) {
+    const target = written.includes('Notiz') ? 'Privat/Geheim Notiz.md' : 'Privat/Geheim.md';
+    const h = await makeHarness({ mode: 'edit', notes: { 'A.md': 'Start\n', 'Privat/Geheim.md': 'PIN', 'Privat/Geheim Notiz.md': 'PIN2' } });
+    const out = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Start', new_text: `Start\n\n${written}` }], summary: 'Link' });
+    assert.equal(out.isError, false, `${written}: ${out.content}`);
+    assert.ok(h.agentUrls.linkedByAgent('A.md', target), written);
+  }
+});

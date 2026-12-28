@@ -130,13 +130,22 @@ export function linkTargets(text: string): string[] {
  * @returns Link targets as written, without alias or angle brackets.
  */
 export function linkDestinations(text: string, scope: 'prose' | 'everywhere' = 'prose'): string[] {
-  const prose = scope === 'prose' ? proseOnly(text) : text;
+  const everywhere = scope === 'everywhere';
+  const prose = everywhere ? text : proseOnly(text);
   const found: string[] = [];
-  for (const match of prose.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
-    found.push(match[1].split('|')[0].trim());
+  // Everywhere, any `[[` starts a target, up to its alias, also without a closing `]]`.
+  for (const match of prose.matchAll(everywhere ? /\[\[([^\]|\n]+)/g : /\[\[([^\]\n]+)\]\]/g)) {
+    // `\|` separates the alias inside a table.
+    found.push(match[1].split('|')[0].replace(/\\$/, '').trim());
   }
   for (const match of prose.matchAll(/\]\(\s*(<[^>\n]*>|[^)\s]+)/g)) {
     found.push(match[1].replace(/^<|>$/g, '').trim());
+  }
+  if (everywhere) {
+    // A target with spaces, as some apps accept it, up to the closing parenthesis or a title.
+    for (const match of prose.matchAll(/\]\(\s*([^)<\n"']+?)\s*(?:["'][^)\n]*)?\)/g)) {
+      found.push(match[1].trim());
+    }
   }
   return found.filter((target) => target !== '');
 }
@@ -259,7 +268,8 @@ export function parseErrorReason(error: unknown): string {
  * @returns The key, or an empty string for a web address or an empty target.
  */
 export function linkKey(link: string): string {
-  let target = link.split('|')[0].split('#')[0].split('^')[0].trim();
+  // A trailing backslash is the escape of `\|`, which separates an alias inside a table.
+  let target = link.split('|')[0].split('#')[0].split('^')[0].trim().replace(/\\$/, '').trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
     return '';
   }

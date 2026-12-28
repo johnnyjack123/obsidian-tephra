@@ -192,7 +192,8 @@ function remember(map: Map<string, number>, keys: string[]): void {
 
 /** The target of a link without heading, block or alias part, with URL escapes decoded. */
 function linkpathOf(target: string): string {
-  const path = target.split(/[#|^]/)[0].trim();
+  // A trailing backslash is the escape of `\|`, which separates an alias inside a table.
+  const path = target.split(/[#|^]/)[0].trim().replace(/\\$/, '').trim();
   try {
     return decodeURIComponent(path);
   } catch {
