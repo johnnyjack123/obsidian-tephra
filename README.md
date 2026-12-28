@@ -31,10 +31,12 @@ Most AI plugins can read your whole vault. Tephra starts from the other end: the
 - **Comments, pings and a cursor.** Comments are anchored to the text without being written into the file. The agent's own cursor shows where it is reading or working.
 - **Ask about a passage.** Select text and press *Ask* to attach it to your next message.
 - **Long notes.** The agent first gets the outline of a long note and then reads only the sections it needs. It can also search a shared note, like Ctrl+F.
+- **Canvases and bases.** The agent reads and edits `.canvas` files (JSON Canvas) and `.base` files (YAML) as text, and sees which notes a base shows: its views with their columns and up to 50 entries each (so sharing a base shares the file names and visible columns it lists, not the notes' content). An edit that would leave the file invalid is refused before anything is written. Changes appear in the chat line by line, with *Undo* or *Accept*; edits to a base are always suggestions, because a base decides which notes the agent sees. Notes on canvas cards or in a base can be requested like linked notes. Comments, pings and the cursor stay in Markdown notes.
 
 **Sharing**
 
-- Share notes and whole folders by dragging them from the file explorer. You see what the agent can access and can revoke it at any time; revoking also removes the note's text from the chat history.
+- Share notes and whole folders by dragging them from the file explorer. You see what the agent can access and can revoke it at any time; revoking also removes the note's text from the chat history. A shared folder covers its Markdown notes; canvases and bases are shared one by one.
+- **Shared with every chat.** Notes, canvases and bases listed in the settings, such as a base with your open tasks, are shared with every chat without asking and sent along whenever they changed. Each chat lists them under *Access*, where you can remove one for that chat.
 - The settings list every note that is connected to the agent.
 
 **Flashcards**
