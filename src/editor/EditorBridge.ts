@@ -29,6 +29,8 @@ const FLASH_MS = 1600;
 export class EditorBridge {
   private readonly views = new Map<EditorView, ViewEntry>();
   private readonly events = new Events();
+  /** The jump to a note in progress; the next one waits for it. */
+  private revealing: Promise<void> = Promise.resolve();
   private tickHandle: number | null = null;
 
   /**
@@ -337,15 +339,26 @@ export class EditorBridge {
     }
   }
 
-  /** A tab in the main area that shows the note in any view, such as another plugin's board. */
-  private tabShowing(path: string): WorkspaceLeaf | null {
-    let found: WorkspaceLeaf | null = null;
-    this.app.workspace.iterateRootLeaves((leaf) => {
-      if (!found && leaf.view instanceof FileView && leaf.view.file?.path === path) {
-        found = leaf;
+  /**
+   * The tab that shows the note, also a background tab restored after a
+   * restart or one in another window: an editor first, otherwise another
+   * view of it, such as a Kanban board. Panes that follow the open note, like
+   * the outline, are not meant for navigation and never count.
+   */
+  private async leafShowing(path: string): Promise<WorkspaceLeaf | null> {
+    const candidates: WorkspaceLeaf[] = [];
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      // A block body on purpose: a truthy result would stop the iteration.
+      if (leaf.getViewState().state?.file === path) {
+        candidates.push(leaf);
       }
     });
-    return found;
+    for (const leaf of candidates) {
+      // A background tab has no view yet that could tell what it shows.
+      await leaf.loadIfDeferred();
+    }
+    const shows = (leaf: WorkspaceLeaf): boolean => leaf.view instanceof FileView && leaf.view.navigation && leaf.view.file?.path === path;
+    return candidates.find((leaf) => shows(leaf) && leaf.view instanceof MarkdownView) ?? candidates.find(shows) ?? null;
   }
 
   /**
@@ -356,16 +369,28 @@ export class EditorBridge {
    * it afterwards. The other plugin's menu switches back.
    */
   private async showInEditor(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
+    const previous = leaf.getViewState();
+    const view = new MarkdownView(leaf);
     try {
-      const view = new MarkdownView(leaf);
       await leaf.open(view);
       await view.setState({ file: file.path, mode: 'source' }, { history: false });
-      this.app.workspace.requestSaveLayout();
-      new Notice(t('notice.shownInEditor', { title: file.basename }));
     } catch (error) {
       console.warn('[tephra] The note could not be shown in the editor', error);
-      new Notice(t('notice.otherView', { title: file.basename }));
     }
+    if (leaf.view === view && view.file?.path === file.path) {
+      // What Obsidian does after its own view changes: other views and the saved layout catch up.
+      this.app.workspace.trigger('layout-change');
+      this.app.workspace.requestSaveLayout();
+      new Notice(t('notice.shownInEditor', { title: file.basename }));
+      return;
+    }
+    // Obsidian catches a failed load itself and leaves an empty editor: the other plugin's view comes back instead.
+    try {
+      await leaf.setViewState(previous);
+    } catch (error) {
+      console.warn('[tephra] The previous view could not be restored', error);
+    }
+    new Notice(t('notice.otherView', { title: file.basename }));
   }
 
   private options(): { showChanges: boolean; commentsExpanded: boolean; agentName: string } {
@@ -380,17 +405,24 @@ export class EditorBridge {
    *
    * @param target - Where to go.
    */
-  async reveal(target: ChatTarget): Promise<void> {
+  reveal(target: ChatTarget): Promise<void> {
+    // One at a time: a second click while a note moves into the editor would find it half done.
+    const run = this.revealing.then(() => this.revealNow(target));
+    this.revealing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async revealNow(target: ChatTarget): Promise<void> {
     const file = this.notes.getFile(target.path);
     if (!file) {
       new Notice(t('notice.noteMissing'));
       return;
     }
     this.events.trigger('navigate', target.path);
-    let leaf: WorkspaceLeaf | null =
-      this.app.workspace.getLeavesOfType('markdown').find((l) => l.view instanceof MarkdownView && l.view.file?.path === target.path) ?? this.tabShowing(target.path);
+    let leaf = await this.leafShowing(target.path);
     if (!leaf) {
-      leaf = this.app.workspace.getMostRecentLeaf() ?? this.app.workspace.getLeaf(true);
+      // The current tab, unless it is pinned or a pane that follows the open note: then a new one.
+      leaf = this.app.workspace.getLeaf(false);
       await leaf.openFile(file);
     }
     await this.app.workspace.revealLeaf(leaf);
@@ -420,11 +452,15 @@ export class EditorBridge {
       this.attach(cm, target.path);
     }
     this.refreshNow(cm, false);
+    const layerState = cm.state.field(annotationLayerField, false);
+    if (!layerState) {
+      return;
+    }
 
     const doc = cm.state.doc.toString();
     let range: { from: number; to: number } | null = null;
     if (target.annotationId) {
-      const item = cm.state.field(annotationLayerField).items.find((i) => i.id === target.annotationId);
+      const item = layerState.items.find((i) => i.id === target.annotationId);
       if (item) {
         range = { from: item.from, to: item.to };
       } else {
@@ -441,7 +477,6 @@ export class EditorBridge {
       return;
     }
     const effects = [EditorView.scrollIntoView(range.from, { y: 'center' }), flashEffect.of({ from: range.from, to: Math.max(range.to, range.from) })];
-    const layerState = cm.state.field(annotationLayerField);
     const item = target.annotationId ? layerState.items.find((candidate) => candidate.id === target.annotationId) : undefined;
     // In the margin column only a comment's card opens further; without it every card opens below its line.
     if (item && hasCard(item, layerState.options) && !isExpanded(layerState, item) && (item.kind === 'comment' || layerState.layout === 'inline')) {

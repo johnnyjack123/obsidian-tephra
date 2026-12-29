@@ -220,7 +220,7 @@ export const de: Messages = {
   'notice.noSession': 'Diese Notiz hat noch keinen Chat.',
   'notice.reattachHint': 'Öffne „{title}“ und markiere die Stelle, an die {label} gehört.',
   'notice.noteMissing': 'Die Notiz existiert nicht mehr.',
-  'notice.shownInEditor': '„{title}“ ist jetzt im Editor offen, weil die Ansicht des anderen Plugins keine Anmerkungen zeigt. Über das Menü dieses Plugins kommst du zurück.',
+  'notice.shownInEditor': '„{title}“ ist jetzt im Editor offen, weil die Ansicht des anderen Plugins keine Anmerkungen zeigt. Der Lesemodus, ein Neustart oder das Menü dieses Plugins bringen dessen Ansicht zurück.',
   'notice.otherView': '„{title}“ wird von einem anderen Plugin angezeigt. Anmerkungen siehst du nur im Editor: Wechsle über das Menü dieses Plugins zur Markdown-Ansicht.',
   'notice.annotationOrphaned': 'Die Stelle von {label} wurde in der Notiz nicht mehr gefunden.',
   'notice.suggestionOutdated': 'Vorschlag {label} kann nicht angewendet werden: Der Text wurde inzwischen verändert.',

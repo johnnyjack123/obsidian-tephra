@@ -223,6 +223,10 @@ export class ChatView extends ItemView {
           this.renderSessionParts();
         } else if (this.notePath && session.originPath !== this.notePath) {
           this.renderAccessNotes();
+          // Its name, or what it left in this note, may have changed.
+          if (session.annotations.some((annotation) => annotation.path === this.notePath)) {
+            this.renderAnnotationParts();
+          }
         }
         this.scheduleOverview();
       }),
@@ -235,6 +239,8 @@ export class ChatView extends ItemView {
         } else {
           this.renderHeader();
           this.renderAccessNotes();
+          // A deleted chat takes what it left in this note along.
+          this.renderAnnotationParts();
         }
         this.scheduleOverview();
       }),
@@ -651,16 +657,19 @@ export class ChatView extends ItemView {
   }
 
   /**
-   * What other chats left on this chat's note and still needs a decision.
-   * Listed here too: another plugin's view of the note, such as a Kanban
-   * board, shows none of it.
+   * What the chats of other notes left on this chat's note and still needs a
+   * decision, oldest first. Listed here too: another plugin's view of the
+   * note, such as a Kanban board, shows none of it.
    */
   private fromOtherChats(): OwnedAnnotation[] {
     const path = this.notePath;
     if (!path) {
       return [];
     }
-    return this.services.annotations.forPath(path).filter((owned) => owned.session.id !== this.sessionId && this.needsAttention(owned.annotation));
+    return this.services.annotations
+      .forPath(path)
+      .filter((owned) => owned.session.originPath !== path && this.needsAttention(owned.annotation))
+      .sort((a, b) => a.annotation.createdAt - b.annotation.createdAt);
   }
 
   private showPanel(): void {
@@ -2234,8 +2243,8 @@ export class ChatView extends ItemView {
       { title: t('annotations.group.suggestions'), items: mine(pending.filter((a) => !a.orphaned)), open: true },
       { title: t('annotations.group.changes'), items: mine(openChanges.filter((a) => !a.orphaned)), open: true },
       { title: t('annotations.group.comments'), items: mine(own.filter((a) => a.kind === 'comment' && a.status === 'open' && !a.orphaned)), open: true },
-      { title: t('annotations.group.pings'), items: mine(own.filter((a) => a.kind === 'ping').slice(-10).reverse()), open: false },
       { title: t('annotations.group.otherChats'), items: others, open: true },
+      { title: t('annotations.group.pings'), items: mine(own.filter((a) => a.kind === 'ping').slice(-10).reverse()), open: false },
       {
         title: t('annotations.group.done'),
         items: mine(
