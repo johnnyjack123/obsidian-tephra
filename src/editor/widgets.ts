@@ -659,3 +659,76 @@ export class PreviewBlockWidget extends ItemWidget {
     renderedPreviews.delete(dom);
   }
 }
+
+/** What a drawn block of new lines shows, so pointing at it only switches its highlight. */
+const drawnBlocks = new WeakMap<HTMLElement, string>();
+
+/**
+ * Lines a suggestion adds, drawn between the lines they go between and
+ * rendered like the note. Added at the end of a formula, table or callout as
+ * text, they would be hidden behind Obsidian's rendering of it.
+ */
+export class SuggestionBlockWidget extends ItemWidget {
+  /**
+   * @param item - The suggestion.
+   * @param agentName - Name of the agent.
+   * @param active - Whether its card is pointed at or holds the cursor.
+   * @param sourcePath - Note that links resolve against.
+   * @param markdown - The added lines.
+   * @param actions - Provides the Markdown renderer.
+   */
+  constructor(
+    item: RenderItem,
+    agentName: string,
+    private readonly active: boolean,
+    private readonly sourcePath: string,
+    /** The added lines. */
+    readonly markdown: string,
+    private readonly actions: EditorActions,
+  ) {
+    super(item, agentName);
+  }
+
+  protected extraEq(other: ItemWidget): boolean {
+    return other instanceof SuggestionBlockWidget && other.active === this.active && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
+  }
+
+  ignoreEvent(event: Event): boolean {
+    // Pointing at the lines highlights their card.
+    return event.type !== 'mouseover';
+  }
+
+  private content(): string {
+    return [this.item.id, this.item.outdated, addsActiveContent(this.item), this.sourcePath, this.markdown].join('\n');
+  }
+
+  toDOM(): HTMLElement {
+    const cls = `tephra-preview-block tephra-suggestion-block${this.item.outdated ? ' is-outdated' : ''}${this.active ? ' is-active' : ''}`;
+    const el = createDiv({ cls, attr: { 'data-tephra-id': this.item.id, 'aria-label': t('widget.addedLines', { label: this.item.label }) } });
+    drawnBlocks.set(el, this.content());
+    if (addsActiveContent(this.item)) {
+      // As on its card: text that acts on its own once accepted is shown exactly as written.
+      el.createDiv({ cls: 'tephra-preview-block__raw', text: this.markdown });
+      return el;
+    }
+    const content = el.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' });
+    renderedPreviews.set(el, this.actions.renderMarkdown(this.markdown, content, this.sourcePath));
+    // Links in the lines are not followed, also not with the middle button: the text is not in the note yet.
+    stopLinks(el);
+    return el;
+  }
+
+  updateDOM(dom: HTMLElement): boolean {
+    // Only the highlight changed: rendering the lines again would make them flicker.
+    if (drawnBlocks.get(dom) !== this.content()) {
+      return false;
+    }
+    dom.toggleClass('is-active', this.active);
+    return true;
+  }
+
+  destroy(dom: HTMLElement): void {
+    renderedPreviews.get(dom)?.unload();
+    renderedPreviews.delete(dom);
+  }
+}

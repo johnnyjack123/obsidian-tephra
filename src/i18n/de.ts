@@ -300,6 +300,7 @@ export const de: Messages = {
   'widget.accept': 'Annehmen',
   'widget.reject': 'Ablehnen',
   'widget.suggestion': 'Vorschlag {label}',
+  'widget.addedLines': 'Neue Zeilen aus Vorschlag {label}',
   'widget.preview': 'Vorschau',
   'widget.previewEnd': 'Vorschau beenden',
   'widget.previewOf': 'Vorschau von Vorschlag {label}',

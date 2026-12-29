@@ -1,9 +1,9 @@
 import { Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
 import { t } from '../i18n';
-import { NoteBlocks, previewMarkdown, type Replacement } from './previewRegion';
+import { NoteBlocks, previewMarkdown, type PreviewRegion, type Replacement } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
-import { CardWidget, ChangeRemovalWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionTextWidget, type EditorActions } from './widgets';
+import { CardWidget, ChangeRemovalWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from './widgets';
 import { wordChanges } from '../core/wordDiff';
 
 function mark(cls: string, item: RenderItem, active: boolean): Decoration {
@@ -44,6 +44,24 @@ function changeParts(state: EditorState, item: RenderItem, from: number, to: num
     return [{ from, to, text: current }];
   }
   return changes.map((change) => ({ from: from + change.newFrom, to: from + change.newTo, text: current.slice(change.newFrom, change.newTo) }));
+}
+
+type BlockRegion = Extract<PreviewRegion, { kind: 'block' }>;
+
+/**
+ * Where the lines go that a part of a suggestion only adds, between the
+ * lines of the note, as in its preview.
+ *
+ * @returns The places, or `null` when the part changes text in a line or
+ *   adds lines inside a table, quote or fenced block, where they are shown in
+ *   the line instead.
+ */
+function addedLines(blocks: NoteBlocks, part: ChangedPart): BlockRegion[] | null {
+  if (part.to > part.from) {
+    return null;
+  }
+  const regions = blocks.previewRegions(part.from, part.to, part.text);
+  return regions.every((region): region is BlockRegion => region.kind === 'block' && region.from === region.to) ? regions : null;
 }
 
 interface BlockPreview {
@@ -199,8 +217,21 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
             if (part.to > part.from) {
               ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(part.from, part.to));
             }
-            if (part.text.length > 0) {
+            if (part.text.length === 0) {
+              continue;
+            }
+            const lines = addedLines(blocks, part);
+            if (!lines) {
               ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions, part.text), side: 1 }).range(part.to));
+              continue;
+            }
+            // New lines as a block between the lines: after a formula, table or callout, text at its end would be hidden.
+            for (const region of lines) {
+              const markdown = previewMarkdown(state.doc, region.from, region.to, [region.replacement]);
+              const widget = new SuggestionBlockWidget(item, options.agentName, isActive, layerState.path ?? '', markdown, actions);
+              ranges.push(Decoration.widget({ widget, block: true, side: region.above ? -2 : 1 }).range(region.from));
+              // Its card goes below the lines, as below a preview.
+              previews.push({ from: region.from, to: region.to, above: region.above, items: [item], replacements: [region.replacement] });
             }
           }
         }

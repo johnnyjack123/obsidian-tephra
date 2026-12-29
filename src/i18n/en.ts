@@ -301,6 +301,7 @@ export const en = {
   'widget.accept': 'Accept',
   'widget.reject': 'Reject',
   'widget.suggestion': 'Suggestion {label}',
+  'widget.addedLines': 'New lines from suggestion {label}',
   'widget.preview': 'Preview',
   'widget.previewEnd': 'End preview',
   'widget.previewOf': 'Preview of suggestion {label}',

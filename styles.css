@@ -553,6 +553,15 @@ body.is-mobile {
   margin-bottom: 0;
 }
 
+.tephra-suggestion-block.is-active {
+  background: var(--tephra-insert-bg-hover);
+}
+
+.tephra-suggestion-block.is-outdated {
+  opacity: var(--tephra-opacity-outdated);
+  border-left-style: dashed;
+}
+
 .tephra-preview-block--removal {
   padding: var(--tephra-space-hair) var(--tephra-space-2);
   border-left-color: var(--tephra-delete-line);

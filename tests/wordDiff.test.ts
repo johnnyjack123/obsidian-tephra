@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { EditorState } from '@codemirror/state';
 import { buildDecorations } from '../src/editor/decorations';
 import { annotationLayerField, setItemsEffect, type RenderItem } from '../src/editor/state';
-import { ChangeRemovalWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
+import { ChangeRemovalWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
 import { lineChanges, wordChanges, type WordChange } from '../src/core/wordDiff';
 
 function apply(before: string, after: string, changes: WordChange[]): string {
@@ -129,12 +129,23 @@ function item(partial: Partial<RenderItem> & Pick<RenderItem, 'id' | 'kind' | 'f
   return { label: partial.id, revision: 1, text: '', secondary: '', note: '', outdated: false, revertible: false, idle: false, ...partial };
 }
 
-function drawn(doc: string, items: RenderItem[]): Array<{ from: number; to: number; cls: string; text?: string; removal?: boolean }> {
+interface Drawn {
+  from: number;
+  to: number;
+  cls: string;
+  text?: string;
+  removal?: boolean;
+  /** Added lines drawn as a block, and whether above the line at `from`. */
+  block?: string;
+  above?: boolean;
+}
+
+function drawn(doc: string, items: RenderItem[]): Drawn[] {
   const state = EditorState.create({ doc, extensions: [annotationLayerField] }).update({ effects: setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }) }).state;
-  const found: Array<{ from: number; to: number; cls: string; text?: string; removal?: boolean }> = [];
+  const found: Drawn[] = [];
   const cursor = buildDecorations(state, ACTIONS).iter();
   while (cursor.value) {
-    const spec = cursor.value.spec as { widget?: unknown; class?: string };
+    const spec = cursor.value.spec as { widget?: unknown; class?: string; side?: number };
     const widget = spec.widget;
     found.push({
       from: cursor.from,
@@ -142,6 +153,7 @@ function drawn(doc: string, items: RenderItem[]): Array<{ from: number; to: numb
       cls: spec.class ?? '',
       ...(widget instanceof SuggestionTextWidget ? { text: (widget as unknown as { text: string }).text } : {}),
       ...(widget instanceof ChangeRemovalWidget ? { removal: true } : {}),
+      ...(widget instanceof SuggestionBlockWidget ? { block: widget.markdown, above: (spec.side ?? 0) < 0 } : {}),
     });
     cursor.next();
   }
@@ -171,4 +183,28 @@ test('in the note, a change marks only the words it wrote, and a marker where it
 
   const edited = drawn(`${doc}!`, [item({ id: 'e1', kind: 'change', from: 0, to: doc.length, text: 'Die lange Gerade liegt in der Ebene.', secondary: 'anders' })]);
   assert.deepEqual(edited.filter((d) => d.cls.includes('tephra-mark--change')).map((d) => [d.from, d.to]), [[0, doc.length]], 'text edited since is marked as a whole');
+});
+
+test('in the note, lines a suggestion adds are a block between the lines, also right after a formula', () => {
+  const doc = 'Koordinatenform:\n$$x + 3y - 4z = 7$$\nFür den umgekehrten Weg siehe hier.\n\nFall:\n$$\nx + y = 1\n$$\nWeiter.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n';
+  const afterFormula = doc.indexOf('= 7$$') + 5;
+  const afterFence = doc.indexOf('$$\nWeiter') + 2;
+  const inTable = doc.indexOf('| 1 | 2 |') - 1;
+  const word = doc.indexOf(' Weg');
+  const found = drawn(doc, [
+    item({ id: 's1', kind: 'suggestion', from: afterFormula, to: afterFormula, text: '\n> **Probe:** $2+9-4=7$' }),
+    item({ id: 's2', kind: 'suggestion', from: afterFence, to: afterFence, text: '\nProbe B: $x=1$' }),
+    item({ id: 's3', kind: 'suggestion', from: word, to: word, text: ' kurzen' }),
+    item({ id: 's4', kind: 'suggestion', from: inTable, to: inTable, text: '\n| 0 | 0 |' }),
+  ]);
+  const blocks = found.filter((d) => d.block !== undefined);
+  assert.deepEqual(
+    blocks.map((d) => [d.from, d.block, d.above]),
+    [
+      [doc.indexOf('Für den'), '> **Probe:** $2+9-4=7$', true],
+      [doc.indexOf('Weiter.'), 'Probe B: $x=1$', true],
+    ],
+    'shown above the next line, not as text at the end of the formula, which Obsidian draws over',
+  );
+  assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), [' kurzen', '\n| 0 | 0 |'], 'words in a line, and rows inside a table, stay in the line');
 });
