@@ -1,4 +1,5 @@
 import type { Line, Text } from '@codemirror/state';
+import { displayMathDelimiters } from '../core/markdownSafety';
 import { lineChanges } from '../core/wordDiff';
 
 /** A suggestion's replacement, with offsets into the note. */
@@ -324,25 +325,47 @@ export class NoteBlocks {
     if (!text.includes('```') && !text.includes('~~~') && !text.includes('$$')) {
       return result;
     }
-    let open: { line: number; fence: string } | null = null;
+    const enclose = (start: number, end: number): void => {
+      const span = { start, end };
+      for (let k = start; k <= end; k++) {
+        result.set(k, span);
+      }
+    };
+    let code: { line: number; fence: string } | null = null;
+    let math: number | null = null;
     for (let n = 1; n <= this.doc.lines; n++) {
-      const line = this.doc.line(n).text.trim();
-      if (!open) {
-        const match = /^(`{3,}|~{3,}|\$\$)/.exec(line);
-        // `$$x$$` on one line is a complete formula, not an opening fence.
-        if (match && !(match[1] === '$$' && line.length > 2 && line.endsWith('$$'))) {
-          open = { line: n, fence: match[1] };
+      const raw = this.doc.line(n).text;
+      const line = raw.trim();
+      if (code) {
+        if (line.startsWith(code.fence) && /^[`~]+$/.test(line)) {
+          enclose(code.line, n);
+          code = null;
         }
-      } else if (line.startsWith(open.fence) && (open.fence === '$$' || /^[`~]+$/.test(line))) {
-        const span = { start: open.line, end: n };
-        for (let k = open.line; k <= n; k++) {
-          result.set(k, span);
+        continue;
+      }
+      if (math === null) {
+        const fence = /^(`{3,}|~{3,})/.exec(line);
+        if (fence) {
+          code = { line: n, fence: fence[1] };
+          continue;
         }
-        open = null;
+        // A formula inside a table or quote is drawn with it, as part of that block.
+        if (line.startsWith('|') || line.startsWith('>')) {
+          continue;
+        }
+      }
+      // `$$x$$` on one line is a complete formula; `$$\begin{align*}` opens one that `\end{align*}$$` closes.
+      if (displayMathDelimiters(raw) % 2 === 1) {
+        if (math === null) {
+          math = n;
+        } else {
+          enclose(math, n);
+          math = null;
+        }
       }
     }
-    if (open && open.fence !== '$$') {
-      this.unclosedFrom = open.line;
+    if (code) {
+      this.unclosedFrom = code.line;
     }
     return result;
   }

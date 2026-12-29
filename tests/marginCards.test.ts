@@ -436,6 +436,37 @@ test('preview regions: in place inside plain text, rendered for markup, lines an
   assert.equal(blocks.inTable(at('Wort')), false);
 });
 
+test('a formula closed at the end of a line ends there, so the text after it stays plain text', () => {
+  const doc = Text.of([
+    'Davor.',
+    '$$\\begin{align*}',
+    'a &= 1 \\\\',
+    'b &= 2',
+    '\\end{align*}$$',
+    'So seien zum Beispiel $x = 2$ und $y = -2$, ergibt sich:',
+    '$$\\begin{align*}',
+    'E: 2x &= 6',
+    '\\end{align*}$$',
+    'Preis `$$` im Code, $$x$$ inline und \\$$ escaped.',
+    '> $$',
+    '> q = 1',
+    '> $$',
+    'Ende.',
+  ]);
+  const blocks = new NoteBlocks(doc);
+  const at = (needle: string): number => doc.toString().indexOf(needle);
+  const word = at('-2$') + 3;
+  assert.deepEqual(blocks.previewRegions(word, word, ' gewählt'), [{ kind: 'inline', from: word, to: word }], 'between two formulas the text is plain');
+  const [first] = blocks.previewRegions(at('b &= 2'), at('b &= 2') + 6, 'b &= 3');
+  assert.deepEqual(first.kind === 'block' && [first.from, first.to], [at('$$\\begin'), at('\\end{align*}$$') + 14], 'the formula from its opening to its closing line');
+  const inline = at('inline');
+  assert.equal(blocks.previewRegions(inline, inline + 6, 'mittig')[0].kind, 'inline', 'code spans, one-line formulas and escapes open no formula');
+  const [quote] = blocks.previewRegions(at('q = 1'), at('q = 1') + 5, 'q = 2');
+  assert.deepEqual(quote.kind === 'block' && [quote.from, quote.to], [at('> $$'), at('Ende.') - 1], 'a formula in a quote is shown with the quote');
+  const end = at('Ende.');
+  assert.equal(blocks.previewRegions(end, end + 4, 'Schluss')[0].kind, 'inline', 'after a formula in a quote the text is plain');
+});
+
 test('added lines join the table, quote or code block they continue or go into', () => {
   const doc = Text.of(['Vorher', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '```', 'x = 1', '```', 'Nachher']);
   const blocks = new NoteBlocks(doc);

@@ -280,6 +280,36 @@ function sanitizeLine(line: string, math: MathState): string {
   return out;
 }
 
+/**
+ * Counts the `$$` in one line of a note that open or close display math, by
+ * the same rules as {@link splitMath}: escaped dollar signs and code spans do
+ * not count. An odd count means the line starts or ends a formula that spans
+ * several lines, wherever in the line the `$$` stands (`\end{align*}$$`).
+ *
+ * @param line - One line of a note.
+ * @returns How many `$$` delimiters the line contains.
+ */
+export function displayMathDelimiters(line: string): number {
+  let count = 0;
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '\\') {
+      i += 2;
+    } else if (ch === '`') {
+      const length = /^`+/.exec(line.slice(i))?.[0].length ?? 1;
+      const close = findCodeSpanEnd(line, i + length, length);
+      i = close === -1 ? i + length : close + length;
+    } else if (ch === '$' && line[i + 1] === '$') {
+      count++;
+      i += 2;
+    } else {
+      i++;
+    }
+  }
+  return count;
+}
+
 /** CommonMark code span: closed by a backtick run of exactly the opening length. */
 function findCodeSpanEnd(line: string, from: number, length: number): number {
   let i = from;
