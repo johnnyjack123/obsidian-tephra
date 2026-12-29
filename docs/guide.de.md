@@ -58,6 +58,8 @@ Die Oberfläche ist auf Deutsch und Englisch verfügbar und folgt der Sprache vo
   - **Wenig Platz:** Ist das Fenster zu schmal für die Spalte (etwa mit Dateiexplorer und Chat daneben) oder bist du am Handy, erscheint neben der Zeile nur ein kleines Symbol. Ein Klick darauf öffnet die Karte unter der Zeile, ohne Text zu verdecken.
   - **Kopieren:** Den Text auf den Karten kannst du markieren und mit Strg+C kopieren. Ein Rechtsklick auf eine Karte bietet „Kopieren“ für die Markierung und, je nach Karte, „Kommentar kopieren“, „Neuen Text kopieren“ oder „Vorherigen Text kopieren“ für den ganzen Text. Kopiert wird der Text so, wie er geschrieben ist, Formeln also als LaTeX.
   - In der Datei stehen weder Kommentare noch Karten.
+  - **Ansicht eines anderen Plugins:** Zeigt ein Plugin eine Notiz in seiner eigenen Ansicht, etwa Kanban als Board, gibt es dort keine Karten. Der Pfeil „In der Notiz zeigen“ im Tab „Anmerkungen“ öffnet sie dann im Markdown-Editor, mit Karten wie gewohnt. Zurück zur Ansicht des Plugins geht es über dessen Menü.
+  - **Aus anderen Chats:** Im Tab „Anmerkungen“ stehen auch offene Vorschläge, Änderungen und Kommentare, die der Chat einer anderen Notiz in dieser Notiz hinterlassen hat, mit denselben Knöpfen und dem Namen dieses Chats.
 - **Textstellen markieren und fragen:**
   - In Notizen, die zu einem Chat gehören, erscheint neben markiertem Text die Schaltfläche **„Fragen“**. Alternativ geht es per Rechtsklick oder über den Befehl, dem du ein Tastenkürzel geben kannst.
   - Die Stelle hängt dann als Chip am Eingabefeld und bleibt in der Notiz gestrichelt markiert, bis du die Nachricht sendest. Du kannst bis zu 6 Stellen anhängen.

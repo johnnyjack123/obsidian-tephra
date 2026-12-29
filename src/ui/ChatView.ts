@@ -9,6 +9,7 @@ import { newId, scopeEntryFor } from '../core/session';
 import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } from '../i18n';
+import type { OwnedAnnotation } from '../services/AnnotationService';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
@@ -600,7 +601,7 @@ export class ChatView extends ItemView {
     const counts: Record<Tab, number> = {
       chat: 0,
       scope: session?.scope.length ?? 0,
-      annotations: session ? session.annotations.filter((a) => this.needsAttention(a)).length : 0,
+      annotations: (session ? session.annotations.filter((a) => this.needsAttention(a)).length : 0) + this.fromOtherChats().length,
       cards: this.notePath ? this.services.flashcards.stats(this.notePath).sets : 0,
     };
     const entries: Array<{ tab: Tab; label: MessageKey; icon: string }> = [
@@ -647,6 +648,19 @@ export class ChatView extends ItemView {
       case 'ping':
         return false;
     }
+  }
+
+  /**
+   * What other chats left on this chat's note and still needs a decision.
+   * Listed here too: another plugin's view of the note, such as a Kanban
+   * board, shows none of it.
+   */
+  private fromOtherChats(): OwnedAnnotation[] {
+    const path = this.notePath;
+    if (!path) {
+      return [];
+    }
+    return this.services.annotations.forPath(path).filter((owned) => owned.session.id !== this.sessionId && this.needsAttention(owned.annotation));
   }
 
   private showPanel(): void {
@@ -2184,13 +2198,16 @@ export class ChatView extends ItemView {
       void this.services.saveSettings();
     });
 
-    if (!session || session.annotations.length === 0) {
+    const others = this.fromOtherChats();
+    if ((!session || session.annotations.length === 0) && others.length === 0) {
       panel.createDiv({ cls: 'tephra-list__empty', text: t('annotations.empty') });
       return;
     }
 
-    const pending = session.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending');
-    const openChanges = session.annotations.filter((a) => a.kind === 'change' && a.status === 'open');
+    const own = session?.annotations ?? [];
+    const mine = (items: Annotation[]): OwnedAnnotation[] => (session ? items.map((annotation) => ({ session, annotation })) : []);
+    const pending = own.filter((a) => a.kind === 'suggestion' && a.status === 'pending');
+    const openChanges = own.filter((a) => a.kind === 'change' && a.status === 'open');
     if (pending.length > 0 || openChanges.length > 0) {
       const bulk = panel.createDiv({ cls: 'tephra-bulk' });
       if (pending.length > 0) {
@@ -2212,18 +2229,21 @@ export class ChatView extends ItemView {
       }
     }
 
-    const groups: Array<{ title: string; items: Annotation[]; open: boolean }> = [
-      { title: t('annotations.group.orphaned'), items: session.annotations.filter((a) => a.orphaned && this.services.annotations.isActive(a)), open: true },
-      { title: t('annotations.group.suggestions'), items: pending.filter((a) => !a.orphaned), open: true },
-      { title: t('annotations.group.changes'), items: openChanges.filter((a) => !a.orphaned), open: true },
-      { title: t('annotations.group.comments'), items: session.annotations.filter((a) => a.kind === 'comment' && a.status === 'open' && !a.orphaned), open: true },
-      { title: t('annotations.group.pings'), items: session.annotations.filter((a) => a.kind === 'ping').slice(-10).reverse(), open: false },
+    const groups: Array<{ title: string; items: OwnedAnnotation[]; open: boolean }> = [
+      { title: t('annotations.group.orphaned'), items: mine(own.filter((a) => a.orphaned && this.services.annotations.isActive(a))), open: true },
+      { title: t('annotations.group.suggestions'), items: mine(pending.filter((a) => !a.orphaned)), open: true },
+      { title: t('annotations.group.changes'), items: mine(openChanges.filter((a) => !a.orphaned)), open: true },
+      { title: t('annotations.group.comments'), items: mine(own.filter((a) => a.kind === 'comment' && a.status === 'open' && !a.orphaned)), open: true },
+      { title: t('annotations.group.pings'), items: mine(own.filter((a) => a.kind === 'ping').slice(-10).reverse()), open: false },
+      { title: t('annotations.group.otherChats'), items: others, open: true },
       {
         title: t('annotations.group.done'),
-        items: session.annotations
-          .filter((a) => (a.kind === 'comment' && a.status === 'resolved') || (a.kind === 'suggestion' && a.status !== 'pending') || (a.kind === 'change' && a.status !== 'open'))
-          .slice(-30)
-          .reverse(),
+        items: mine(
+          own
+            .filter((a) => (a.kind === 'comment' && a.status === 'resolved') || (a.kind === 'suggestion' && a.status !== 'pending') || (a.kind === 'change' && a.status !== 'open'))
+            .slice(-30)
+            .reverse(),
+        ),
         open: false,
       },
     ];
@@ -2237,8 +2257,8 @@ export class ChatView extends ItemView {
       summary.createSpan({ text: group.title });
       badge(summary, String(group.items.length));
       const list = details.createDiv({ cls: 'tephra-list', attr: { role: 'list' } });
-      for (const annotation of group.items) {
-        this.renderAnnotationRow(list, session, annotation);
+      for (const owned of group.items) {
+        this.renderAnnotationRow(list, owned.session, owned.annotation);
       }
     }
   }
@@ -2252,7 +2272,9 @@ export class ChatView extends ItemView {
     const titleLine = main.createDiv({ cls: 'tephra-row__title' });
     badge(titleLine, annotation.label, 'agent');
     titleLine.createSpan({ cls: 'tephra-row__quote', text: t('common.quoted', { text: shorten(annotation.anchor.exact || annotation.anchor.prefix.slice(-30), 60) }) });
-    if (annotation.path !== session.originPath) {
+    if (session.id !== this.sessionId) {
+      main.createDiv({ cls: 'tephra-row__meta', text: t('annotations.fromChat', { chat: session.title, note: noteTitle(session.originPath) }) });
+    } else if (annotation.path !== session.originPath) {
       main.createDiv({ cls: 'tephra-row__meta', text: noteTitle(annotation.path) });
     }
     let detail = '';

@@ -1,6 +1,7 @@
 import { EditorView } from '@codemirror/view';
-import { Events, getLinkpath, MarkdownView, Notice, TFile, type App, type EventRef, type WorkspaceLeaf } from 'obsidian';
+import { Events, FileView, getLinkpath, MarkdownView, Notice, TFile, type App, type EventRef, type WorkspaceLeaf } from 'obsidian';
 import { createAnchor, resolveAnchor } from '../core/anchor';
+import { noteKindOf } from '../core/noteFiles';
 import type { AnnotationService, ReportedPosition } from '../services/AnnotationService';
 import type { CursorService } from '../services/CursorService';
 import type { NoteAccess } from '../services/NoteAccess';
@@ -336,6 +337,37 @@ export class EditorBridge {
     }
   }
 
+  /** A tab in the main area that shows the note in any view, such as another plugin's board. */
+  private tabShowing(path: string): WorkspaceLeaf | null {
+    let found: WorkspaceLeaf | null = null;
+    this.app.workspace.iterateRootLeaves((leaf) => {
+      if (!found && leaf.view instanceof FileView && leaf.view.file?.path === path) {
+        found = leaf;
+      }
+    });
+    return found;
+  }
+
+  /**
+   * Shows a Markdown note in Obsidian's editor instead of another plugin's
+   * view of it, such as a Kanban board: annotations are drawn only in the
+   * editor. Such plugins turn each request for an editor on their notes into
+   * their own view, so the editor is opened first and the note loaded into
+   * it afterwards. The other plugin's menu switches back.
+   */
+  private async showInEditor(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
+    try {
+      const view = new MarkdownView(leaf);
+      await leaf.open(view);
+      await view.setState({ file: file.path, mode: 'source' }, { history: false });
+      this.app.workspace.requestSaveLayout();
+      new Notice(t('notice.shownInEditor', { title: file.basename }));
+    } catch (error) {
+      console.warn('[tephra] The note could not be shown in the editor', error);
+      new Notice(t('notice.otherView', { title: file.basename }));
+    }
+  }
+
   private options(): { showChanges: boolean; commentsExpanded: boolean; agentName: string } {
     const settings = this.settings();
     return { showChanges: settings.showChanges, commentsExpanded: settings.commentsExpanded, agentName: settings.agentName || 'Agent' };
@@ -355,12 +387,16 @@ export class EditorBridge {
       return;
     }
     this.events.trigger('navigate', target.path);
-    let leaf: WorkspaceLeaf | null = this.app.workspace.getLeavesOfType('markdown').find((l) => l.view instanceof MarkdownView && l.view.file?.path === target.path) ?? null;
+    let leaf: WorkspaceLeaf | null =
+      this.app.workspace.getLeavesOfType('markdown').find((l) => l.view instanceof MarkdownView && l.view.file?.path === target.path) ?? this.tabShowing(target.path);
     if (!leaf) {
       leaf = this.app.workspace.getMostRecentLeaf() ?? this.app.workspace.getLeaf(true);
       await leaf.openFile(file);
     }
     await this.app.workspace.revealLeaf(leaf);
+    if (!(leaf.view instanceof MarkdownView) && noteKindOf(file.path) === 'markdown') {
+      await this.showInEditor(leaf, file);
+    }
     this.events.trigger('navigated', target.path);
     const markdownView = leaf.view instanceof MarkdownView ? leaf.view : null;
     if (!markdownView) {
