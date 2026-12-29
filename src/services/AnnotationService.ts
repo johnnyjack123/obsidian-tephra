@@ -383,7 +383,7 @@ export class AnnotationService extends Events {
    * @param path - Vault path.
    * @param doc - Note text the hunks were planned against.
    * @param hunks - Validated hunks.
-   * @param reason - The agent's summary.
+   * @param reason - The agent's summary, shown on the cards of hunks without an explanation of their own.
    * @param warnings - What the user should check before accepting (canvases and bases, whose raw text hides it).
    * @returns The new suggestions in document order.
    */
@@ -405,7 +405,7 @@ export class AnnotationService extends Events {
           kind: 'suggestion',
           oldText: hunk.oldText,
           newText: hunk.newText,
-          reason,
+          reason: hunk.explanation || reason,
           batchId,
           status: 'pending',
           outdated: false,
@@ -427,7 +427,7 @@ export class AnnotationService extends Events {
    * @param path - Vault path.
    * @param newDoc - Note text after the edit.
    * @param applied - Each hunk with the range of its new text in `newDoc`.
-   * @param reason - The agent's summary.
+   * @param reason - The agent's summary, shown on the cards of hunks without an explanation of their own.
    * @returns The new change records in document order.
    */
   addChanges(session: Session, path: string, newDoc: string, applied: Array<{ hunk: PlannedHunk; from: number; to: number }>, reason: string): ChangeAnnotation[] {
@@ -446,7 +446,7 @@ export class AnnotationService extends Events {
         kind: 'change',
         oldText: hunk.oldText,
         newText: hunk.newText,
-        reason,
+        reason: hunk.explanation || reason,
         batchId,
         status: 'open',
       }),

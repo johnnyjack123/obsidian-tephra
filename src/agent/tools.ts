@@ -224,12 +224,17 @@ export function toolSpecs(options: ToolSpecOptions): ToolSpec[] {
               properties: {
                 old_text: { type: 'string', description: 'Exact current text to replace (unique in the note), or "" to add new_text at the end of the note (or into an empty note).' },
                 new_text: { type: 'string', description: 'Replacement text. To insert, repeat old_text and add the new text before or after it.' },
+                explanation: {
+                  type: 'string',
+                  description:
+                    'What this one edit does, in a few words in the language of the conversation, e.g. "„Ebnee“ → „Ebene“" or "Fehlenden Punkt ergänzt". It is shown on the card of this edit, so describe only this edit, not the whole task.',
+                },
               },
-              required: ['old_text', 'new_text'],
+              required: ['old_text', 'new_text', 'explanation'],
               additionalProperties: false,
             },
           },
-          summary: { type: 'string', description: 'One short sentence, in the language of the conversation, describing the change for the user.' },
+          summary: { type: 'string', description: 'One short sentence, in the language of the conversation, describing all edits of this call together. It is shown in the chat.' },
           replaces: {
             type: 'array',
             items: { type: 'string' },
@@ -1387,7 +1392,9 @@ function parseEdits(raw: unknown): EditRequest[] | null {
     if (typeof oldText !== 'string' || typeof newText !== 'string') {
       return null;
     }
-    edits.push({ oldText, newText });
+    // Optional for models that leave it out: the card then shows the summary of the call.
+    const explanation = typeof record.explanation === 'string' ? shorten(record.explanation.trim(), 200) : '';
+    edits.push({ oldText, newText, ...(explanation ? { explanation } : {}) });
   }
   return edits;
 }

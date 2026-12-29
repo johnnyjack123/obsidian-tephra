@@ -11,6 +11,8 @@ export interface EditRequest {
   oldText: string;
   /** Replacement text. */
   newText: string;
+  /** What this one replacement does, shown on its card; without it the card shows the summary of the whole call. */
+  explanation?: string;
 }
 
 /** User-configurable thresholds above which an edit needs confirmation in the chat. */
@@ -46,6 +48,8 @@ export interface PlannedHunk {
   oldText: string;
   /** Replacement text. */
   newText: string;
+  /** What this one replacement does, as the model explained it. */
+  explanation?: string;
 }
 
 /** A reason why an edit needs the user's explicit confirmation. */
@@ -144,6 +148,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
   let appended = false;
   edits.forEach((edit, index) => {
     const n = index + 1;
+    const explained = edit.explanation ? { explanation: edit.explanation } : {};
     if (typeof edit.oldText !== 'string' || typeof edit.newText !== 'string') {
       errors.push(`Edit ${n}: old_text and new_text must both be strings.`);
       return;
@@ -158,9 +163,9 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
       if (edit.newText.trim().length === 0) {
         errors.push(`Edit ${n}: new_text must contain text when old_text is empty.`);
       } else if (doc.trim().length === 0) {
-        hunks.push({ from: 0, to: doc.length, oldText: doc, newText: edit.newText });
+        hunks.push({ from: 0, to: doc.length, oldText: doc, newText: edit.newText, ...explained });
       } else {
-        hunks.push({ from: doc.length, to: doc.length, oldText: '', newText: appendSeparator(doc, edit.newText) + edit.newText });
+        hunks.push({ from: doc.length, to: doc.length, oldText: '', newText: appendSeparator(doc, edit.newText) + edit.newText, ...explained });
       }
       return;
     }
@@ -174,7 +179,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
       errors.push(`Edit ${n}: new_text is identical to old_text.`);
       return;
     }
-    hunks.push({ from: match.from, to: match.to, oldText, newText: edit.newText });
+    hunks.push({ from: match.from, to: match.to, oldText, newText: edit.newText, ...explained });
   });
   if (errors.length > 0) {
     return { ok: false, errors };
@@ -233,7 +238,7 @@ export function applyHunks(doc: string, hunks: PlannedHunk[]): string {
  *
  * @param doc - The text the hunks were planned against.
  * @param hunks - Non-overlapping hunks planned against `doc`.
- * @returns One hunk with the same result, or no hunk if there were none.
+ * @returns One hunk with the same result, or no hunk if there were none. It keeps the hunks' explanation only if they all share one.
  */
 export function mergeHunks(doc: string, hunks: PlannedHunk[]): PlannedHunk[] {
   if (hunks.length === 0) {
@@ -246,7 +251,10 @@ export function mergeHunks(doc: string, hunks: PlannedHunk[]): PlannedHunk[] {
   const to = lineEnd === -1 ? doc.length : lineEnd;
   const result = applyHunks(doc, hunks);
   const end = to + (result.length - doc.length);
-  return [{ from, to, oldText: doc.slice(from, to), newText: result.slice(from, end) }];
+  // Several different explanations would each describe only a part: the summary of the call then describes the whole.
+  const explanations = new Set(hunks.map((hunk) => hunk.explanation ?? ''));
+  const [explanation] = explanations;
+  return [{ from, to, oldText: doc.slice(from, to), newText: result.slice(from, end), ...(explanations.size === 1 && explanation ? { explanation } : {}) }];
 }
 
 /** One run of lines in a line diff. */
