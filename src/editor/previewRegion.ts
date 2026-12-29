@@ -1,5 +1,5 @@
 import type { Line, Text } from '@codemirror/state';
-import { displayMathDelimiters } from '../core/markdownSafety';
+import { displayMathOpenAfter } from '../core/markdownSafety';
 import { lineChanges } from '../core/wordDiff';
 
 /** A suggestion's replacement, with offsets into the note. */
@@ -314,6 +314,19 @@ export class NoteBlocks {
     return span;
   }
 
+  /** The last line of the note's frontmatter, whose `$$` Obsidian does not render, or 0 without one. */
+  private frontmatterEnd(): number {
+    if (this.doc.lines < 2 || this.doc.line(1).text.trimEnd() !== '---') {
+      return 0;
+    }
+    for (let n = 2; n <= this.doc.lines; n++) {
+      if (this.doc.line(n).text.trimEnd() === '---') {
+        return n;
+      }
+    }
+    return 0;
+  }
+
   /** Lines inside fenced code or math blocks, fences included, by line number. */
   private fencedLines(): Map<number, LineSpan> {
     if (this.fences) {
@@ -333,7 +346,8 @@ export class NoteBlocks {
     };
     let code: { line: number; fence: string } | null = null;
     let math: number | null = null;
-    for (let n = 1; n <= this.doc.lines; n++) {
+    let n = this.frontmatterEnd() + 1;
+    while (n <= this.doc.lines) {
       const raw = this.doc.line(n).text;
       const line = raw.trim();
       if (code) {
@@ -341,27 +355,28 @@ export class NoteBlocks {
           enclose(code.line, n);
           code = null;
         }
-        continue;
-      }
-      if (math === null) {
-        const fence = /^(`{3,}|~{3,})/.exec(line);
+      } else {
+        const fence = math === null ? /^(`{3,}|~{3,})/.exec(line) : null;
         if (fence) {
           code = { line: n, fence: fence[1] };
-          continue;
-        }
-        // A formula inside a table or quote is drawn with it, as part of that block.
-        if (line.startsWith('|') || line.startsWith('>')) {
-          continue;
+        } else if (math !== null || !(line.startsWith('|') || line.startsWith('>'))) {
+          // A formula inside a table or quote is drawn with it, as part of that block, so only other lines count.
+          // `$$x$$` on one line is a complete formula; `$$\begin{align*}` opens one that `\end{align*}$$` closes.
+          const open = math !== null;
+          const openAfter = raw.includes('$$') ? displayMathOpenAfter(raw, open) : open;
+          if (!open && openAfter) {
+            math = n;
+          } else if (math !== null && !openAfter) {
+            enclose(math, n);
+            math = null;
+          }
         }
       }
-      // `$$x$$` on one line is a complete formula; `$$\begin{align*}` opens one that `\end{align*}$$` closes.
-      if (displayMathDelimiters(raw) % 2 === 1) {
-        if (math === null) {
-          math = n;
-        } else {
-          enclose(math, n);
-          math = null;
-        }
+      n++;
+      if (n > this.doc.lines && math !== null) {
+        // Obsidian shows a `$$` that nothing closes as text: what follows it is read again without it.
+        n = math + 1;
+        math = null;
       }
     }
     if (code) {

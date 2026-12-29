@@ -281,18 +281,29 @@ function sanitizeLine(line: string, math: MathState): string {
 }
 
 /**
- * Counts the `$$` in one line of a note that open or close display math, by
- * the same rules as {@link splitMath}: escaped dollar signs and code spans do
- * not count. An odd count means the line starts or ends a formula that spans
- * several lines, wherever in the line the `$$` stands (`\end{align*}$$`).
+ * Follows display math (`$$…$$`) through one line of a note, the way Obsidian
+ * pairs it in live preview and as {@link splitMath} does: outside a formula,
+ * escaped dollar signs, code spans and inline math (`$a$$b$` is two inline
+ * formulas) open nothing; inside one, the next `$$` closes it wherever it
+ * stands (`\end{align*}$$`), even after a backtick. `$$$` opens a formula,
+ * as in Obsidian.
  *
  * @param line - One line of a note.
- * @returns How many `$$` delimiters the line contains.
+ * @param open - Whether a formula is open where the line starts.
+ * @returns Whether a formula is open where the line ends.
  */
-export function displayMathDelimiters(line: string): number {
-  let count = 0;
+export function displayMathOpenAfter(line: string, open: boolean): boolean {
   let i = 0;
   while (i < line.length) {
+    if (open) {
+      const close = line.indexOf('$$', i);
+      if (close === -1) {
+        return true;
+      }
+      open = false;
+      i = close + 2;
+      continue;
+    }
     const ch = line[i];
     if (ch === '\\') {
       i += 2;
@@ -301,13 +312,16 @@ export function displayMathDelimiters(line: string): number {
       const close = findCodeSpanEnd(line, i + length, length);
       i = close === -1 ? i + length : close + length;
     } else if (ch === '$' && line[i + 1] === '$') {
-      count++;
+      open = true;
       i += 2;
+    } else if (ch === '$') {
+      const close = findInlineMathEnd(line, i + 1);
+      i = close === -1 ? i + 1 : close + 1;
     } else {
       i++;
     }
   }
-  return count;
+  return open;
 }
 
 /** CommonMark code span: closed by a backtick run of exactly the opening length. */

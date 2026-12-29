@@ -467,6 +467,52 @@ test('a formula closed at the end of a line ends there, so the text after it sta
   assert.equal(blocks.previewRegions(end, end + 4, 'Schluss')[0].kind, 'inline', 'after a formula in a quote the text is plain');
 });
 
+test('formulas are paired the way Obsidian pairs them in live preview', () => {
+  const doc = Text.of([
+    '---',
+    'price: $$',
+    '---',
+    'Text $a$$b$ Ende.',
+    '',
+    '$$',
+    'e = 5',
+    '',
+    'f = 6',
+    '$$',
+    'Zeile C',
+    '$$',
+    'g = 7 `',
+    '$$` D',
+    'Offen $$ hier',
+    '',
+    '| a | b |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '',
+    '```',
+    'code',
+    '```',
+    'Schluss.',
+  ]);
+  const blocks = new NoteBlocks(doc);
+  const at = (needle: string): number => doc.toString().indexOf(needle);
+  const lines = (needle: string, length: number, text: string): [number, number] | string => {
+    const [region] = blocks.previewRegions(at(needle), at(needle) + length, text);
+    return region.kind === 'block' ? [doc.lineAt(region.from).number, doc.lineAt(region.to).number] : region.kind;
+  };
+  assert.equal(lines('Ende', 4, 'Schluss'), 'inline', 'frontmatter and inline formulas open no formula');
+  assert.deepEqual(lines('e = 5', 5, 'e = 6'), [6, 10], 'a blank line does not end a formula');
+  assert.deepEqual(lines('g = 7', 5, 'g = 8'), [12, 14], 'inside a formula the next $$ closes it, also after a backtick');
+  assert.equal(lines('hier', 4, 'da'), 'inline', 'a $$ that nothing closes is text');
+  assert.equal(blocks.inTable(at('| 1 |')), true, 'and the table after it is still found');
+  assert.deepEqual(lines('code', 4, 'kode'), [21, 23], 'and so is the code block');
+
+  const dollars = Text.of(['kostet $$$ heute', 'x', '$$', 'Ende.']);
+  const x = dollars.toString().indexOf('x');
+  const [three] = new NoteBlocks(dollars).previewRegions(x, x + 1, 'y');
+  assert.deepEqual(three.kind === 'block' && [three.from, three.to], [0, dollars.line(3).to], '$$$ opens a formula, as in Obsidian');
+});
+
 test('added lines join the table, quote or code block they continue or go into', () => {
   const doc = Text.of(['Vorher', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '```', 'x = 1', '```', 'Nachher']);
   const blocks = new NoteBlocks(doc);

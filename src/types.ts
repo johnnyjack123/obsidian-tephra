@@ -130,7 +130,7 @@ export interface SuggestionAnnotation extends AnnotationBase {
   oldText: string;
   /** Replacement text. */
   newText: string;
-  /** The agent's short explanation for this edit batch. */
+  /** The agent's short explanation of this one edit, or of the whole batch when it gave none for the edit. */
   reason: string;
   /** Edit batch this suggestion belongs to. */
   batchId: string;
@@ -151,7 +151,7 @@ export interface ChangeAnnotation extends AnnotationBase {
   oldText: string;
   /** Text after the edit; the anchor tracks it. */
   newText: string;
-  /** The agent's short explanation for this edit batch. */
+  /** The agent's short explanation of this one edit, or of the whole batch when it gave none for the edit. */
   reason: string;
   /** Edit batch this change belongs to. */
   batchId: string;

@@ -401,7 +401,7 @@ function buildSuggestionCard(view: EditorView, item: RenderItem, agentName: stri
   return card;
 }
 
-/** Card with the text before an agent change and revert/keep actions. */
+/** Card with the text before an agent change and keep/revert actions. */
 function buildChangeCard(view: EditorView, item: RenderItem, agentName: string, actions: EditorActions, options: CardOptions): HTMLElement {
   const card = createDiv({ cls: 'tephra-card tephra-card--change', attr: { role: 'group', 'aria-label': t('widget.change', { label: item.label }) } });
   const header = cardHeader(card, 'sparkles', t('widget.changedBy', { agent: agentName }), item.label);
