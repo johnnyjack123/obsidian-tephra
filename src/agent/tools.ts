@@ -922,10 +922,12 @@ export class ToolExecutor {
     return missed;
   }
 
-  private missedReplaced(labels: readonly string[]): ToolOutcome {
+  private missedReplaced(labels: readonly string[], replacing: readonly SuggestionAnnotation[]): ToolOutcome {
     const list = labels.join(', ');
+    const inserting = replacing.filter((suggestion) => labels.includes(suggestion.label) && suggestion.oldText === '').map((suggestion) => suggestion.label);
+    const hint = inserting.length > 0 ? ` ${inserting.join(', ')} only ${inserting.length === 1 ? 'adds' : 'add'} text: include the text right before where it is added in old_text, as the note reads now.` : '';
     return fail(
-      `Your edit does not touch ${list}, so it does not revise ${labels.length === 1 ? 'it' : 'them'} and nothing was changed. replaces is for a new version of the same passage. To put the text somewhere else, make a new suggestion without replaces and tell the user they can reject ${list}.`,
+      `Your edit does not touch ${list}, so it does not revise ${labels.length === 1 ? 'it' : 'them'} and nothing was changed. replaces is for a new version of the same passage.${hint} To put the text somewhere else, make a new suggestion without replaces and tell the user they can reject ${list}.`,
       t('tool.replace.untouched', { labels: list }),
     );
   }
@@ -972,7 +974,7 @@ export class ToolExecutor {
     }
     const missed = this.untouched(session, entry.path, content, plan.hunks, replacing);
     if (missed.length > 0) {
-      return this.missedReplaced(missed);
+      return this.missedReplaced(missed, replacing);
     }
     // A base decides which notes the agent sees, so the user always confirms changes to it.
     const suggest = session.mode === 'propose' || kind === 'base';
@@ -1028,7 +1030,7 @@ export class ToolExecutor {
         }
         const missedNow = this.untouched(session, entry.path, current, plan.hunks, replacing);
         if (missedNow.length > 0) {
-          return this.missedReplaced(missedNow);
+          return this.missedReplaced(missedNow, replacing);
         }
         // The confirmation covers what the user saw: an edit that now does more needs a new one.
         const now = assess(current, plan.risks, plan.resultText);
@@ -1092,6 +1094,8 @@ export class ToolExecutor {
     const baseline = consented ? written.content : tracked && tracked.lastWritten === planned ? tracked.baseline : planned;
     this.runBaselines.set(runKey, { baseline, lastWritten: written.content });
     const changes = this.ctx.annotations.addChanges(session, entry.path, written.content, resultRanges(hunks), summary);
+    // An acceptance the user started while the edit was written ends first: if it fails on the new text, the suggestion is still withdrawn.
+    await this.ctx.annotations.settled(replacedIds);
     // The user may have accepted or rejected one while the edit was written: that decision stands.
     const withdrawnLabels = this.ctx.annotations.replaceSuggestions([...replacedIds], changes.map((change) => change.label));
     const keptLabels = replacing.map((suggestion) => suggestion.label).filter((label) => !withdrawnLabels.includes(label));

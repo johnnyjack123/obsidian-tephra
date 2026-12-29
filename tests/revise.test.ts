@@ -237,3 +237,35 @@ test('a comment revised to the same text is not marked as revised', async () => 
   assert.ok(comment && comment.kind === 'comment');
   assert.equal(comment.editedAt, undefined);
 });
+
+test('in edit mode an accept that started while the revision was written ends first, and a failed one is still withdrawn', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { [NOTE]: TEXT } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt stehen.' }], summary: 'a' });
+  const [s1] = suggestions(h.session.annotations);
+  h.session.mode = 'edit';
+  let accepting: Promise<boolean> | null = null;
+  const unsubscribe = h.notes.onWrite(() => {
+    // The user clicks Accept right after the agent's write landed, before the tool finishes.
+    accepting ??= h.annotations.acceptSuggestion(s1.id);
+  });
+  const out = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt, wie er ist.' }], summary: 'b', replaces: ['s1'] });
+  unsubscribe();
+  assert.ok(accepting);
+  assert.equal(await accepting, false, 'the accept fails: the agent already changed its text');
+  assert.equal(out.isError, false, out.content);
+  assert.equal(s1.status, 'replaced', 'so the revision still withdraws it');
+  assert.match(out.content, /s1 they replace are withdrawn/);
+  assert.match(h.doc(NOTE), /bleibt, wie er ist\./);
+});
+
+test('a reject count leaves out suggestions that are being accepted', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { [NOTE]: TEXT } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Bleibt.' }], summary: 'a' });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: '# Notiz', new_text: '# Meine Notiz' }], summary: 'b' });
+  const [s1, s2] = suggestions(h.session.annotations);
+  const accepting = h.annotations.acceptSuggestion(s1.id);
+  assert.equal(h.annotations.rejectAll(NOTE), 1);
+  assert.equal(await accepting, true);
+  assert.equal(s1.status, 'accepted');
+  assert.equal(s2.status, 'rejected');
+});

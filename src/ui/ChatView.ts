@@ -1860,10 +1860,8 @@ export class ChatView extends ItemView {
         return;
       case 'reject': {
         const pending = session?.annotations.filter((a) => a.kind === 'suggestion' && a.status === 'pending') ?? [];
-        for (const suggestion of pending) {
-          this.services.annotations.rejectSuggestion(suggestion.id);
-        }
-        new Notice(t('notice.rejected', { count: pending.length }));
+        const rejected = pending.filter((suggestion) => this.services.annotations.rejectSuggestion(suggestion.id)).length;
+        new Notice(t('notice.rejected', { count: rejected }));
         return;
       }
       case 'stop':

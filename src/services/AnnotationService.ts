@@ -51,8 +51,8 @@ export interface BulkAcceptResult {
  */
 export class AnnotationService extends Events {
   private metaTimer: number | null = null;
-  /** Suggestions whose acceptance is being written: until it is done, nothing else decides them. */
-  private readonly accepting = new Set<string>();
+  /** Suggestions whose acceptance is being written, with its outcome: until it is done, nothing else decides them. */
+  private readonly accepting = new Map<string, Promise<unknown>>();
 
   /**
    * @param sessions - Session storage.
@@ -515,11 +515,24 @@ export class AnnotationService extends Events {
       return 'failed';
     }
     // While the note is read and written, a reject or the agent's revision must not decide it a second time.
-    this.accepting.add(id);
+    const run = this.acceptNow(id, hint, bulk);
+    this.accepting.set(id, run);
     try {
-      return await this.acceptNow(id, hint, bulk);
+      return await run;
     } finally {
       this.accepting.delete(id);
+    }
+  }
+
+  /**
+   * Waits until the user's acceptances in progress of these suggestions are
+   * done, successful or not.
+   *
+   * @param ids - Suggestion ids.
+   */
+  async settled(ids: Iterable<string>): Promise<void> {
+    for (const id of ids) {
+      await this.accepting.get(id)?.catch(() => undefined);
     }
   }
 
@@ -578,19 +591,22 @@ export class AnnotationService extends Events {
   }
 
   /**
-   * Rejects a pending suggestion. The note is not touched.
+   * Rejects a pending suggestion. The note is not touched. One that is being
+   * accepted right now stays with the acceptance.
    *
    * @param id - Suggestion id.
+   * @returns `true` if the suggestion was rejected.
    */
-  rejectSuggestion(id: string): void {
+  rejectSuggestion(id: string): boolean {
     const owned = this.find(id);
     if (!owned || owned.annotation.kind !== 'suggestion' || !this.isUndecided(id)) {
-      return;
+      return false;
     }
     owned.annotation.status = 'rejected';
     owned.annotation.updatedAt = Date.now();
     this.sessions.touch(owned.session);
     this.trigger('changed', owned.annotation.path);
+    return true;
   }
 
   /**
@@ -705,10 +721,7 @@ export class AnnotationService extends Events {
    */
   rejectAll(path: string): number {
     const pending = this.forPath(path).filter(({ annotation }) => annotation.kind === 'suggestion' && annotation.status === 'pending');
-    for (const { annotation } of pending) {
-      this.rejectSuggestion(annotation.id);
-    }
-    return pending.length;
+    return pending.filter(({ annotation }) => this.rejectSuggestion(annotation.id)).length;
   }
 
   /**

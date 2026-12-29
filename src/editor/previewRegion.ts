@@ -66,6 +66,8 @@ const INLINE_MARKUP = /[*_`$~<]|==|\[\[|\]\(/;
 export class NoteBlocks {
   private static readonly known = new WeakMap<Text, NoteBlocks>();
   private fences: Map<number, LineSpan> | null = null;
+  /** First line of a code fence that is never closed: Obsidian shows the rest of the note as code. */
+  private unclosedFrom: number | null = null;
   /** Tables and quotes found so far, by every line in them. */
   private readonly runs = new Map<number, LineSpan>();
 
@@ -89,6 +91,18 @@ export class NoteBlocks {
       NoteBlocks.known.set(doc, blocks);
     }
     return blocks;
+  }
+
+  /**
+   * Tells whether a position lies in a code block that is never closed,
+   * which Obsidian shows as code up to the end of the note.
+   *
+   * @param pos - A position in the note.
+   * @returns `true` from the opening fence of such a block on.
+   */
+  inUnclosedCode(pos: number): boolean {
+    this.fencedLines();
+    return this.unclosedFrom !== null && this.doc.lineAt(pos).number >= this.unclosedFrom;
   }
 
   /**
@@ -326,6 +340,9 @@ export class NoteBlocks {
         }
         open = null;
       }
+    }
+    if (open && open.fence !== '$$') {
+      this.unclosedFrom = open.line;
     }
     return result;
   }

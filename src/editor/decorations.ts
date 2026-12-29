@@ -54,11 +54,14 @@ type BlockRegion = Extract<PreviewRegion, { kind: 'block' }>;
  * block they follow, such as a table at the end of the note.
  *
  * @returns The places, or `null` when the part replaces text, adds words
- *   inside a line, or adds lines inside a table, quote or fenced block or
- *   continuing a table or quote; it is then shown in the line.
+ *   inside a line, adds only blank lines, or adds lines inside a table,
+ *   quote or fenced block (also one never closed) or continuing a table or
+ *   quote; it is then shown in the line.
  */
 function addedLines(blocks: NoteBlocks, part: ChangedPart): BlockRegion[] | null {
-  if (part.to > part.from) {
+  // Blank lines only show as a line break in the line: as a block they would be empty. In a code block that is never
+  // closed, the lines would be code.
+  if (part.to > part.from || part.text.trim().length === 0 || blocks.inUnclosedCode(part.from)) {
     return null;
   }
   const regions = blocks.previewRegions(part.from, part.to, part.text);
@@ -238,8 +241,12 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
               continue;
             }
             // New lines as a block between the lines: as text at the end of a formula, table or callout, Obsidian's rendering could cover them.
-            for (const region of lines) {
-              const markdown = previewMarkdown(state.doc, region.from, region.to, [region.replacement]);
+            const drawnLines = lines.map((region) => ({ region, markdown: previewMarkdown(state.doc, region.from, region.to, [region.replacement]) }));
+            if (drawnLines.some(({ markdown }) => markdown.trim().length === 0)) {
+              ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions, part.text), side: 1 }).range(part.to));
+              continue;
+            }
+            for (const { region, markdown } of drawnLines) {
               const widget = new SuggestionBlockWidget(item, options.agentName, isActive, layerState.path ?? '', markdown, actions);
               ranges.push(Decoration.widget({ widget, block: true, side: region.above ? -2 : 1 }).range(region.from));
               // Its card goes below the lines, as below a preview.

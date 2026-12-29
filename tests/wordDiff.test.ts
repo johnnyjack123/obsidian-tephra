@@ -246,3 +246,15 @@ test('an opened card follows added lines, unless the suggestion changes more fur
   assert.ok(mixed.some((d) => d.block === 'Neu.'));
   assert.equal(mixed.find((d) => d.card !== undefined)?.from, doc.indexOf(' hier') + ' hier.'.length, 'below the line of its last change');
 });
+
+test('a suggestion that adds only a blank line, or lines in a code block that is never closed, stays in its line', () => {
+  const doc = 'Absatz A. Absatz B.\n\n```js\nlet a;';
+  const split = doc.indexOf(' Absatz B');
+  const found = drawn(doc, [
+    item({ id: 's1', kind: 'suggestion', from: doc.indexOf('A.') + 2, to: doc.indexOf('A.') + 2, text: '\n' }),
+    item({ id: 's2', kind: 'suggestion', from: doc.length, to: doc.length, text: '\nlet b;' }),
+  ]);
+  assert.ok(split > 0);
+  assert.deepEqual(found.filter((d) => d.block !== undefined), [], 'no empty block, and no code drawn as text');
+  assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), ['\n', '\nlet b;']);
+});
