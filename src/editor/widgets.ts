@@ -245,7 +245,7 @@ function toggle(view: EditorView, id: string): void {
 /** Comment card: in the margin with its first lines until opened, below the line with its full text. */
 function buildCommentCard(view: EditorView, item: RenderItem, agentName: string, actions: EditorActions, options: CardOptions): HTMLElement {
   const card = createDiv({ cls: 'tephra-card tephra-card--comment', attr: { role: 'note', 'aria-label': t('widget.comment', { label: item.label }) } });
-  const header = cardHeader(card, 'message-square', t('widget.cardComment', { agent: agentName }), item.label);
+  const header = cardHeader(card, 'message-square', t(item.edited ? 'widget.cardCommentEdited' : 'widget.cardComment', { agent: agentName }), item.label);
   const clamped = options.placement === 'margin' && !options.expanded;
   if (options.placement === 'inline') {
     headerButton(header, 'chevron-up', t('widget.collapse'), () => toggle(view, item.id), true);

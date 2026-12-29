@@ -472,7 +472,7 @@ function toolState(ctx: MessageRenderContext, message: ToolMessage): string {
   const annotation = owned.annotation;
   if (annotation.kind === 'suggestion') {
     const status = ctx.services.annotations.batchStatus(annotation.batchId);
-    return `s${status.pending}/${status.accepted}/${status.rejected}/${status.outdated}`;
+    return `s${status.pending}/${status.accepted}/${status.rejected}/${status.replaced}/${status.outdated}`;
   }
   return annotation.kind === 'change' || annotation.kind === 'comment' ? annotation.status : '';
 }
@@ -503,6 +503,8 @@ function renderTool(ctx: MessageRenderContext, message: ToolMessage): HTMLElemen
     } else if (status.accepted > 0 || status.rejected > 0) {
       const text = status.rejected === 0 ? t('activity.accepted') : status.accepted === 0 ? t('activity.rejected') : t('activity.partly', { accepted: status.accepted, rejected: status.rejected });
       badge(el, text, status.rejected === 0 ? 'success' : status.accepted === 0 ? 'neutral' : 'warning');
+    } else if (status.replaced > 0) {
+      badge(el, t('activity.replaced'), 'neutral');
     }
   } else if (owned && owned.annotation.kind === 'change' && owned.annotation.status !== 'open') {
     badge(el, owned.annotation.status === 'reverted' ? t('activity.reverted') : t('activity.kept'), 'neutral');

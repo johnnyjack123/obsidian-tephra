@@ -108,6 +108,8 @@ export interface CommentAnnotation extends AnnotationBase {
   body: string;
   /** `open` comments are shown inline, `resolved` ones only in the list. */
   status: 'open' | 'resolved';
+  /** Epoch milliseconds of the agent's last revision of the body, if it revised it. */
+  editedAt?: number;
 }
 
 /** A short-lived marker the agent placed to draw attention to a spot. */
@@ -132,8 +134,10 @@ export interface SuggestionAnnotation extends AnnotationBase {
   reason: string;
   /** Edit batch this suggestion belongs to. */
   batchId: string;
-  /** Lifecycle of the suggestion. */
-  status: 'pending' | 'accepted' | 'rejected';
+  /** Lifecycle of the suggestion. `replaced`: the agent withdrew it for a revised version. */
+  status: 'pending' | 'accepted' | 'rejected' | 'replaced';
+  /** Labels of the suggestions or changes that replaced it. */
+  replacedBy?: string[];
   /** True when the anchored text no longer equals `oldText`, so it cannot be applied. */
   outdated: boolean;
   /** For a canvas or base: what the edit adds or changes that the user should check before accepting. */

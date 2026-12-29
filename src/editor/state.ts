@@ -41,6 +41,8 @@ export interface RenderItem {
   revertible: boolean;
   /** Cursor: dimmed because the agent is idle. */
   idle: boolean;
+  /** Comment: the agent revised its text after writing it. */
+  edited?: boolean;
 }
 
 /** Id used for the agent cursor item. */

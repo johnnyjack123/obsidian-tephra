@@ -236,6 +236,7 @@ export class AnnotationService extends Events {
       switch (annotation.kind) {
         case 'comment':
           item.text = annotation.body;
+          item.edited = annotation.editedAt !== undefined;
           break;
         case 'ping':
           item.text = annotation.text;
@@ -462,12 +463,13 @@ export class AnnotationService extends Events {
    *
    * @param path - Vault path.
    * @param doc - Current note text.
+   * @param except - Ids of suggestions to leave out, such as those a revision replaces.
    * @returns Located ranges with labels.
    */
-  pendingRanges(path: string, doc: string): Array<{ from: number; to: number; label: string }> {
+  pendingRanges(path: string, doc: string, except: ReadonlySet<string> = new Set()): Array<{ from: number; to: number; label: string }> {
     const ranges: Array<{ from: number; to: number; label: string }> = [];
     for (const { annotation } of this.forPath(path)) {
-      if (annotation.kind === 'suggestion' && annotation.status === 'pending') {
+      if (annotation.kind === 'suggestion' && annotation.status === 'pending' && !except.has(annotation.id)) {
         const range = resolveAnchor(doc, annotation.anchor);
         if (range) {
           ranges.push({ from: range.from, to: range.to, label: annotation.label });
@@ -564,6 +566,28 @@ export class AnnotationService extends Events {
   }
 
   /**
+   * Withdraws pending suggestions the agent replaced with a revised version.
+   * Suggestions the user decided in the meantime stay as they are.
+   *
+   * @param ids - Suggestion ids.
+   * @param by - Labels of the suggestions or changes that replace them.
+   */
+  replaceSuggestions(ids: readonly string[], by: readonly string[]): void {
+    const now = Date.now();
+    for (const id of ids) {
+      const owned = this.find(id);
+      if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+        continue;
+      }
+      owned.annotation.status = 'replaced';
+      owned.annotation.replacedBy = [...by];
+      owned.annotation.updatedAt = now;
+      this.sessions.touch(owned.session);
+      this.trigger('changed', owned.annotation.path);
+    }
+  }
+
+  /**
    * Accepts every pending, applicable suggestion on a note.
    *
    * @param path - Vault path.
@@ -596,8 +620,8 @@ export class AnnotationService extends Events {
    * @param batchId - Batch id shared by the suggestions.
    * @returns Counts per status.
    */
-  batchStatus(batchId: string): { pending: number; accepted: number; rejected: number; outdated: number } {
-    const counts = { pending: 0, accepted: 0, rejected: 0, outdated: 0 };
+  batchStatus(batchId: string): { pending: number; accepted: number; rejected: number; replaced: number; outdated: number } {
+    const counts = { pending: 0, accepted: 0, rejected: 0, replaced: 0, outdated: 0 };
     for (const session of this.sessions.all()) {
       for (const annotation of session.annotations) {
         if (annotation.kind === 'suggestion' && annotation.batchId === batchId) {
@@ -705,6 +729,28 @@ export class AnnotationService extends Events {
         this.keepChange(annotation.id);
       }
     }
+  }
+
+  /**
+   * Replaces the text of an open comment with the agent's revision. Its place
+   * in the note stays the same.
+   *
+   * @param id - Comment id.
+   * @param body - The new text.
+   * @returns `false` if the comment is gone or no longer open.
+   */
+  editComment(id: string, body: string): boolean {
+    const owned = this.find(id);
+    if (!owned || owned.annotation.kind !== 'comment' || owned.annotation.status !== 'open') {
+      return false;
+    }
+    const now = Date.now();
+    owned.annotation.body = body;
+    owned.annotation.editedAt = now;
+    owned.annotation.updatedAt = now;
+    this.sessions.touch(owned.session);
+    this.trigger('changed', owned.annotation.path);
+    return true;
   }
 
   /**

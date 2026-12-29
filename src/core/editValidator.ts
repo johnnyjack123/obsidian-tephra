@@ -188,7 +188,7 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
   for (const hunk of hunks) {
     for (const range of blocked) {
       if (rangesTouch(hunk.from, hunk.to, range.from, range.to)) {
-        errors.push(`An edit overlaps the pending suggestion ${range.label}. Wait until the user accepted or rejected it, or edit a different passage.`);
+        errors.push(`An edit overlaps the pending suggestion ${range.label}. Wait until the user accepted or rejected it, or edit a different passage; to revise one of your own suggestions, pass its label in replaces.`);
       }
     }
   }

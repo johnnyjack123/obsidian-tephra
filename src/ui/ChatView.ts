@@ -45,6 +45,7 @@ const TOOL_LABELS: Record<string, MessageKey> = {
   add_ping: 'live.tool.point',
   move_cursor: 'live.tool.point',
   resolve_annotation: 'live.tool.resolve',
+  edit_comment: 'live.tool.editComment',
   request_note_access: 'live.tool.access',
   web_search: 'live.tool.search',
   web_fetch: 'live.tool.fetch',
@@ -2296,7 +2297,8 @@ export class ChatView extends ItemView {
         break;
       case 'suggestion': {
         const replacement = annotation.newText ? shorten(annotation.newText, 140) : t('annotations.delete');
-        const flags = [annotation.outdated ? t('annotations.outdated') : '', annotation.status === 'accepted' ? t('activity.accepted') : annotation.status === 'rejected' ? t('activity.rejected') : ''];
+        const decided: Record<typeof annotation.status, string> = { pending: '', accepted: t('activity.accepted'), rejected: t('activity.rejected'), replaced: t('activity.replaced') };
+        const flags = [annotation.outdated ? t('annotations.outdated') : '', decided[annotation.status]];
         detail = [`→ ${replacement}`, ...flags.filter(Boolean)].join(' · ');
         break;
       }
