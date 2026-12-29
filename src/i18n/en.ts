@@ -221,7 +221,7 @@ export const en = {
   'notice.noSession': 'This note has no chat yet.',
   'notice.reattachHint': 'Open “{title}” and select the passage {label} belongs to.',
   'notice.noteMissing': 'The note no longer exists.',
-  'notice.shownInEditor': '“{title}” is open in the editor now, because the other plugin’s view doesn’t show annotations. Reading view, a restart or that plugin’s menu bring its view back.',
+  'notice.shownInEditor': '“{title}” is open in the editor now, because the other plugin’s view doesn’t show annotations. Its menu brings that view back; with plugins like Kanban, reading view or a restart do too.',
   'notice.otherView': '“{title}” is shown by another plugin. Annotations only appear in the editor: switch to the Markdown view from that plugin’s menu.',
   'notice.annotationOrphaned': 'The passage of {label} was not found in the note anymore.',
   'notice.suggestionOutdated': 'Suggestion {label} cannot be applied: the text has changed in the meantime.',

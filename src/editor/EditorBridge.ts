@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { Events, FileView, getLinkpath, MarkdownView, Notice, TFile, type App, type EventRef, type WorkspaceLeaf } from 'obsidian';
+import { Events, FileView, getLinkpath, MarkdownView, Notice, TFile, type App, type EventRef, type ViewState, type WorkspaceLeaf } from 'obsidian';
 import { createAnchor, resolveAnchor } from '../core/anchor';
 import { noteKindOf } from '../core/noteFiles';
 import type { AnnotationService, ReportedPosition } from '../services/AnnotationService';
@@ -343,13 +343,18 @@ export class EditorBridge {
    * The tab that shows the note, also a background tab restored after a
    * restart or one in another window: an editor first, otherwise another
    * view of it, such as a Kanban board. Panes that follow the open note, like
-   * the outline, are not meant for navigation and never count.
+   * the outline, are not meant for navigation and never count; nor does
+   * another plugin's view in a sidebar, which the user keeps there as it is.
    */
   private async leafShowing(path: string): Promise<WorkspaceLeaf | null> {
+    const workspace = this.app.workspace;
     const candidates: WorkspaceLeaf[] = [];
-    this.app.workspace.iterateAllLeaves((leaf) => {
+    workspace.iterateAllLeaves((leaf) => {
+      const state = leaf.getViewState();
+      const root = leaf.getRoot();
+      const inSidebar = root === workspace.leftSplit || root === workspace.rightSplit;
       // A block body on purpose: a truthy result would stop the iteration.
-      if (leaf.getViewState().state?.file === path) {
+      if (state.state?.file === path && (!inSidebar || state.type === 'markdown')) {
         candidates.push(leaf);
       }
     });
@@ -384,9 +389,11 @@ export class EditorBridge {
       new Notice(t('notice.shownInEditor', { title: file.basename }));
       return;
     }
-    // Obsidian catches a failed load itself and leaves an empty editor: the other plugin's view comes back instead.
+    // Obsidian catches a failed load itself and leaves an empty editor: the other plugin's view comes back instead,
+    // as a step back (popstate), so the empty editor does not end up in the tab's history.
+    const restore: ViewState & { popstate: boolean } = { ...previous, popstate: true };
     try {
-      await leaf.setViewState(previous);
+      await leaf.setViewState(restore);
     } catch (error) {
       console.warn('[tephra] The previous view could not be restored', error);
     }
