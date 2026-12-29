@@ -95,6 +95,8 @@ export interface BlockedRange {
   to: number;
   /** Label used in the error message, e.g. `s3`. */
   label: string;
+  /** Whether the suggestion belongs to the chat that edits; another chat's may carry the same label. */
+  own?: boolean;
 }
 
 let diffEngine: DiffMatchPatch | null = null;
@@ -188,7 +190,11 @@ export function validateEdits(doc: string, edits: EditRequest[], guard: GuardSet
   for (const hunk of hunks) {
     for (const range of blocked) {
       if (rangesTouch(hunk.from, hunk.to, range.from, range.to)) {
-        errors.push(`An edit overlaps the pending suggestion ${range.label}. Wait until the user accepted or rejected it, or edit a different passage; to revise one of your own suggestions, pass its label in replaces.`);
+        errors.push(
+          range.own
+            ? `An edit overlaps your pending suggestion ${range.label}. To revise it, pass its label in replaces; otherwise wait until the user accepted or rejected it, or edit a different passage.`
+            : `An edit overlaps a pending suggestion of another chat. Wait until the user accepted or rejected it, or edit a different passage.`,
+        );
       }
     }
   }

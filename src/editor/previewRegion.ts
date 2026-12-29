@@ -64,6 +64,7 @@ const INLINE_MARKUP = /[*_`$~<]|==|\[\[|\]\(/;
  * around the whole block.
  */
 export class NoteBlocks {
+  private static readonly known = new WeakMap<Text, NoteBlocks>();
   private fences: Map<number, LineSpan> | null = null;
   /** Tables and quotes found so far, by every line in them. */
   private readonly runs = new Map<number, LineSpan>();
@@ -72,6 +73,46 @@ export class NoteBlocks {
    * @param doc - The note.
    */
   constructor(private readonly doc: Text) {}
+
+  /**
+   * The blocks of a note, found once per version of its text: decorations
+   * are rebuilt on every cursor move, and finding the fenced blocks reads
+   * the whole note.
+   *
+   * @param doc - The note.
+   * @returns Its blocks, shared by everyone asking about the same text.
+   */
+  static of(doc: Text): NoteBlocks {
+    let blocks = NoteBlocks.known.get(doc);
+    if (!blocks) {
+      blocks = new NoteBlocks(doc);
+      NoteBlocks.known.set(doc, blocks);
+    }
+    return blocks;
+  }
+
+  /**
+   * Where lines added at a position can stand on their own below the line
+   * they follow without hiding it: added at the end of a line that is not
+   * inside a table, quote or fenced block, or that ends one, and not
+   * continuing a table or quote (a table row or a line right after a quote
+   * line belongs to it).
+   *
+   * @param pos - Where the lines are added.
+   * @param text - The added text, starting with a line break.
+   * @returns The end of the line they follow, or `null`.
+   */
+  standaloneAfter(pos: number, text: string): number | null {
+    const line = this.doc.lineAt(pos);
+    if (pos !== line.to || !text.startsWith('\n') || this.widen({ start: line.number, end: line.number }).end !== line.number) {
+      return null;
+    }
+    const first = text.split('\n')[1] ?? '';
+    if (this.blockOf(line.number) && !this.fencedLines().has(line.number) && first.trim().length > 0) {
+      return null;
+    }
+    return line.to;
+  }
 
   /**
    * Decides how the preview of a suggestion is drawn: in place inside a

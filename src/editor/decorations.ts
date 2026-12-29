@@ -50,18 +50,23 @@ type BlockRegion = Extract<PreviewRegion, { kind: 'block' }>;
 
 /**
  * Where the lines go that a part of a suggestion only adds, between the
- * lines of the note, as in its preview.
+ * lines of the note: as in its preview, or else right below the line or
+ * block they follow, such as a table at the end of the note.
  *
- * @returns The places, or `null` when the part changes text in a line or
- *   adds lines inside a table, quote or fenced block, where they are shown in
- *   the line instead.
+ * @returns The places, or `null` when the part replaces text, adds words
+ *   inside a line, or adds lines inside a table, quote or fenced block or
+ *   continuing a table or quote; it is then shown in the line.
  */
 function addedLines(blocks: NoteBlocks, part: ChangedPart): BlockRegion[] | null {
   if (part.to > part.from) {
     return null;
   }
   const regions = blocks.previewRegions(part.from, part.to, part.text);
-  return regions.every((region): region is BlockRegion => region.kind === 'block' && region.from === region.to) ? regions : null;
+  if (regions.every((region): region is BlockRegion => region.kind === 'block' && region.from === region.to)) {
+    return regions;
+  }
+  const at = blocks.standaloneAfter(part.from, part.text);
+  return at === null ? null : [{ kind: 'block', from: at, to: at, replacement: { from: at, to: at, text: part.text }, above: false }];
 }
 
 interface BlockPreview {
@@ -162,21 +167,28 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
   const docLength = state.doc.length;
   const active = activeItemId(state);
   const ranges: Array<Range<Decoration>> = [];
-  const blocks = new NoteBlocks(state.doc);
+  const blocks = NoteBlocks.of(state.doc);
   const previews = pushPreviews(ranges, state, layerState, blocks, actions);
+  // Lines suggestions add, drawn as blocks outside a preview.
+  const added: BlockPreview[] = [];
 
   const pushCard = (item: RenderItem, to: number): void => {
     if (layerState.layout !== 'inline' || !isExpanded(layerState, item)) {
       return;
     }
-    const widget = new CardWidget(item, options.agentName, actions, isPreviewing(layerState, item));
+    const previewing = isPreviewing(layerState, item);
+    const widget = new CardWidget(item, options.agentName, actions, previewing);
     // A previewed suggestion's card follows its last preview, which can end above lines the suggestion keeps.
     // Last in the note, not in the list: merging moves groups to its end. At the same position, below comes after above.
     let own: BlockPreview | undefined;
-    for (const preview of previews) {
+    for (const preview of previewing ? previews : added) {
       if (preview.items.includes(item) && (!own || preview.to > own.to || (preview.to === own.to && own.above && !preview.above))) {
         own = preview;
       }
+    }
+    if (!previewing && own && own.to < blocks.blockEnd(to)) {
+      // Added lines come before other changes of the suggestion further down: the card goes below those.
+      own = undefined;
     }
     if (own && own.from === own.to && own.above) {
       ranges.push(Decoration.widget({ widget, side: -1, block: true }).range(own.from));
@@ -225,13 +237,13 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
               ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, options.agentName, isActive, actions, part.text), side: 1 }).range(part.to));
               continue;
             }
-            // New lines as a block between the lines: after a formula, table or callout, text at its end would be hidden.
+            // New lines as a block between the lines: as text at the end of a formula, table or callout, Obsidian's rendering could cover them.
             for (const region of lines) {
               const markdown = previewMarkdown(state.doc, region.from, region.to, [region.replacement]);
               const widget = new SuggestionBlockWidget(item, options.agentName, isActive, layerState.path ?? '', markdown, actions);
               ranges.push(Decoration.widget({ widget, block: true, side: region.above ? -2 : 1 }).range(region.from));
               // Its card goes below the lines, as below a preview.
-              previews.push({ from: region.from, to: region.to, above: region.above, items: [item], replacements: [region.replacement] });
+              added.push({ from: region.from, to: region.to, above: region.above, items: [item], replacements: [region.replacement] });
             }
           }
         }

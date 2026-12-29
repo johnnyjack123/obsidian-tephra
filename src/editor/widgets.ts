@@ -332,7 +332,7 @@ function togglePreview(view: EditorView, id: string): void {
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
     let anchor = head;
-    for (const region of new NoteBlocks(view.state.doc).previewRegions(from, to, item.text)) {
+    for (const region of NoteBlocks.of(view.state.doc).previewRegions(from, to, item.text)) {
       if (region.kind === 'inline') {
         if (anchor > from && anchor < to) {
           anchor = to;
@@ -665,8 +665,8 @@ const drawnBlocks = new WeakMap<HTMLElement, string>();
 
 /**
  * Lines a suggestion adds, drawn between the lines they go between and
- * rendered like the note. Added at the end of a formula, table or callout as
- * text, they would be hidden behind Obsidian's rendering of it.
+ * rendered like the note. As text at the end of the line before them,
+ * Obsidian's rendering of a formula, table or callout there could cover them.
  */
 export class SuggestionBlockWidget extends ItemWidget {
   /**

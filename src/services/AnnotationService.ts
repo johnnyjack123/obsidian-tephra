@@ -51,6 +51,8 @@ export interface BulkAcceptResult {
  */
 export class AnnotationService extends Events {
   private metaTimer: number | null = null;
+  /** Suggestions whose acceptance is being written: until it is done, nothing else decides them. */
+  private readonly accepting = new Set<string>();
 
   /**
    * @param sessions - Session storage.
@@ -464,19 +466,32 @@ export class AnnotationService extends Events {
    * @param path - Vault path.
    * @param doc - Current note text.
    * @param except - Ids of suggestions to leave out, such as those a revision replaces.
-   * @returns Located ranges with labels.
+   * @param sessionId - The chat that asks: its own suggestions are marked as such, since labels repeat across chats.
+   * @returns Located ranges with id and label.
    */
-  pendingRanges(path: string, doc: string, except: ReadonlySet<string> = new Set()): Array<{ from: number; to: number; label: string }> {
-    const ranges: Array<{ from: number; to: number; label: string }> = [];
-    for (const { annotation } of this.forPath(path)) {
+  pendingRanges(path: string, doc: string, except: ReadonlySet<string> = new Set(), sessionId?: string): Array<{ from: number; to: number; label: string; id: string; own: boolean }> {
+    const ranges: Array<{ from: number; to: number; label: string; id: string; own: boolean }> = [];
+    for (const { session, annotation } of this.forPath(path)) {
       if (annotation.kind === 'suggestion' && annotation.status === 'pending' && !except.has(annotation.id)) {
         const range = resolveAnchor(doc, annotation.anchor);
         if (range) {
-          ranges.push({ from: range.from, to: range.to, label: annotation.label });
+          ranges.push({ from: range.from, to: range.to, label: annotation.label, id: annotation.id, own: session.id === sessionId });
         }
       }
     }
     return ranges;
+  }
+
+  /**
+   * Tells whether a suggestion still waits for the user: pending, and not
+   * being accepted right now.
+   *
+   * @param id - Suggestion id.
+   * @returns `true` if nobody decided it yet.
+   */
+  isUndecided(id: string): boolean {
+    const owned = this.find(id);
+    return owned !== null && owned.annotation.kind === 'suggestion' && owned.annotation.status === 'pending' && !this.accepting.has(id);
   }
 
   /**
@@ -496,8 +511,21 @@ export class AnnotationService extends Events {
    * code is held back: the user accepts it on its own, after seeing it.
    */
   private async tryAccept(id: string, hint: { from: number; to: number } | undefined, bulk: boolean): Promise<'accepted' | 'held' | 'failed'> {
+    if (!this.isUndecided(id)) {
+      return 'failed';
+    }
+    // While the note is read and written, a reject or the agent's revision must not decide it a second time.
+    this.accepting.add(id);
+    try {
+      return await this.acceptNow(id, hint, bulk);
+    } finally {
+      this.accepting.delete(id);
+    }
+  }
+
+  private async acceptNow(id: string, hint: { from: number; to: number } | undefined, bulk: boolean): Promise<'accepted' | 'held' | 'failed'> {
     const owned = this.find(id);
-    if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+    if (!owned || owned.annotation.kind !== 'suggestion') {
       return 'failed';
     }
     const { session, annotation } = owned;
@@ -556,7 +584,7 @@ export class AnnotationService extends Events {
    */
   rejectSuggestion(id: string): void {
     const owned = this.find(id);
-    if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+    if (!owned || owned.annotation.kind !== 'suggestion' || !this.isUndecided(id)) {
       return;
     }
     owned.annotation.status = 'rejected';
@@ -567,24 +595,29 @@ export class AnnotationService extends Events {
 
   /**
    * Withdraws pending suggestions the agent replaced with a revised version.
-   * Suggestions the user decided in the meantime stay as they are.
+   * Suggestions the user decided in the meantime, or is accepting right now,
+   * stay as they are.
    *
    * @param ids - Suggestion ids.
    * @param by - Labels of the suggestions or changes that replace them.
+   * @returns Labels of the suggestions withdrawn.
    */
-  replaceSuggestions(ids: readonly string[], by: readonly string[]): void {
+  replaceSuggestions(ids: readonly string[], by: readonly string[]): string[] {
     const now = Date.now();
+    const withdrawn: string[] = [];
     for (const id of ids) {
       const owned = this.find(id);
-      if (!owned || owned.annotation.kind !== 'suggestion' || owned.annotation.status !== 'pending') {
+      if (!owned || owned.annotation.kind !== 'suggestion' || !this.isUndecided(id)) {
         continue;
       }
       owned.annotation.status = 'replaced';
       owned.annotation.replacedBy = [...by];
       owned.annotation.updatedAt = now;
+      withdrawn.push(owned.annotation.label);
       this.sessions.touch(owned.session);
       this.trigger('changed', owned.annotation.path);
     }
+    return withdrawn;
   }
 
   /**
@@ -704,9 +737,35 @@ export class AnnotationService extends Events {
     }
     annotation.status = 'reverted';
     annotation.updatedAt = Date.now();
+    this.restoreReplaced(session, annotation.path);
     this.sessions.touch(session);
     this.trigger('changed', annotation.path);
     return true;
+  }
+
+  /**
+   * Brings back suggestions an applied revision withdrew, once the user
+   * reverted every change of that revision: the note reads as it did when
+   * they were made.
+   */
+  private restoreReplaced(session: Session, path: string): void {
+    const changes = new Map<string, ChangeAnnotation>();
+    for (const annotation of session.annotations) {
+      if (annotation.kind === 'change' && annotation.path === path) {
+        changes.set(annotation.label, annotation);
+      }
+    }
+    for (const annotation of session.annotations) {
+      if (annotation.kind !== 'suggestion' || annotation.status !== 'replaced' || annotation.path !== path || !annotation.replacedBy) {
+        continue;
+      }
+      const by = annotation.replacedBy.map((label) => changes.get(label));
+      if (by.length > 0 && by.every((change) => change?.status === 'reverted')) {
+        annotation.status = 'pending';
+        delete annotation.replacedBy;
+        annotation.updatedAt = Date.now();
+      }
+    }
   }
 
   /**
@@ -743,6 +802,9 @@ export class AnnotationService extends Events {
     const owned = this.find(id);
     if (!owned || owned.annotation.kind !== 'comment' || owned.annotation.status !== 'open') {
       return false;
+    }
+    if (owned.annotation.body === body) {
+      return true;
     }
     const now = Date.now();
     owned.annotation.body = body;

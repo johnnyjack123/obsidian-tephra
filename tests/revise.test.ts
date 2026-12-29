@@ -168,3 +168,72 @@ test('the agent revises its own open comments only', async () => {
   assert.equal(unshared.isError, true, 'a comment on a note that is no longer shared is not revised');
   assert.equal(comment.body, 'Eigen');
 });
+
+test('an accept in progress is not withdrawn by a revision, and a reject meanwhile is ignored', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { [NOTE]: TEXT } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt stehen.' }], summary: 'a' });
+  const [s1] = suggestions(h.session.annotations);
+
+  const accepting = h.annotations.acceptSuggestion(s1.id);
+  const out = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz.' }], summary: 'b', replaces: ['s1'] });
+  assert.equal(out.isError, true, 'the user is accepting s1: the revision is refused');
+  assert.match(out.content, /accepting/);
+  assert.deepEqual(h.annotations.replaceSuggestions([s1.id], ['s9']), [], 'nor can anything else withdraw it meanwhile');
+  h.annotations.rejectSuggestion(s1.id);
+  assert.equal(await accepting, true);
+  assert.equal(s1.status, 'accepted');
+  assert.equal(s1.replacedBy, undefined);
+  assert.match(h.doc(NOTE), /bleibt stehen\./);
+  assert.equal(suggestions(h.session.annotations).length, 1);
+});
+
+test('a revision must touch the passage it replaces, and the overlap hint names only own suggestions', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { [NOTE]: TEXT } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt stehen.' }], summary: 'a' });
+  const elsewhere = await h.call('edit_note', { note: 'n1', edits: [{ old_text: '# Notiz', new_text: '# Meine Notiz' }], summary: 'x', replaces: ['s1'] });
+  assert.equal(elsewhere.isError, true, 'an edit of another passage does not withdraw s1');
+  assert.match(elsewhere.content, /does not touch s1/);
+  assert.equal(suggestions(h.session.annotations).length, 1);
+  assert.equal(suggestions(h.session.annotations)[0].status, 'pending');
+
+  const own = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Bleibt.' }], summary: 'y' });
+  assert.match(own.content, /your pending suggestion s1\. To revise it, pass its label in replaces/);
+  const other = h.sessions.create(NOTE, 'propose', null);
+  const at = TEXT.indexOf('Der erste Satz');
+  h.annotations.addSuggestions(other, NOTE, TEXT, [{ from: at, to: at + 14, oldText: 'Der erste Satz', newText: 'Ein Satz' }], 'fremd');
+  const foreign = await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der erste Satz ist zu lang und sagt wenig.', new_text: 'Kurz.' }], summary: 'z' });
+  assert.equal(foreign.isError, true);
+  assert.match(foreign.content, /suggestion of another chat/);
+  assert.doesNotMatch(foreign.content, /replaces/, 'another chat\u2019s label is not offered for replaces');
+
+  const absent = await h.call('edit_note', { note: 'n1', edits: [{ old_text: '# Notiz', new_text: '# Notiz!' }], summary: 'n', replaces: null });
+  assert.equal(absent.isError, false, 'replaces: null counts as left out');
+});
+
+test('reverting an applied revision brings back the suggestion it replaced', async () => {
+  const h = await makeHarness({ mode: 'propose', notes: { [NOTE]: TEXT } });
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt stehen.' }], summary: 'a' });
+  h.session.mode = 'edit';
+  await h.call('edit_note', { note: 'n1', edits: [{ old_text: 'Der zweite Satz bleibt.', new_text: 'Der zweite Satz bleibt, wie er ist.' }], summary: 'b', replaces: ['s1'] });
+  const [s1] = suggestions(h.session.annotations);
+  assert.equal(s1.status, 'replaced');
+  const e1 = h.session.annotations.find((annotation) => annotation.kind === 'change');
+  assert.ok(e1);
+  assert.equal(await h.annotations.revertChange(e1.id), true);
+  assert.equal(h.doc(NOTE), TEXT);
+  assert.equal(s1.status, 'pending', 'the note reads as before, so s1 is open again');
+  assert.equal(s1.replacedBy, undefined);
+  assert.equal(await h.annotations.acceptSuggestion(s1.id), true);
+  assert.match(h.doc(NOTE), /bleibt stehen\./);
+});
+
+test('a comment revised to the same text is not marked as revised', async () => {
+  const h = await makeHarness({ mode: 'feedback', notes: { [NOTE]: TEXT } });
+  await h.call('add_comment', { note: 'n1', quote: 'Der zweite Satz bleibt.', comment: 'Unklar.' });
+  const out = await h.call('edit_comment', { id: 'c1', comment: ' Unklar. ' });
+  assert.equal(out.isError, false);
+  assert.match(out.content, /nothing changed/);
+  const comment = h.session.annotations.find((annotation) => annotation.kind === 'comment');
+  assert.ok(comment && comment.kind === 'comment');
+  assert.equal(comment.editedAt, undefined);
+});

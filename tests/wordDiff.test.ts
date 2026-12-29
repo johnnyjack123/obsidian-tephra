@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EditorState } from '@codemirror/state';
 import { buildDecorations } from '../src/editor/decorations';
-import { annotationLayerField, setItemsEffect, type RenderItem } from '../src/editor/state';
-import { ChangeRemovalWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
+import { annotationLayerField, setItemsEffect, setLayoutEffect, toggleExpandedEffect, type RenderItem } from '../src/editor/state';
+import { CardWidget, ChangeRemovalWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
 import { lineChanges, wordChanges, type WordChange } from '../src/core/wordDiff';
 
 function apply(before: string, after: string, changes: WordChange[]): string {
@@ -138,10 +138,13 @@ interface Drawn {
   /** Added lines drawn as a block, and whether above the line at `from`. */
   block?: string;
   above?: boolean;
+  /** An opened card below the line, with its side. */
+  card?: number;
 }
 
-function drawn(doc: string, items: RenderItem[]): Drawn[] {
-  const state = EditorState.create({ doc, extensions: [annotationLayerField] }).update({ effects: setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }) }).state;
+function drawn(doc: string, items: RenderItem[], open?: string): Drawn[] {
+  const effects = [setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }), ...(open ? [setLayoutEffect.of('inline'), toggleExpandedEffect.of(open)] : [])];
+  const state = EditorState.create({ doc, extensions: [annotationLayerField] }).update({ effects }).state;
   const found: Drawn[] = [];
   const cursor = buildDecorations(state, ACTIONS).iter();
   while (cursor.value) {
@@ -154,6 +157,7 @@ function drawn(doc: string, items: RenderItem[]): Drawn[] {
       ...(widget instanceof SuggestionTextWidget ? { text: (widget as unknown as { text: string }).text } : {}),
       ...(widget instanceof ChangeRemovalWidget ? { removal: true } : {}),
       ...(widget instanceof SuggestionBlockWidget ? { block: widget.markdown, above: (spec.side ?? 0) < 0 } : {}),
+      ...(widget instanceof CardWidget ? { card: spec.side ?? 0 } : {}),
     });
     cursor.next();
   }
@@ -207,4 +211,38 @@ test('in the note, lines a suggestion adds are a block between the lines, also r
     'shown above the next line, not as text at the end of the formula, which Obsidian draws over',
   );
   assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), [' kurzen', '\n| 0 | 0 |'], 'words in a line, and rows inside a table, stay in the line');
+});
+
+test('lines added after a block at the end of the note or before another block are a block too; a quote\u2019s continuation stays in its line', () => {
+  const doc = 'Text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n> [!note] Hinweis\n> Inhalt\n\n$$\nx = 1\n$$';
+  const tableEnd = doc.indexOf('| 1 | 2 |') + 9;
+  const quoteEnd = doc.indexOf('> Inhalt') + 8;
+  const found = drawn(doc, [
+    item({ id: 's1', kind: 'suggestion', from: doc.length, to: doc.length, text: '\n\nNach der Formel.' }),
+    item({ id: 's2', kind: 'suggestion', from: tableEnd, to: tableEnd, text: '\n\nZwischen den Blöcken.' }),
+    item({ id: 's3', kind: 'suggestion', from: quoteEnd, to: quoteEnd, text: '\nmehr Inhalt' }),
+  ]);
+  assert.deepEqual(
+    found.filter((d) => d.block !== undefined).map((d) => [d.from, d.block, d.above]),
+    [
+      [tableEnd, 'Zwischen den Blöcken.', false],
+      [doc.length, 'Nach der Formel.', false],
+    ],
+  );
+  assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), ['\nmehr Inhalt'], 'a line right after a quote line belongs to the quote');
+});
+
+test('an opened card follows added lines, unless the suggestion changes more further down', () => {
+  const doc = 'Erste Zeile.\nZweite Zeile.\nDritte Zeile hier.\n';
+  const first = doc.indexOf('.') + 1;
+  const only = drawn(doc, [item({ id: 's1', kind: 'suggestion', from: first, to: first, text: '\nNeu.' })], 's1');
+  const block = only.find((d) => d.block !== undefined);
+  const card = only.find((d) => d.card !== undefined);
+  assert.ok(block && card);
+  assert.deepEqual([card.from, card.card], [block.from, -1], 'right below the added lines');
+
+  const old = doc.slice(0, doc.indexOf(' hier'));
+  const mixed = drawn(doc, [item({ id: 's1', kind: 'suggestion', from: 0, to: old.length, text: old.replace('Erste Zeile.', 'Erste Zeile.\nNeu.').replace('Dritte Zeile', 'Dritte Reihe'), secondary: old })], 's1');
+  assert.ok(mixed.some((d) => d.block === 'Neu.'));
+  assert.equal(mixed.find((d) => d.card !== undefined)?.from, doc.indexOf(' hier') + ' hier.'.length, 'below the line of its last change');
 });

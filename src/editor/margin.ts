@@ -181,7 +181,7 @@ class MarginView implements PluginValue {
       const expanded = isExpanded(layer, item);
       const previewing = isPreviewing(layer, item);
       // The preview button is updated in place, so switching the preview never rebuilds the card.
-      const signature = JSON.stringify([layer.layout, layer.options.agentName, expanded, item.kind, item.label, item.text, item.secondary, item.note, item.outdated, item.revertible]);
+      const signature = JSON.stringify([layer.layout, layer.options.agentName, expanded, item.kind, item.label, item.text, item.secondary, item.note, item.outdated, item.revertible, item.edited]);
       let entry = this.entries.get(item.id);
       if (!entry || entry.signature !== signature) {
         const el = this.render(item, layer.layout, expanded, previewing);
@@ -266,7 +266,7 @@ class MarginView implements PluginValue {
     const textLeft = toX(content.left);
     const textRight = toX(content.right);
     const documentTop = toY(view.documentTop);
-    const blocks = new NoteBlocks(view.state.doc);
+    const blocks = NoteBlocks.of(view.state.doc);
     const entries: Measured[] = [];
     const docLength = view.state.doc.length;
     for (const item of layer.items) {
@@ -399,7 +399,7 @@ class MarginView implements PluginValue {
       return;
     }
     const pos = Math.min(item.from, this.view.state.doc.length);
-    if (new NoteBlocks(this.view.state.doc).inTable(pos)) {
+    if (NoteBlocks.of(this.view.state.doc).inTable(pos)) {
       // Obsidian reformats a table as soon as the cursor enters it, which would change the note.
       this.view.dispatch({ effects: [EditorView.scrollIntoView(pos, { y: 'nearest', yMargin: 48 }), setActiveEffect.of(item.id)] });
       return;

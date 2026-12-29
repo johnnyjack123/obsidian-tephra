@@ -4,7 +4,7 @@ import { baseFiles, formatBaseResults } from '../core/baseResults';
 import { calculate, formatCalcLines, MAX_CALCULATIONS, MAX_EXPRESSION_LENGTH, type CalcLine } from '../core/calculator';
 import { canvasLinks } from '../core/canvas';
 import { MAX_CARDS_PER_CALL, MAX_SET_TITLE, MAX_SETS_PER_DECK, parseCardInputs } from '../core/flashcards';
-import { assessCumulative, mergeHunks, resultRanges, validateEdits, type EditRequest, type RiskFlag } from '../core/editValidator';
+import { assessCumulative, mergeHunks, resultRanges, validateEdits, type EditRequest, type PlannedHunk, type RiskFlag } from '../core/editValidator';
 import { fileRisks } from '../core/fileRisks';
 import { noteKindOf, noteProblems, outlineFor } from '../core/noteFiles';
 import { carryOverEdit, findSection, formatChars, formatOutline, outlineSignature, readsBySection, recordRead, summarizeCoverage, type OutlineSection } from '../core/outline';
@@ -842,6 +842,12 @@ export class ToolExecutor {
     if (!body) {
       return fail('comment must not be empty.', t('tool.comment.empty'));
     }
+    if (body === annotation.body) {
+      return ok(`Comment ${annotation.label} already says exactly that; nothing changed.`, t('tool.editComment.unchanged', { label: annotation.label }), 'message-square', {
+        path: annotation.path,
+        annotationId: annotation.id,
+      });
+    }
     this.ctx.annotations.editComment(annotation.id, body);
     return ok(`Comment ${annotation.label} revised.`, t('tool.editComment', { label: annotation.label, quote: shorten(annotation.anchor.exact, 40) }), 'message-square', {
       path: annotation.path,
@@ -855,7 +861,8 @@ export class ToolExecutor {
    * together, so the whole edit a suggestion belongs to is replaced.
    */
   private replacedSuggestions(session: Session, path: string, value: unknown): SuggestionAnnotation[] | ToolOutcome {
-    if (value === undefined) {
+    // Some models send null for a parameter they leave out.
+    if (value === undefined || value === null) {
       return [];
     }
     if (!Array.isArray(value) || value.length > MAX_REPLACED || value.some((label) => typeof label !== 'string')) {
@@ -867,8 +874,11 @@ export class ToolExecutor {
       if (!annotation || annotation.kind !== 'suggestion' || annotation.path !== path) {
         return fail(`"${label}" is not one of your suggestions on this note: replaces only takes labels of your own pending suggestions on the note you edit.`, t('tool.replace.notFound', { label: shorten(label, 10) }));
       }
-      if (annotation.status !== 'pending') {
-        const why = annotation.status === 'replaced' ? 'you already replaced it' : `the user ${annotation.status} it`;
+      if (annotation.status === 'replaced') {
+        return fail(`${annotation.label} is no longer pending: you already replaced it. Read the note again and leave it out of replaces.`, t('tool.replace.replaced', { labels: annotation.label }));
+      }
+      if (!this.ctx.annotations.isUndecided(annotation.id)) {
+        const why = annotation.status === 'pending' ? 'the user is accepting it' : `the user ${annotation.status} it`;
         return fail(`${annotation.label} is no longer pending: ${why}. Read the note again and leave it out of replaces.`, t('tool.replace.decided', { labels: annotation.label }));
       }
       if (!found.includes(annotation)) {
@@ -884,6 +894,40 @@ export class ToolExecutor {
       }
     }
     return found;
+  }
+
+  /**
+   * The replaced suggestions whose passage none of the edits touches. A
+   * revision changes the passage it revises; withdrawing a suggestion
+   * elsewhere would decide it without the user. On a canvas or base one part
+   * of an edit is enough. A suggestion whose text cannot be found any more may
+   * be replaced from anywhere.
+   */
+  private untouched(session: Session, path: string, text: string, hunks: readonly PlannedHunk[], replacing: readonly SuggestionAnnotation[]): string[] {
+    const located = new Map(this.ctx.annotations.pendingRanges(path, text, new Set(), session.id).map((range) => [range.id, range]));
+    const touches = (suggestion: SuggestionAnnotation): boolean => {
+      const range = located.get(suggestion.id);
+      return !range || hunks.some((hunk) => hunk.from <= range.to && hunk.to >= range.from);
+    };
+    if (noteKindOf(path) === 'markdown') {
+      return replacing.filter((suggestion) => !touches(suggestion)).map((suggestion) => suggestion.label);
+    }
+    const missed: string[] = [];
+    for (const batch of new Set(replacing.map((suggestion) => suggestion.batchId))) {
+      const members = replacing.filter((suggestion) => suggestion.batchId === batch);
+      if (!members.some(touches)) {
+        missed.push(...members.map((suggestion) => suggestion.label));
+      }
+    }
+    return missed;
+  }
+
+  private missedReplaced(labels: readonly string[]): ToolOutcome {
+    const list = labels.join(', ');
+    return fail(
+      `Your edit does not touch ${list}, so it does not revise ${labels.length === 1 ? 'it' : 'them'} and nothing was changed. replaces is for a new version of the same passage. To put the text somewhere else, make a new suggestion without replaces and tell the user they can reject ${list}.`,
+      t('tool.replace.untouched', { labels: list }),
+    );
   }
 
   private async editNote(session: Session, args: Record<string, unknown>): Promise<ToolOutcome> {
@@ -908,7 +952,6 @@ export class ToolExecutor {
     }
     // A revision may cover the passages of the suggestions it replaces.
     const replacedIds = new Set(replacing.map((suggestion) => suggestion.id));
-    const replacedLabels = replacing.map((suggestion) => suggestion.label).join(', ');
     const content = await this.ctx.notes.readContent(entry.path, asAgent(session));
     if (content === null) {
       return this.missing(entry);
@@ -918,7 +961,7 @@ export class ToolExecutor {
     const fetchable = await this.knownUrls(session);
     const isKnown = (url: string): boolean => isKnownUrl(url, fetchable);
     const runKey = `${session.id}\u0000${entry.path}`;
-    let plan = validateEdits(content, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, content, replacedIds), isKnown);
+    let plan = validateEdits(content, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, content, replacedIds, session.id), isKnown);
     if (!plan.ok) {
       return fail(plan.errors.join('\n'), t('tool.edit.rejected', { title }));
     }
@@ -926,6 +969,10 @@ export class ToolExecutor {
     const broken = noteProblems(entry.path, plan.resultText, parseYaml);
     if (broken.length > 0) {
       return fail(`The edit would break the ${kind}, so nothing was changed:\n${broken.join('\n')}\nRead it again and keep its structure valid.`, t('tool.edit.broken', { title }));
+    }
+    const missed = this.untouched(session, entry.path, content, plan.hunks, replacing);
+    if (missed.length > 0) {
+      return this.missedReplaced(missed);
     }
     // A base decides which notes the agent sees, so the user always confirms changes to it.
     const suggest = session.mode === 'propose' || kind === 'base';
@@ -975,9 +1022,13 @@ export class ToolExecutor {
         return this.missing(entry);
       }
       if (current !== content) {
-        plan = validateEdits(current, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, current, replacedIds), isKnown);
+        plan = validateEdits(current, edits, settings.guard, this.ctx.annotations.pendingRanges(entry.path, current, replacedIds, session.id), isKnown);
         if (!plan.ok || noteProblems(entry.path, plan.resultText, parseYaml).length > 0) {
           return fail(`The note changed while waiting for confirmation${plan.ok ? '' : `: ${plan.errors.join(' ')}`}. Read it again.`, t('tool.edit.changedMeanwhile', { title }));
+        }
+        const missedNow = this.untouched(session, entry.path, current, plan.hunks, replacing);
+        if (missedNow.length > 0) {
+          return this.missedReplaced(missedNow);
         }
         // The confirmation covers what the user saw: an edit that now does more needs a new one.
         const now = assess(current, plan.risks, plan.resultText);
@@ -993,19 +1044,20 @@ export class ToolExecutor {
       consented = true;
     }
 
-    // The user may have decided a replaced suggestion while the note was read or the card was open.
-    const decided = replacing.filter((suggestion) => suggestion.status !== 'pending');
+    // The user may have decided a replaced suggestion while the note was read or the card was open, or be accepting it now.
+    const decided = replacing.filter((suggestion) => !this.ctx.annotations.isUndecided(suggestion.id));
     if (decided.length > 0) {
       const labels = decided.map((suggestion) => suggestion.label).join(', ');
       return fail(`The user decided ${labels} in the meantime, so nothing was changed. Read the note again before revising.`, t('tool.replace.decided', { labels }));
     }
-    const revised = replacing.length > 0 ? ` (${t('tool.replaces', { labels: replacedLabels })})` : '';
+    const revised = (labels: readonly string[]): string => (labels.length > 0 ? ` (${t('tool.replaces', { labels: labels.join(', ') })})` : '');
 
     // The parts of an edit to a canvas or base stand or fall together.
     const hunks = kind === 'markdown' ? plan.hunks : mergeHunks(planned, plan.hunks);
     if (suggest) {
       const suggestions = this.ctx.annotations.addSuggestions(session, entry.path, planned, hunks, summary, warnings);
-      this.ctx.annotations.replaceSuggestions([...replacedIds], suggestions.map((suggestion) => suggestion.label));
+      // Nothing was awaited since the check above, so every replaced suggestion is withdrawn.
+      const withdrawnLabels = this.ctx.annotations.replaceSuggestions([...replacedIds], suggestions.map((suggestion) => suggestion.label));
       const first = suggestions[0];
       if (kind === 'markdown') {
         this.ctx.cursor.moveTo(entry.path, planned, first.anchor.start, first.anchor.end, t('cursor.suggesting'), 'editing');
@@ -1013,10 +1065,11 @@ export class ToolExecutor {
       const labels = suggestions.map((s) => s.label).join(', ');
       const where = kind === 'markdown' ? 'They are shown inline with accept and reject buttons' : 'They are shown in the chat with accept and reject buttons';
       const why = kind === 'base' && session.mode === 'edit' ? ' Edits to a base are always suggestions, also in edit mode.' : '';
-      const withdrawn = replacing.length > 0 ? ` They replace ${replacedLabels}, which are withdrawn.` : '';
+      const withdrawn = withdrawnLabels.length > 0 ? ` They replace ${withdrawnLabels.join(', ')}, which are withdrawn.` : '';
       return ok(
         `Created suggestion(s) ${labels}. ${where}; the user decides. They are NOT applied yet, so do not describe them as done.${why}${withdrawn}`,
-        (suggestions.length === 1 ? t('tool.suggest.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.suggest.many', { count: suggestions.length, title, summary: summary ? `: ${summary}` : '' })) + revised,
+        (suggestions.length === 1 ? t('tool.suggest.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.suggest.many', { count: suggestions.length, title, summary: summary ? `: ${summary}` : '' })) +
+          revised(withdrawnLabels),
         'git-pull-request-draft',
         { path: entry.path, annotationId: first.id },
       );
@@ -1039,7 +1092,9 @@ export class ToolExecutor {
     const baseline = consented ? written.content : tracked && tracked.lastWritten === planned ? tracked.baseline : planned;
     this.runBaselines.set(runKey, { baseline, lastWritten: written.content });
     const changes = this.ctx.annotations.addChanges(session, entry.path, written.content, resultRanges(hunks), summary);
-    this.ctx.annotations.replaceSuggestions([...replacedIds], changes.map((change) => change.label));
+    // The user may have accepted or rejected one while the edit was written: that decision stands.
+    const withdrawnLabels = this.ctx.annotations.replaceSuggestions([...replacedIds], changes.map((change) => change.label));
+    const keptLabels = replacing.map((suggestion) => suggestion.label).filter((label) => !withdrawnLabels.includes(label));
     session.lastSeen[entry.path] = contentHash(written.content);
     const known = session.coverage?.[entry.path];
     if (known) {
@@ -1052,8 +1107,9 @@ export class ToolExecutor {
     }
     const shown = kind === 'markdown' ? 'highlighted for the user' : 'shown to the user in the chat';
     return ok(
-      `Applied ${changes.length} edit(s) (${changes.map((c) => c.label).join(', ')}). They are in the ${kind === 'markdown' ? 'note' : kind} now, ${shown}, who can revert them.${replacing.length > 0 ? ` The suggestions ${replacedLabels} they replace are withdrawn.` : ''}`,
-      (changes.length === 1 ? t('tool.edit.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.edit.many', { count: changes.length, title, summary: summary ? `: ${summary}` : '' })) + revised,
+      `Applied ${changes.length} edit(s) (${changes.map((c) => c.label).join(', ')}). They are in the ${kind === 'markdown' ? 'note' : kind} now, ${shown}, who can revert them.${withdrawnLabels.length > 0 ? ` The suggestions ${withdrawnLabels.join(', ')} they replace are withdrawn.` : ''}${keptLabels.length > 0 ? ` The user decided ${keptLabels.join(', ')} while the edit was written, so they were not withdrawn: read the note again.` : ''}`,
+      (changes.length === 1 ? t('tool.edit.one', { title, summary: summary ? `: ${summary}` : '' }) : t('tool.edit.many', { count: changes.length, title, summary: summary ? `: ${summary}` : '' })) +
+        revised(withdrawnLabels),
       'pencil',
       { path: entry.path, annotationId: first.id },
     );
