@@ -346,6 +346,8 @@ export class NoteBlocks {
     };
     let code: { line: number; fence: string } | null = null;
     let math: number | null = null;
+    // The last line that closed one formula and opened the next, while that next one is open.
+    let reopened: number | null = null;
     let n = this.frontmatterEnd() + 1;
     while (n <= this.doc.lines) {
       const raw = this.doc.line(n).text;
@@ -369,14 +371,25 @@ export class NoteBlocks {
           } else if (math !== null && !openAfter) {
             enclose(math, n);
             math = null;
+            reopened = null;
+          } else if (open && raw.includes('$$')) {
+            // The first `$$` closed the open formula, so a later one on this line opened the next.
+            reopened = n;
           }
         }
       }
       n++;
       if (n > this.doc.lines && math !== null) {
         // Obsidian shows a `$$` that nothing closes as text: what follows it is read again without it.
-        n = math + 1;
+        // Opened on a line that closed the formula before it, it leaves that formula standing.
+        if (reopened !== null) {
+          enclose(math, reopened);
+          n = reopened + 1;
+        } else {
+          n = math + 1;
+        }
         math = null;
+        reopened = null;
       }
     }
     if (code) {

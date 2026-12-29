@@ -511,6 +511,15 @@ test('formulas are paired the way Obsidian pairs them in live preview', () => {
   const x = dollars.toString().indexOf('x');
   const [three] = new NoteBlocks(dollars).previewRegions(x, x + 1, 'y');
   assert.deepEqual(three.kind === 'block' && [three.from, three.to], [0, dollars.line(3).to], '$$$ opens a formula, as in Obsidian');
+
+  const stray = Text.of(['$$\\begin{align*}', 'a &= 1', '\\end{align*}$$ kostet $$$', 'text', '```', 'c', '```']);
+  const strayBlocks = new NoteBlocks(stray);
+  const a = stray.toString().indexOf('a &= 1');
+  const [formula] = strayBlocks.previewRegions(a, a + 6, 'a &= 2');
+  assert.deepEqual(formula.kind === 'block' && [formula.from, formula.to], [0, stray.line(3).to], 'a $$ left open on the closing line keeps the formula before it');
+  const c = stray.toString().indexOf('\nc\n') + 1;
+  const [code] = strayBlocks.previewRegions(c, c + 1, 'd');
+  assert.deepEqual(code.kind === 'block' && [code.from, code.to], [stray.line(5).from, stray.line(7).to], 'and the code block after it is found');
 });
 
 test('added lines join the table, quote or code block they continue or go into', () => {
