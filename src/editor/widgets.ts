@@ -420,11 +420,12 @@ function buildChangeCard(view: EditorView, item: RenderItem, agentName: string, 
   }
   const buttons = card.createDiv({ cls: 'tephra-card__actions' });
   replyButton(buttons, item, actions);
+  // Same order as on a suggestion card: keeping sits where accepting does, reverting where rejecting does.
+  iconButton(buttons, 'check', t('widget.keep'), 'accept', () => actions.keepChange(item.id));
   const revert = iconButton(buttons, 'undo-2', t('widget.revert'), 'reject', () => actions.revertChange(item.id, currentRange(view, item.id)), !item.revertible);
   if (!item.revertible) {
     revert.setAttr('title', t('widget.notRevertible'));
   }
-  iconButton(buttons, 'check', t('widget.keep'), 'accept', () => actions.keepChange(item.id));
   return card;
 }
 

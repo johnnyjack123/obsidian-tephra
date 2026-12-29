@@ -2324,10 +2324,11 @@ export class ChatView extends ItemView {
       });
       button(controls, { icon: 'x', ariaLabel: t('annotations.rejectOne', { label: annotation.label }), variant: 'reject' }, () => services.annotations.rejectSuggestion(annotation.id));
     } else if (annotation.kind === 'change' && annotation.status === 'open') {
+      // Same order as a suggestion row: keep where accept is, revert where reject is.
+      button(controls, { icon: 'check', ariaLabel: t('annotations.keepOne', { label: annotation.label }), variant: 'accept' }, () => services.annotations.keepChange(annotation.id));
       button(controls, { icon: 'undo-2', ariaLabel: t('annotations.revertOne', { label: annotation.label }), variant: 'reject' }, () => {
         void services.annotations.revertChange(annotation.id);
       });
-      button(controls, { icon: 'check', ariaLabel: t('annotations.keepOne', { label: annotation.label }), variant: 'accept' }, () => services.annotations.keepChange(annotation.id));
     } else if (annotation.kind === 'comment') {
       if (annotation.status === 'open') {
         button(controls, { icon: 'check', ariaLabel: t('annotations.resolveOne', { label: annotation.label }), variant: 'accept' }, () => services.annotations.resolveComment(annotation.id));
