@@ -10,6 +10,7 @@ import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } from '../i18n';
 import type { OwnedAnnotation } from '../services/AnnotationService';
+import { chatDraftKey, newChatDraftKey } from '../services/DraftStore';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
@@ -116,6 +117,8 @@ export class ChatView extends ItemView {
   private slashEl!: HTMLElement;
   private refsEl!: HTMLElement;
   private textarea!: HTMLTextAreaElement;
+  /** Key of the draft the message box holds; each chat keeps its own. */
+  private draftKey: string | null = null;
   private pillsEl!: HTMLElement;
   private contextEl!: HTMLElement;
   private sendButton!: HTMLButtonElement;
@@ -214,6 +217,10 @@ export class ChatView extends ItemView {
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
           this.notePath = file.path;
+          // The draft of a new chat follows its note (the plugin moves the stored one).
+          if (this.draftKey === newChatDraftKey(oldPath)) {
+            this.draftKey = newChatDraftKey(file.path);
+          }
           this.renderHeader();
         }
       }),
@@ -376,8 +383,7 @@ export class ChatView extends ItemView {
    */
   setDraft(text: string, append = false): void {
     this.switchTab('chat');
-    this.textarea.value = append && this.textarea.value ? `${this.textarea.value}\n${text}` : text;
-    this.autosize();
+    this.setComposerText(append && this.textarea.value ? `${this.textarea.value}\n${text}` : text);
     this.focusComposer();
   }
 
@@ -683,6 +689,10 @@ export class ChatView extends ItemView {
     this.annotationsPanel.toggleClass('is-hidden', overview || this.tab !== 'annotations');
     this.cardsPanel.toggleClass('is-hidden', overview || this.tab !== 'cards');
     this.composerEl.toggleClass('is-hidden', overview || this.tab !== 'chat');
+    // A draft put into the hidden box could not be measured.
+    if (!overview && this.tab === 'chat') {
+      this.autosize();
+    }
   }
 
   private renderPanelContent(): void {
@@ -1242,10 +1252,14 @@ export class ChatView extends ItemView {
     this.textarea.addEventListener('input', () => {
       this.autosize();
       this.updateSlash();
+      this.storeDraft();
     });
     this.textarea.addEventListener('keydown', (event) => this.onComposerKey(event));
+    // A draft shown while the view was hidden had no height to measure.
+    this.textarea.addEventListener('focus', () => this.autosize());
     this.textarea.addEventListener('blur', () => {
       window.setTimeout(() => this.hideSlash(), 150);
+      void this.services.drafts.flush();
     });
 
     const bar = card.createDiv({ cls: 'tephra-composer__bar' });
@@ -1264,7 +1278,51 @@ export class ChatView extends ItemView {
 
   private autosize(): void {
     this.textarea.setCssProps({ '--tephra-input-height': 'auto' });
-    this.textarea.setCssProps({ '--tephra-input-height': `${Math.min(this.textarea.scrollHeight, 240)}px` });
+    const height = this.textarea.scrollHeight;
+    // A hidden view measures nothing; it is measured again on focus.
+    this.textarea.setCssProps({ '--tephra-input-height': height > 0 ? `${Math.min(height, 240)}px` : 'auto' });
+  }
+
+  /** The draft the message box should hold: the chat's own, or that of the new chat of the note. */
+  private currentDraftKey(): string | null {
+    if (this.sessionId) {
+      return chatDraftKey(this.sessionId);
+    }
+    return this.notePath ? newChatDraftKey(this.notePath) : null;
+  }
+
+  /** Puts the draft of the chat now shown into the message box, when the box held another chat's. */
+  private showDraft(): void {
+    const key = this.currentDraftKey();
+    if (key === this.draftKey) {
+      return;
+    }
+    this.draftKey = key;
+    this.textarea.value = key ? this.services.drafts.get(key) : '';
+    this.autosize();
+    this.hideSlash();
+  }
+
+  private storeDraft(): void {
+    if (this.draftKey) {
+      this.services.drafts.set(this.draftKey, this.textarea.value);
+    }
+  }
+
+  /** Replaces the text of the message box and remembers it as the chat's draft. */
+  private setComposerText(text: string): void {
+    this.textarea.value = text;
+    this.autosize();
+    this.storeDraft();
+  }
+
+  /** Replaces a chat's draft, and the text of the message box while it holds that draft. */
+  private replaceDraft(key: string, text: string): void {
+    this.services.drafts.set(key, text);
+    if (this.draftKey === key) {
+      this.textarea.value = text;
+      this.autosize();
+    }
   }
 
   private onComposerKey(event: KeyboardEvent): void {
@@ -1281,9 +1339,8 @@ export class ChatView extends ItemView {
         event.preventDefault();
         const command = this.slashMatches[this.slashIndex];
         if (event.key === 'Tab' && command.argument) {
-          this.textarea.value = `/${displayName(command, this.slashQuery())} `;
+          this.setComposerText(`/${displayName(command, this.slashQuery())} `);
           this.hideSlash();
-          this.autosize();
         } else {
           this.executeFromPopover(command);
         }
@@ -1302,8 +1359,7 @@ export class ChatView extends ItemView {
   }
 
   private executeFromPopover(command: SlashCommand): void {
-    this.textarea.value = '';
-    this.autosize();
+    this.setComposerText('');
     this.hideSlash();
     this.runCommand(command.id, '');
   }
@@ -1374,8 +1430,7 @@ export class ChatView extends ItemView {
 
   private openSlashHelp(): void {
     this.switchTab('chat');
-    this.textarea.value = '/';
-    this.autosize();
+    this.setComposerText('/');
     this.focusComposer();
     this.updateSlash();
   }
@@ -1383,6 +1438,7 @@ export class ChatView extends ItemView {
   private renderComposerState(): void {
     const session = this.currentSession();
     const running = session ? this.services.runner.isRunning(session.id) : false;
+    this.showDraft();
     this.textarea.disabled = !this.notePath;
     this.updatePlaceholder();
     this.sendButton.empty();
@@ -1739,7 +1795,8 @@ export class ChatView extends ItemView {
   }
 
   private async send(): Promise<void> {
-    let text = this.textarea.value.trim();
+    const typed = this.textarea.value;
+    let text = typed.trim();
     if (!text || !this.notePath) {
       return;
     }
@@ -1754,8 +1811,7 @@ export class ChatView extends ItemView {
           new Notice(t('notice.unknownCommand', { name: slash.name }));
           return;
         }
-        this.textarea.value = '';
-        this.autosize();
+        this.setComposerText('');
         this.hideSlash();
         this.runCommand(command.id, slash.argument);
         return;
@@ -1766,10 +1822,10 @@ export class ChatView extends ItemView {
       return;
     }
     if (!session) {
-      session = this.services.sessions.create(this.notePath, this.draftMode, this.draftProfileId, this.draftWeb);
-      session.effort = this.draftEffort;
-      session.model = this.draftModel;
-      this.sessionId = session.id;
+      session = this.ensureSession();
+      if (!session) {
+        return;
+      }
       this.renderAll();
     }
     const profile = this.currentProfile();
@@ -1780,15 +1836,15 @@ export class ChatView extends ItemView {
     const key = this.notePath;
     const attached = await this.currentReferences(this.services.references.list(key));
     const taken = this.services.references.take(key);
-    this.textarea.value = '';
-    this.autosize();
+    const draftKey = chatDraftKey(session.id);
+    this.replaceDraft(draftKey, '');
     const result = await this.services.runner.send(session, text, attached);
     const userMessagesAfter = session.messages.filter((m) => m.role === 'user').length;
     if (userMessagesAfter === userMessagesBefore) {
       // The message was not sent (consent declined or configuration error): keep the draft.
-      if (!this.textarea.value) {
-        this.textarea.value = text;
-        this.autosize();
+      // It goes back to its own chat, also when the user has switched to another one meanwhile.
+      if (!this.services.drafts.get(draftKey)) {
+        this.replaceDraft(draftKey, typed);
       }
       this.services.references.restore(key, taken);
     }
@@ -1931,6 +1987,11 @@ export class ChatView extends ItemView {
     session.effort = this.draftEffort;
     session.model = this.draftModel;
     this.sessionId = session.id;
+    // What the user typed into the new chat stays in the box, now as the draft of the chat.
+    this.services.drafts.move(newChatDraftKey(this.notePath), chatDraftKey(session.id));
+    if (this.draftKey === newChatDraftKey(this.notePath)) {
+      this.draftKey = chatDraftKey(session.id);
+    }
     return session;
   }
 

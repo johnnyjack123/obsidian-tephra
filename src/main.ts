@@ -15,6 +15,7 @@ import { EndpointApprovals } from './services/EndpointApprovals';
 import { AnnotationService } from './services/AnnotationService';
 import { BaseReader } from './services/BaseReader';
 import { CursorService } from './services/CursorService';
+import { DraftStore } from './services/DraftStore';
 import { FlashcardService } from './services/FlashcardService';
 import { ModelCatalog } from './services/ModelCatalog';
 import { ModelLists } from './services/ModelLists';
@@ -49,6 +50,7 @@ export default class TephraPlugin extends Plugin {
   private cursor!: CursorService;
   private bridge!: EditorBridge;
   private references!: ReferenceStore;
+  private drafts!: DraftStore;
   private web!: WebResearch;
   private catalog!: ModelCatalog;
   private modelLists!: ModelLists;
@@ -75,6 +77,11 @@ export default class TephraPlugin extends Plugin {
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
+    this.drafts = new DraftStore(folder);
+    await this.drafts.load();
+    this.drafts.retainChats((id) => this.sessions.get(id) !== undefined);
+    // A deleted chat takes its draft along.
+    this.registerEvent(this.sessions.onSessionsChanged(() => this.drafts.retainChats((id) => this.sessions.get(id) !== undefined)));
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(folder, 'models-dev.json', () => this.config.modelsDev);
     this.modelLists = new ModelLists((profile) => {
@@ -113,6 +120,7 @@ export default class TephraPlugin extends Plugin {
       notes: this.notes,
       bridge: this.bridge,
       references: this.references,
+      drafts: this.drafts,
       catalog: this.catalog,
       models: this.modelLists,
       flashcards: this.flashcards,
@@ -197,6 +205,7 @@ export default class TephraPlugin extends Plugin {
           this.sessions.handleRename(oldPath, file.path);
           this.cursor.rename(oldPath, file.path);
           this.references.rename(oldPath, file.path);
+          this.drafts.rename(oldPath, file.path);
           this.flashcards.rename(oldPath, file.path);
           this.bridge.refreshAll();
         } else if (file instanceof TFolder) {
@@ -211,6 +220,7 @@ export default class TephraPlugin extends Plugin {
       this.app.vault.on('delete', (file) => {
         if (file instanceof TFile) {
           this.sessions.handleDelete(file.path);
+          this.drafts.forgetNote(file.path);
           // Cards are set aside, not deleted: restoring the note (trash, sync) brings them back.
           this.flashcards.orphanDeck(file.path);
         } else if (file instanceof TFolder) {
@@ -308,6 +318,7 @@ export default class TephraPlugin extends Plugin {
     void this.sessions.flush();
     void this.flashcards.flush();
     void this.agentUrls.flush();
+    void this.drafts.flush();
   }
 
   private async saveSettings(): Promise<void> {

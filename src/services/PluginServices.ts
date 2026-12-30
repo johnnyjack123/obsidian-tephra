@@ -5,6 +5,7 @@ import type { TephraSettings } from '../settings';
 import type { Session } from '../types';
 import type { AnnotationService } from './AnnotationService';
 import type { CursorService } from './CursorService';
+import type { DraftStore } from './DraftStore';
 import type { EndpointApprovals } from './EndpointApprovals';
 import type { FlashcardService } from './FlashcardService';
 import type { ModelCatalog } from './ModelCatalog';
@@ -35,6 +36,8 @@ export interface PluginServices {
   bridge: EditorBridge;
   /** Passages attached to the message being written. */
   references: ReferenceStore;
+  /** Unsent text of the message box, per chat. */
+  drafts: DraftStore;
   /** models.dev lookup of context windows and list prices. */
   catalog: ModelCatalog;
   /** Model lists of the endpoints, for the model picker. */
