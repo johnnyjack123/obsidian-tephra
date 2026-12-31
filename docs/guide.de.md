@@ -225,7 +225,7 @@ Tephra verbindet sich nur mit dem, was du einrichtest oder einschaltest. Es gibt
 
 Sitzungen liegen als JSON-Dateien in `.obsidian/plugins/tephra/sessions/`, eine Datei pro Sitzung. Dazu gehören Verlauf, Freigaben, Kommentare, Pings, Vorschläge und markierte Änderungen. In deinen Notizen landet nur der Text, den du angenommen hast (Modus *Vorschläge*) oder den der Agent im Modus *Bearbeiten* geschrieben hat.
 
-Entwürfe aus dem Eingabefeld, die du noch nicht gesendet hast, liegen im lokalen Speicher von Obsidian auf diesem Gerät, nicht im Vault und nicht in einer synchronisierten Datei. Das Plugin behält die 200 zuletzt geänderten. Ein Entwurf über 100.000 Zeichen bleibt nur, bis Obsidian geschlossen wird; das Plugin sagt dir dann Bescheid. Ein Entwurf verschwindet, sobald du ihn sendest oder das Feld leerst. Er wird auch gelöscht, wenn du seinen Chat löschst oder die Notiz eines neuen Chats, und mit *Einstellungen → Daten → Alle Chats löschen*.
+Entwürfe aus dem Eingabefeld, die du noch nicht gesendet hast, liegen im lokalen Speicher von Obsidian auf diesem Gerät, nicht im Vault und nicht in einer synchronisierten Datei. Das Plugin behält die 200 zuletzt geänderten, zusammen höchstens 500.000 Zeichen; darüber fallen die ältesten weg. Ein Entwurf über 100.000 Zeichen wird nicht gespeichert: Er bleibt nur, bis Obsidian geschlossen oder das Plugin neu geladen wird, und das Plugin sagt dir dann Bescheid. Ein Entwurf verschwindet, sobald du ihn sendest oder das Feld leerst. Er wird auch gelöscht, wenn du seinen Chat löschst oder die Notiz eines neuen Chats, und mit *Einstellungen → Daten → Alle Chats löschen*.
 
 Lernkarten liegen in `.obsidian/plugins/tephra/flashcards/`, eine Datei pro Notiz mit ihren Lernsets, Favoriten und der letzten Prüfung von Erklärungen. Wird die Notiz gelöscht, legt das Plugin die Datei 30 Tage beiseite: Stellst du die Notiz wieder her (Papierkorb, Sync), sind die Sets wieder da. Danach wird die Datei gelöscht.
 
@@ -259,7 +259,7 @@ npm run build
 
 Danach `main.js`, `manifest.json` und `styles.css` in den Ordner `<Vault>/.obsidian/plugins/tephra/` kopieren und das Plugin aktivieren.
 
-Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
+Für die Entwicklung: `npm run dev` baut bei jeder Änderung neu. `npm test` führt die Unit-Tests der Kernlogik aus. Abgedeckt sind Anker, Zitate, Edit-Prüfung, Markdown- und Formelbereinigung, Verlauf, Sitzungen, Entwürfe, Stream-Parser, Statistik, Webadressen, Slash-Befehle und Übersetzungen.
 
 ## Anbieter einrichten
 

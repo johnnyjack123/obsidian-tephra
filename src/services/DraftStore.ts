@@ -2,7 +2,7 @@ import type { App } from 'obsidian';
 
 /** Upper bound of remembered drafts; the ones changed longest ago are forgotten first. */
 const MAX_DRAFTS = 200;
-/** Longest draft kept across restarts; a longer one stays until Obsidian closes. */
+/** Longest draft kept across restarts; a longer one is only kept in memory, until Obsidian closes or the plugin reloads. */
 const MAX_STORED_DRAFT_CHARS = 100_000;
 /** Upper bound of all stored drafts together: local storage is small and shared with Obsidian and other plugins. */
 const MAX_STORED_TOTAL_CHARS = 500_000;
@@ -17,6 +17,8 @@ interface StoredDraft {
   text: string;
   /** Time of the last change. */
   at: number;
+  /** Drafts of chats: when the chat was last found at startup. */
+  seen?: number;
 }
 
 interface StoredDrafts {
@@ -71,6 +73,8 @@ export class DraftStore {
   private drafts = new Map<string, StoredDraft>();
   private readonly listeners = new Set<(change: DraftChange) => void>();
   private timer: number | null = null;
+  /** Chats that existed at the last {@link trackChats}; `null` before the first. */
+  private knownChats: Set<string> | null = null;
   /** Start of the changes the next save will write. */
   private pendingSince: number | null = null;
   /** Changes not written yet; a failed save keeps it set so that the next flush tries again. */
@@ -95,10 +99,11 @@ export class DraftStore {
           entry[1] !== null &&
           typeof entry[1].text === 'string' &&
           entry[1].text !== '' &&
-          Number.isFinite(entry[1].at),
+          Number.isFinite(entry[1].at) &&
+          (entry[1].seen === undefined || Number.isFinite(entry[1].seen)),
       );
       entries.sort((a, b) => a[1].at - b[1].at);
-      this.drafts = new Map(storable(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at }])));
+      this.drafts = new Map(storable(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at, seen: draft.seen }])));
     } catch (error) {
       console.warn('[tephra] Could not read the drafts of the message box', error);
     }
@@ -132,7 +137,7 @@ export class DraftStore {
    *
    * @param key - Key from {@link chatDraftKey} or {@link newChatDraftKey}.
    * @param text - The text in the message box, unchanged.
-   * @returns `false` if the draft is too long to be kept across a restart; it stays until Obsidian closes.
+   * @returns `false` if the draft is too long to be kept across a restart; it is then only kept in memory.
    */
   set(key: string, text: string): boolean {
     const kept = text.length <= MAX_STORED_DRAFT_CHARS;
@@ -183,17 +188,20 @@ export class DraftStore {
   rename(oldPath: string, newPath: string): void {
     const from = newChatDraftKey(oldPath);
     const to = newChatDraftKey(newPath);
-    const draft = this.drafts.get(from);
-    if (from === to || (!draft && !this.drafts.has(to))) {
+    if (from === to) {
       return;
     }
-    // A draft still stored under the new path belonged to a note that is gone.
-    this.drafts.delete(to);
-    this.drafts.delete(from);
-    if (draft) {
-      this.drafts.set(to, { text: draft.text, at: Date.now() });
+    const draft = this.drafts.get(from);
+    if (draft || this.drafts.has(to)) {
+      // A draft still stored under the new path belonged to a note that is gone.
+      this.drafts.delete(to);
+      this.drafts.delete(from);
+      if (draft) {
+        this.drafts.set(to, { text: draft.text, at: Date.now() });
+      }
+      this.scheduleSave();
     }
-    this.scheduleSave();
+    // Also without a draft: a box on the note's new chat keeps following the note.
     this.emit({ key: to, text: draft?.text ?? '', from });
   }
 
@@ -227,16 +235,43 @@ export class DraftStore {
   }
 
   /**
-   * Forgets the drafts of chats that no longer exist and were last changed
-   * long enough ago. A younger one is kept: its chat may only be missing for
-   * now, e.g. while its file is still being synced.
+   * Forgets the drafts of chats that have been missing at startup for long
+   * enough. One missing for a shorter time is kept: its file may still be
+   * syncing. Called at startup; it notes which chats were found.
    *
    * @param exists - Tells whether a session id still names a chat.
-   * @param minAgeMs - How long a draft of a missing chat is kept.
+   * @param minMissingMs - How long a chat may be missing before its draft is forgotten.
    */
-  retainChats(exists: (sessionId: string) => boolean, minAgeMs: number): void {
-    const before = Date.now() - minAgeMs;
-    this.forgetWhere((key, draft) => key.startsWith(CHAT_PREFIX) && draft.at < before && !exists(key.slice(CHAT_PREFIX.length)));
+  retainChats(exists: (sessionId: string) => boolean, minMissingMs: number): void {
+    const now = Date.now();
+    let found = false;
+    for (const [key, draft] of this.drafts) {
+      if (key.startsWith(CHAT_PREFIX) && exists(key.slice(CHAT_PREFIX.length))) {
+        draft.seen = now;
+        found = true;
+      }
+    }
+    if (found) {
+      this.scheduleSave();
+    }
+    const before = now - minMissingMs;
+    this.forgetWhere((key, draft) => key.startsWith(CHAT_PREFIX) && (draft.seen ?? draft.at) < before && !exists(key.slice(CHAT_PREFIX.length)));
+  }
+
+  /**
+   * Forgets the drafts of chats that existed at the previous call and are gone
+   * now, i.e. were deleted. The first call only notes which chats exist, so a
+   * chat whose file could not be loaded keeps its draft.
+   *
+   * @param sessionIds - Ids of all chats now.
+   */
+  trackChats(sessionIds: Iterable<string>): void {
+    const now = new Set(sessionIds);
+    const known = this.knownChats;
+    this.knownChats = now;
+    if (known) {
+      this.forgetChats([...known].filter((id) => !now.has(id)));
+    }
   }
 
   /** Forgets every draft, e.g. when the user deletes all chats. */
@@ -304,6 +339,12 @@ export class DraftStore {
       this.dirty = false;
     } catch (error) {
       console.error('[tephra] Could not save the drafts of the message box', error);
+      // The older copy would bring back sent text after a restart; removing it needs no space.
+      try {
+        this.storage.saveLocalStorage(STORAGE_KEY, null);
+      } catch (removeError) {
+        console.error('[tephra] Could not remove the old drafts of the message box', removeError);
+      }
     }
   }
 }

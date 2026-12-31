@@ -35,7 +35,7 @@ import { renderSafeMarkdown, renderSafeMath } from './ui/messageViews';
 
 /** Local storage key (per vault and device, not synced): the chat tab was added to the right sidebar. */
 const SIDEBAR_PLACED_KEY = 'tephra-chat-in-sidebar';
-/** How long the draft of a chat whose file is missing at startup is kept: the file may still be syncing. */
+/** How long a chat may be missing at startup before its draft is forgotten: its file may still be syncing. */
 const MISSING_CHAT_DRAFT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
@@ -82,17 +82,12 @@ export default class TephraPlugin extends Plugin {
     this.drafts = new DraftStore(this.app);
     this.drafts.load();
     this.drafts.retainChats((id) => this.sessions.get(id) !== undefined, MISSING_CHAT_DRAFT_MS);
-    let chatIds = new Set(this.sessions.all().map((session) => session.id));
+    const chatIds = (): string[] => this.sessions.all().map((session) => session.id);
+    this.drafts.trackChats(chatIds());
     // A deleted chat takes its draft along; a chat that was only never loaded keeps it.
-    this.registerEvent(
-      this.sessions.onSessionsChanged(() => {
-        const now = new Set(this.sessions.all().map((session) => session.id));
-        this.drafts.forgetChats([...chatIds].filter((id) => !now.has(id)));
-        chatIds = now;
-      }),
-    );
-    // A phone (which has a single window) may end Obsidian in the background without unloading the plugin.
-    const appDocument = activeDocument;
+    this.registerEvent(this.sessions.onSessionsChanged(() => this.drafts.trackChats(chatIds())));
+    // A phone may end Obsidian in the background without unloading the plugin. The main window's document, also when a popout has the focus.
+    const appDocument = this.app.workspace.containerEl.doc;
     this.registerDomEvent(appDocument, 'visibilitychange', () => {
       if (appDocument.visibilityState === 'hidden') {
         this.drafts.flush();

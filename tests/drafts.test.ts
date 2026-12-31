@@ -19,6 +19,11 @@ class FakeStorage implements DraftStorage {
   }
 
   saveLocalStorage(key: string, data: unknown): void {
+    if (data === null) {
+      // Removing needs no space, so it works also when the storage is full.
+      this.stored.delete(key);
+      return;
+    }
     if (this.fail) {
       throw new Error('quota exceeded');
     }
@@ -109,6 +114,61 @@ test("a draft left under a renamed note's new path belonged to a note that is go
   drafts.rename('Leer.md', 'Weg.md');
   assert.equal(drafts.get(newChatDraftKey('Weg.md')), '', 'also when the renamed note had no draft');
   assert.deepEqual(changes, [{ key: newChatDraftKey('Weg.md'), text: '', from: newChatDraftKey('Leer.md') }]);
+  drafts.flush();
+});
+
+test('renaming a note without any draft is still announced, so that its empty box follows the note', () => {
+  const drafts = new DraftStore(new FakeStorage());
+  const changes: DraftChange[] = [];
+  drafts.onChange((change) => changes.push(change));
+  drafts.rename('Untitled.md', 'Meeting.md');
+  assert.deepEqual(changes, [{ key: newChatDraftKey('Meeting.md'), text: '', from: newChatDraftKey('Untitled.md') }]);
+  // The box now types under the new path; sending moves it to the chat and leaves nothing behind.
+  drafts.set(newChatDraftKey('Meeting.md'), 'Frage');
+  drafts.move(newChatDraftKey('Meeting.md'), chatDraftKey('s-m'));
+  assert.equal(drafts.get(newChatDraftKey('Untitled.md')), '', 'the next new note of that name starts empty');
+  assert.equal(drafts.get(chatDraftKey('s-m')), 'Frage');
+  drafts.rename('Gleich.md', 'Gleich.md');
+  assert.equal(changes.length, 4, 'no change for a rename onto the same path');
+  drafts.flush();
+});
+
+test('a chat missing at startup keeps its draft until it has been missing for the whole grace period', () => {
+  atTime((advance) => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const storage = new FakeStorage();
+    const drafts = new DraftStore(storage);
+    drafts.set(chatDraftKey('s-alt'), 'lange nicht angefasst');
+    drafts.flush();
+    advance(40 * DAY);
+    let start = restart(storage);
+    start.retainChats(() => true, 30 * DAY);
+    start.flush();
+    advance(5 * DAY);
+    start = restart(storage);
+    start.retainChats(() => false, 30 * DAY);
+    assert.equal(start.get(chatDraftKey('s-alt')), 'lange nicht angefasst', 'an old draft whose chat was found 5 days ago stays');
+    start.flush();
+    advance(31 * DAY);
+    start = restart(storage);
+    start.retainChats(() => false, 30 * DAY);
+    assert.equal(start.get(chatDraftKey('s-alt')), '', 'missing since its last sighting for more than 30 days');
+    start.flush();
+  });
+});
+
+test('only chats that disappear while running lose their drafts, not chats that were never loaded', () => {
+  const drafts = new DraftStore(new FakeStorage());
+  drafts.set(chatDraftKey('s-a'), 'A');
+  drafts.set(chatDraftKey('s-b'), 'B');
+  drafts.set(chatDraftKey('s-unloaded'), 'Datei kaputt oder noch nicht da');
+  drafts.trackChats(['s-a', 's-b']);
+  assert.equal(drafts.get(chatDraftKey('s-unloaded')), 'Datei kaputt oder noch nicht da', 'the first call only notes the chats');
+  drafts.trackChats(['s-a', 's-b', 's-new']);
+  drafts.trackChats(['s-a', 's-new']);
+  assert.equal(drafts.get(chatDraftKey('s-a')), 'A');
+  assert.equal(drafts.get(chatDraftKey('s-b')), '', 'deleted');
+  assert.equal(drafts.get(chatDraftKey('s-unloaded')), 'Datei kaputt oder noch nicht da');
   drafts.flush();
 });
 
@@ -255,6 +315,18 @@ test('saving: nothing pending writes nothing, a failed save is tried again, and 
   assert.equal(restart(storage).get(chatDraftKey('s-a')), 'wichtig', 'the next flush writes what failed');
   drafts.flush();
   assert.equal(storage.writes, 1, 'and only once');
+
+  // Full storage when a sent draft is cleared: the older copy must not bring the text back.
+  storage.fail = true;
+  console.error = () => undefined;
+  try {
+    drafts.set(chatDraftKey('s-a'), '');
+    drafts.flush();
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), '', 'the stale copy is removed');
+  storage.fail = false;
 
   atTime((advance) => {
     const typing = new FakeStorage();

@@ -211,7 +211,7 @@ export const en = {
   'notice.openNoteFirst': 'Open a note first.',
   'notice.tooManyRefs': 'At most {max} passages per message.',
   'notice.busy': 'The agent is still working.',
-  'notice.draftTooLong': 'This draft is very long and is only kept until Obsidian closes.',
+  'notice.draftTooLong': 'This draft is very long and will not be kept across a restart.',
   'notice.linkMissing': '“{link}” does not exist. Links in the chat only open existing notes.',
   'notice.pinned': 'Chat pinned to this note.',
   'notice.unpinned': 'Chat follows the active note again.',

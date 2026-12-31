@@ -210,7 +210,7 @@ export const de: Messages = {
   'notice.openNoteFirst': 'Öffne zuerst eine Notiz.',
   'notice.tooManyRefs': 'Höchstens {max} Stellen pro Nachricht.',
   'notice.busy': 'Der Agent arbeitet noch.',
-  'notice.draftTooLong': 'Dieser Entwurf ist sehr lang und bleibt nur erhalten, bis Obsidian geschlossen wird.',
+  'notice.draftTooLong': 'Dieser Entwurf ist sehr lang und wird nicht über einen Neustart hinweg gespeichert.',
   'notice.linkMissing': '„{link}“ gibt es nicht. Links im Chat öffnen nur vorhandene Notizen.',
   'notice.pinned': 'Chat an diese Notiz geheftet.',
   'notice.unpinned': 'Chat folgt wieder der aktiven Notiz.',

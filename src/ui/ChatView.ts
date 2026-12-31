@@ -224,6 +224,10 @@ export class ChatView extends ItemView {
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
           this.notePath = file.path;
+          // The draft of a new chat follows its note (the plugin moves the stored one).
+          if (this.draftKey === newChatDraftKey(oldPath)) {
+            this.draftKey = newChatDraftKey(file.path);
+          }
           this.renderHeader();
           // A chat without messages names its note.
           if (!this.emptyEl.hasClass('is-hidden')) {
@@ -311,7 +315,6 @@ export class ChatView extends ItemView {
     }
   }
 
-  /** Clears the view. */
   /** Measures the message box again once it has a size, e.g. when a collapsed sidebar opens. */
   onResize(): void {
     if (this.textarea && !this.overview && this.tab === 'chat') {
@@ -319,6 +322,7 @@ export class ChatView extends ItemView {
     }
   }
 
+  /** Clears the view. */
   async onClose(): Promise<void> {
     this.stopLiveTimers();
     if (this.overviewFrame !== null) {
@@ -1410,6 +1414,8 @@ export class ChatView extends ItemView {
   }
 
   private updateSlash(): void {
+    // The user typed: a list opened over a draft is an ordinary one from now on.
+    this.slashOverDraft = false;
     const value = this.textarea.value;
     if (!value.startsWith('/') || value.startsWith('//') || /\s/.test(value)) {
       this.hideSlash();
@@ -1471,8 +1477,10 @@ export class ChatView extends ItemView {
 
   private openSlashHelp(): void {
     this.switchTab('chat');
-    if (this.textarea.value === '') {
-      this.setComposerText('/');
+    if (this.textarea.value === '' || this.textarea.value === '/') {
+      // Shown, not stored: the slash only opens the list and is no draft.
+      this.textarea.value = '/';
+      this.autosize();
       this.focusComposer();
       this.updateSlash();
       return;
@@ -1889,6 +1897,8 @@ export class ChatView extends ItemView {
     const taken = this.services.references.take(key);
     const draftKey = chatDraftKey(session.id);
     this.replaceDraft(draftKey, '');
+    // Written at once: a crash right after sending must not bring the text back.
+    this.services.drafts.flush();
     const result = await this.services.runner.send(session, text, attached);
     const userMessagesAfter = session.messages.filter((m) => m.role === 'user').length;
     if (userMessagesAfter === userMessagesBefore) {
