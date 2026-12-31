@@ -226,10 +226,6 @@ export class ChatView extends ItemView {
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
           this.notePath = file.path;
-          // The draft of a new chat follows its note (the plugin moves the stored one).
-          if (this.draftKey === newChatDraftKey(oldPath)) {
-            this.draftKey = newChatDraftKey(file.path);
-          }
           this.renderHeader();
           // A chat without messages names its note.
           if (!this.emptyEl.hasClass('is-hidden')) {
@@ -1345,19 +1341,21 @@ export class ChatView extends ItemView {
 
   /** Keeps the box in step with its draft when another chat view or the plugin changed it. */
   private draftChanged(change: DraftChange): void {
+    // Read from the store, not the event: a listener that changes the draft again announces the newer text first.
+    const text = this.services.drafts.get(change.key);
     if (change.from !== undefined && change.from === this.draftKey) {
       this.draftKey = change.key;
       // A draft the store let go over its limit is still in the box: it stays, under the new key.
-      if (change.text === '' && this.textarea.value !== '' && !this.slashPlaceholder) {
+      if (text === '' && this.textarea.value !== '' && !this.slashPlaceholder) {
         this.storeDraft();
         return;
       }
     }
-    if (change.key !== this.draftKey || this.textarea.value === change.text) {
+    if (change.key !== this.draftKey || this.textarea.value === text) {
       return;
     }
     this.slashPlaceholder = false;
-    this.textarea.value = change.text;
+    this.textarea.value = text;
     this.autosize();
     this.hideSlash();
   }
@@ -1487,7 +1485,8 @@ export class ChatView extends ItemView {
     this.textarea.removeAttribute('aria-activedescendant');
     if (this.slashPlaceholder) {
       this.slashPlaceholder = false;
-      if (this.textarea.value === '/') {
+      // A slash the user typed and kept is a draft and stays.
+      if (this.textarea.value === '/' && (!this.draftKey || this.services.drafts.get(this.draftKey) === '')) {
         this.textarea.value = '';
         this.autosize();
       }
@@ -1874,6 +1873,11 @@ export class ChatView extends ItemView {
   }
 
   private async send(): Promise<void> {
+    // The send button while the slash only opens the command list: nothing to send.
+    if (this.slashPlaceholder) {
+      this.hideSlash();
+      return;
+    }
     const typed = this.textarea.value;
     let text = typed.trim();
     if (!text || !this.notePath) {

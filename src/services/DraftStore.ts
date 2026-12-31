@@ -18,7 +18,7 @@ interface StoredDraft {
   text: string;
   /** Time of the last change. */
   at: number;
-  /** Drafts of chats: when the chat was last found at startup. */
+  /** Drafts of chats: when the chat was last known to exist (at startup, at saves, when Obsidian closes). */
   seen?: number;
 }
 

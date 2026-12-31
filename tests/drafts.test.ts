@@ -408,6 +408,21 @@ test('a chat that stays open for weeks counts as seen when Obsidian closes', () 
   });
 });
 
+test('saving notes only the chats that are there as seen, so a missing chat keeps its old sighting', () => {
+  atTime((advance) => {
+    const storage = new FakeStorage();
+    const drafts = new DraftStore(storage);
+    drafts.set(chatDraftKey('s-missing'), 'Datei fehlt');
+    drafts.set(chatDraftKey('s-a'), 'da');
+    drafts.trackChats(['s-a']);
+    advance(1000);
+    drafts.flush();
+    const stored = JSON.parse(storage.stored.get(KEY) ?? '{}') as { drafts: Record<string, { at: number; seen?: number }> };
+    assert.equal(stored.drafts[chatDraftKey('s-a')].seen, Date.now());
+    assert.equal(stored.drafts[chatDraftKey('s-missing')].seen, undefined);
+  });
+});
+
 test('a broken sighting time does not drop the draft', () => {
   const storage = new FakeStorage();
   storage.stored.set(KEY, JSON.stringify({ schema: 1, drafts: { 'chat:s-a': { text: 'bleibt', at: 1, seen: 'gestern' } } }));
