@@ -35,6 +35,8 @@ import { renderSafeMarkdown, renderSafeMath } from './ui/messageViews';
 
 /** Local storage key (per vault and device, not synced): the chat tab was added to the right sidebar. */
 const SIDEBAR_PLACED_KEY = 'tephra-chat-in-sidebar';
+/** How long the draft of a chat whose file is missing at startup is kept: the file may still be syncing. */
+const MISSING_CHAT_DRAFT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * Tephra: a sidebar AI agent that only sees the notes the user
@@ -77,11 +79,26 @@ export default class TephraPlugin extends Plugin {
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
-    this.drafts = new DraftStore(folder);
-    await this.drafts.load();
-    this.drafts.retainChats((id) => this.sessions.get(id) !== undefined);
-    // A deleted chat takes its draft along.
-    this.registerEvent(this.sessions.onSessionsChanged(() => this.drafts.retainChats((id) => this.sessions.get(id) !== undefined)));
+    this.drafts = new DraftStore(this.app);
+    this.drafts.load();
+    this.drafts.retainChats((id) => this.sessions.get(id) !== undefined, MISSING_CHAT_DRAFT_MS);
+    let chatIds = new Set(this.sessions.all().map((session) => session.id));
+    // A deleted chat takes its draft along; a chat that was only never loaded keeps it.
+    this.registerEvent(
+      this.sessions.onSessionsChanged(() => {
+        const now = new Set(this.sessions.all().map((session) => session.id));
+        this.drafts.forgetChats([...chatIds].filter((id) => !now.has(id)));
+        chatIds = now;
+      }),
+    );
+    // A phone (which has a single window) may end Obsidian in the background without unloading the plugin.
+    const appDocument = activeDocument;
+    this.registerDomEvent(appDocument, 'visibilitychange', () => {
+      if (appDocument.visibilityState === 'hidden') {
+        this.drafts.flush();
+      }
+    });
+    this.registerEvent(this.app.workspace.on('quit', () => this.drafts.flush()));
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(folder, 'models-dev.json', () => this.config.modelsDev);
     this.modelLists = new ModelLists((profile) => {
@@ -225,6 +242,7 @@ export default class TephraPlugin extends Plugin {
           this.flashcards.orphanDeck(file.path);
         } else if (file instanceof TFolder) {
           this.sessions.handleFolderDelete(file.path);
+          this.drafts.retainNotes((path) => !path.startsWith(`${file.path}/`));
         }
       }),
     );
@@ -271,6 +289,7 @@ export default class TephraPlugin extends Plugin {
     }
     this.sessions.reconcileFolders((folder) => this.notesInFolder(folder));
     this.sessions.applyAlwaysShared();
+    this.drafts.retainNotes(exists);
     void this.flashcards.reconcile(exists);
   }
 
@@ -318,7 +337,7 @@ export default class TephraPlugin extends Plugin {
     void this.sessions.flush();
     void this.flashcards.flush();
     void this.agentUrls.flush();
-    void this.drafts.flush();
+    this.drafts.flush();
   }
 
   private async saveSettings(): Promise<void> {

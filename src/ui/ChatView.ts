@@ -10,7 +10,7 @@ import { statsByAnswer } from '../core/stats';
 import { shorten } from '../core/text';
 import { formatCost, formatNumber, formatTokens, t, tCount, type MessageKey } from '../i18n';
 import type { OwnedAnnotation } from '../services/AnnotationService';
-import { chatDraftKey, newChatDraftKey } from '../services/DraftStore';
+import { chatDraftKey, newChatDraftKey, type DraftChange } from '../services/DraftStore';
 import type { PluginServices } from '../services/PluginServices';
 import { effectiveEffort, effortLevels, type ProviderProfile } from '../settings';
 import type { Annotation, CallStats, EffortSetting, FolderGrant, PassageReference, ScopeEntry, Session, SessionMode } from '../types';
@@ -119,6 +119,12 @@ export class ChatView extends ItemView {
   private textarea!: HTMLTextAreaElement;
   /** Key of the draft the message box holds; each chat keeps its own. */
   private draftKey: string | null = null;
+  /** The message box was hidden when it was last measured. */
+  private unmeasured = false;
+  /** The user was told that the draft in the box is too long to outlast a restart. */
+  private draftTooLongTold = false;
+  /** The command list was opened from the menu over a draft, which a command picked there leaves alone. */
+  private slashOverDraft = false;
   private pillsEl!: HTMLElement;
   private contextEl!: HTMLElement;
   private sendButton!: HTMLButtonElement;
@@ -188,11 +194,12 @@ export class ChatView extends ItemView {
       component: this,
       notePath: () => this.notePath,
       session: () => this.currentSession(),
-      askAgent: (text) => this.setDraft(text),
+      askAgent: (text) => this.setDraft(text, true),
     });
     this.register(() => this.cards.destroy());
     this.composerEl = root.createDiv({ cls: 'tephra-composer' });
     this.buildComposer();
+    this.register(this.services.drafts.onChange((change) => this.draftChanged(change)));
 
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.syncWithEditor()));
     this.registerEvent(
@@ -217,11 +224,11 @@ export class ChatView extends ItemView {
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
           this.notePath = file.path;
-          // The draft of a new chat follows its note (the plugin moves the stored one).
-          if (this.draftKey === newChatDraftKey(oldPath)) {
-            this.draftKey = newChatDraftKey(file.path);
-          }
           this.renderHeader();
+          // A chat without messages names its note.
+          if (!this.emptyEl.hasClass('is-hidden')) {
+            this.renderEmptyState();
+          }
         }
       }),
     );
@@ -305,6 +312,13 @@ export class ChatView extends ItemView {
   }
 
   /** Clears the view. */
+  /** Measures the message box again once it has a size, e.g. when a collapsed sidebar opens. */
+  onResize(): void {
+    if (this.textarea && !this.overview && this.tab === 'chat') {
+      this.autosize();
+    }
+  }
+
   async onClose(): Promise<void> {
     this.stopLiveTimers();
     if (this.overviewFrame !== null) {
@@ -1058,7 +1072,7 @@ export class ChatView extends ItemView {
     for (const key of QUICK_PROMPTS.filter((prompt) => markdown || prompt !== 'empty.prompt.proofread')) {
       const chip = prompts.createEl('button', { cls: 'tephra-prompt-chip', attr: { type: 'button' } });
       chip.setText(t(key));
-      chip.addEventListener('click', () => this.setDraft(t(key)));
+      chip.addEventListener('click', () => this.setDraft(t(key), true));
     }
     el.createDiv({ cls: 'tephra-empty__hint', text: t('empty.hint') });
   }
@@ -1256,10 +1270,14 @@ export class ChatView extends ItemView {
     });
     this.textarea.addEventListener('keydown', (event) => this.onComposerKey(event));
     // A draft shown while the view was hidden had no height to measure.
-    this.textarea.addEventListener('focus', () => this.autosize());
+    this.textarea.addEventListener('focus', () => {
+      if (this.unmeasured) {
+        this.autosize();
+      }
+    });
     this.textarea.addEventListener('blur', () => {
       window.setTimeout(() => this.hideSlash(), 150);
-      void this.services.drafts.flush();
+      this.services.drafts.flush();
     });
 
     const bar = card.createDiv({ cls: 'tephra-composer__bar' });
@@ -1279,7 +1297,8 @@ export class ChatView extends ItemView {
   private autosize(): void {
     this.textarea.setCssProps({ '--tephra-input-height': 'auto' });
     const height = this.textarea.scrollHeight;
-    // A hidden view measures nothing; it is measured again on focus.
+    // A hidden view measures nothing; it is measured again when it is shown, resized or focused.
+    this.unmeasured = height === 0;
     this.textarea.setCssProps({ '--tephra-input-height': height > 0 ? `${Math.min(height, 240)}px` : 'auto' });
   }
 
@@ -1304,9 +1323,28 @@ export class ChatView extends ItemView {
   }
 
   private storeDraft(): void {
-    if (this.draftKey) {
-      this.services.drafts.set(this.draftKey, this.textarea.value);
+    if (!this.draftKey) {
+      return;
     }
+    const kept = this.services.drafts.set(this.draftKey, this.textarea.value);
+    // Told once each time a draft grows past the limit, not at every keystroke.
+    if (!kept && !this.draftTooLongTold) {
+      new Notice(t('notice.draftTooLong'));
+    }
+    this.draftTooLongTold = !kept;
+  }
+
+  /** Keeps the box in step with its draft when another chat view or the plugin changed it. */
+  private draftChanged(change: DraftChange): void {
+    if (change.from !== undefined && change.from === this.draftKey) {
+      this.draftKey = change.key;
+    }
+    if (change.key !== this.draftKey || this.textarea.value === change.text) {
+      return;
+    }
+    this.textarea.value = change.text;
+    this.autosize();
+    this.hideSlash();
   }
 
   /** Replaces the text of the message box and remembers it as the chat's draft. */
@@ -1338,7 +1376,7 @@ export class ChatView extends ItemView {
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing)) {
         event.preventDefault();
         const command = this.slashMatches[this.slashIndex];
-        if (event.key === 'Tab' && command.argument) {
+        if (event.key === 'Tab' && command.argument && !this.slashOverDraft) {
           this.setComposerText(`/${displayName(command, this.slashQuery())} `);
           this.hideSlash();
         } else {
@@ -1359,7 +1397,9 @@ export class ChatView extends ItemView {
   }
 
   private executeFromPopover(command: SlashCommand): void {
-    this.setComposerText('');
+    if (!this.slashOverDraft) {
+      this.setComposerText('');
+    }
     this.hideSlash();
     this.runCommand(command.id, '');
   }
@@ -1425,14 +1465,25 @@ export class ChatView extends ItemView {
     this.slashEl.addClass('is-hidden');
     this.slashEl.empty();
     this.slashMatches = [];
+    this.slashOverDraft = false;
     this.textarea.removeAttribute('aria-activedescendant');
   }
 
   private openSlashHelp(): void {
     this.switchTab('chat');
-    this.setComposerText('/');
+    if (this.textarea.value === '') {
+      this.setComposerText('/');
+      this.focusComposer();
+      this.updateSlash();
+      return;
+    }
+    // A draft stays in the box: the list opens over it until the user types.
     this.focusComposer();
-    this.updateSlash();
+    this.hideSlash();
+    this.slashMatches = matchCommands('');
+    this.slashIndex = 0;
+    this.slashOverDraft = true;
+    this.renderSlash();
   }
 
   private renderComposerState(): void {
@@ -1843,8 +1894,11 @@ export class ChatView extends ItemView {
     if (userMessagesAfter === userMessagesBefore) {
       // The message was not sent (consent declined or configuration error): keep the draft.
       // It goes back to its own chat, also when the user has switched to another one meanwhile.
-      if (!this.services.drafts.get(draftKey)) {
-        this.replaceDraft(draftKey, typed);
+      // A chat deleted meanwhile takes it along.
+      if (this.services.sessions.get(session.id)) {
+        const meanwhile = this.services.drafts.get(draftKey);
+        // What the user typed while waiting comes after it.
+        this.replaceDraft(draftKey, meanwhile ? `${typed}\n${meanwhile}` : typed);
       }
       this.services.references.restore(key, taken);
     }
@@ -1988,10 +2042,13 @@ export class ChatView extends ItemView {
     session.model = this.draftModel;
     this.sessionId = session.id;
     // What the user typed into the new chat stays in the box, now as the draft of the chat.
-    this.services.drafts.move(newChatDraftKey(this.notePath), chatDraftKey(session.id));
-    if (this.draftKey === newChatDraftKey(this.notePath)) {
-      this.draftKey = chatDraftKey(session.id);
+    const from = newChatDraftKey(this.notePath);
+    const to = chatDraftKey(session.id);
+    // Switched first, so that the box keeps its text while the store empties the old key.
+    if (this.draftKey === from) {
+      this.draftKey = to;
     }
+    this.services.drafts.move(from, to);
     return session;
   }
 

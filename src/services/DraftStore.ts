@@ -1,8 +1,15 @@
-import type { PluginFolder } from '../security/FileGuard';
+import type { App } from 'obsidian';
 
 /** Upper bound of remembered drafts; the ones changed longest ago are forgotten first. */
 const MAX_DRAFTS = 200;
+/** Longest draft kept across restarts; a longer one stays until Obsidian closes. */
+const MAX_STORED_DRAFT_CHARS = 100_000;
+/** Upper bound of all stored drafts together: local storage is small and shared with Obsidian and other plugins. */
+const MAX_STORED_TOTAL_CHARS = 500_000;
 const SAVE_DELAY_MS = 500;
+/** Longest time continuous typing goes without a save. */
+const SAVE_MAX_WAIT_MS = 5_000;
+const STORAGE_KEY = 'tephra-drafts';
 const CHAT_PREFIX = 'chat:';
 const NEW_CHAT_PREFIX = 'note:';
 
@@ -16,6 +23,19 @@ interface StoredDrafts {
   schema: 1;
   /** Draft key (see {@link chatDraftKey}, {@link newChatDraftKey}) → draft, oldest change first. */
   drafts: Record<string, StoredDraft>;
+}
+
+/** Where the drafts are kept: Obsidian's local storage for the vault, on this device. */
+export type DraftStorage = Pick<App, 'loadLocalStorage' | 'saveLocalStorage'>;
+
+/** A change of a draft, so that every message box showing it can follow. */
+export interface DraftChange {
+  /** Key of the changed draft. */
+  key: string;
+  /** Its text now; empty when it was forgotten. */
+  text: string;
+  /** Set when the draft moved here from this key (its note was renamed): a box showing it shows {@link key} from now on. */
+  from?: string;
 }
 
 /**
@@ -41,28 +61,31 @@ export function newChatDraftKey(path: string): string {
 
 /**
  * Remembers the unsent text of the message box per chat, across restarts,
- * so that every chat keeps its own draft. Stored in the plugin folder, not
- * in a note or in the session file, which would be rewritten at every pause
- * while the user types.
+ * so that every chat keeps its own draft. Kept in Obsidian's local storage
+ * for the vault, on this device: not in a note, not in the session file
+ * (rewritten at every pause while the user types), and not in a synced file,
+ * where an older copy from another device would bring back sent text or
+ * drop newer drafts.
  */
 export class DraftStore {
-  private readonly file = 'drafts.json';
   private drafts = new Map<string, StoredDraft>();
+  private readonly listeners = new Set<(change: DraftChange) => void>();
   private timer: number | null = null;
+  /** Start of the changes the next save will write. */
+  private pendingSince: number | null = null;
+  /** Changes not written yet; a failed save keeps it set so that the next flush tries again. */
+  private dirty = false;
 
   /**
-   * @param folder - The plugin's own folder, as the guard confines it.
+   * @param storage - Obsidian's local storage for the vault.
    */
-  constructor(private readonly folder: PluginFolder) {}
+  constructor(private readonly storage: DraftStorage) {}
 
-  /** Loads the stored drafts; a missing or broken file starts empty. */
-  async load(): Promise<void> {
+  /** Loads the stored drafts; missing or broken data starts empty. */
+  load(): void {
     try {
-      if (!(await this.folder.exists(this.file))) {
-        return;
-      }
-      const parsed = JSON.parse(await this.folder.read(this.file)) as Partial<StoredDrafts> | null;
-      if (!parsed || parsed.schema !== 1 || typeof parsed.drafts !== 'object' || parsed.drafts === null) {
+      const parsed = this.storage.loadLocalStorage(STORAGE_KEY) as Partial<StoredDrafts> | null;
+      if (!parsed || typeof parsed !== 'object' || parsed.schema !== 1 || typeof parsed.drafts !== 'object' || parsed.drafts === null) {
         return;
       }
       const entries = Object.entries(parsed.drafts).filter(
@@ -72,13 +95,26 @@ export class DraftStore {
           entry[1] !== null &&
           typeof entry[1].text === 'string' &&
           entry[1].text !== '' &&
-          typeof entry[1].at === 'number',
+          Number.isFinite(entry[1].at),
       );
       entries.sort((a, b) => a[1].at - b[1].at);
-      this.drafts = new Map(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at }]));
+      this.drafts = new Map(storable(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at }])));
     } catch (error) {
       console.warn('[tephra] Could not read the drafts of the message box', error);
     }
+  }
+
+  /**
+   * Subscribes to changes of drafts.
+   *
+   * @param listener - Called after every change.
+   * @returns A function that ends the subscription.
+   */
+  onChange(listener: (change: DraftChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /**
@@ -96,15 +132,18 @@ export class DraftStore {
    *
    * @param key - Key from {@link chatDraftKey} or {@link newChatDraftKey}.
    * @param text - The text in the message box, unchanged.
+   * @returns `false` if the draft is too long to be kept across a restart; it stays until Obsidian closes.
    */
-  set(key: string, text: string): void {
+  set(key: string, text: string): boolean {
+    const kept = text.length <= MAX_STORED_DRAFT_CHARS;
     if (this.get(key) === text) {
-      return;
+      return kept;
     }
     // Deleted first so that the map stays ordered by the time of the last change.
     this.drafts.delete(key);
     if (text !== '') {
       this.drafts.set(key, { text, at: Date.now() });
+      // Not announced: a box still showing such an old draft keeps it until the user switches away.
       while (this.drafts.size > MAX_DRAFTS) {
         const oldest = this.drafts.keys().next().value;
         if (oldest === undefined) {
@@ -114,6 +153,8 @@ export class DraftStore {
       }
     }
     this.scheduleSave();
+    this.emit({ key, text });
+    return kept;
   }
 
   /**
@@ -128,8 +169,8 @@ export class DraftStore {
     if (text === '' || from === to) {
       return;
     }
-    this.drafts.delete(from);
     const existing = this.get(to);
+    this.set(from, '');
     this.set(to, existing === '' ? text : `${existing}\n${text}`);
   }
 
@@ -140,7 +181,20 @@ export class DraftStore {
    * @param newPath - Path after it.
    */
   rename(oldPath: string, newPath: string): void {
-    this.move(newChatDraftKey(oldPath), newChatDraftKey(newPath));
+    const from = newChatDraftKey(oldPath);
+    const to = newChatDraftKey(newPath);
+    const draft = this.drafts.get(from);
+    if (from === to || (!draft && !this.drafts.has(to))) {
+      return;
+    }
+    // A draft still stored under the new path belonged to a note that is gone.
+    this.drafts.delete(to);
+    this.drafts.delete(from);
+    if (draft) {
+      this.drafts.set(to, { text: draft.text, at: Date.now() });
+    }
+    this.scheduleSave();
+    this.emit({ key: to, text: draft?.text ?? '', from });
   }
 
   /**
@@ -153,49 +207,122 @@ export class DraftStore {
   }
 
   /**
-   * Forgets the drafts of chats that no longer exist.
+   * Forgets the drafts of new chats on notes that no longer exist, e.g. deleted
+   * with their folder or while the plugin was off.
+   *
+   * @param exists - Tells whether a vault path still names a note.
+   */
+  retainNotes(exists: (path: string) => boolean): void {
+    this.forgetWhere((key) => key.startsWith(NEW_CHAT_PREFIX) && !exists(key.slice(NEW_CHAT_PREFIX.length)));
+  }
+
+  /**
+   * Forgets the drafts of deleted chats.
+   *
+   * @param sessionIds - Ids of the chats.
+   */
+  forgetChats(sessionIds: Iterable<string>): void {
+    const keys = new Set([...sessionIds].map(chatDraftKey));
+    this.forgetWhere((key) => keys.has(key));
+  }
+
+  /**
+   * Forgets the drafts of chats that no longer exist and were last changed
+   * long enough ago. A younger one is kept: its chat may only be missing for
+   * now, e.g. while its file is still being synced.
    *
    * @param exists - Tells whether a session id still names a chat.
+   * @param minAgeMs - How long a draft of a missing chat is kept.
    */
-  retainChats(exists: (sessionId: string) => boolean): void {
-    let changed = false;
-    for (const key of [...this.drafts.keys()]) {
-      if (key.startsWith(CHAT_PREFIX) && !exists(key.slice(CHAT_PREFIX.length))) {
-        this.drafts.delete(key);
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.scheduleSave();
-    }
+  retainChats(exists: (sessionId: string) => boolean, minAgeMs: number): void {
+    const before = Date.now() - minAgeMs;
+    this.forgetWhere((key, draft) => key.startsWith(CHAT_PREFIX) && draft.at < before && !exists(key.slice(CHAT_PREFIX.length)));
+  }
+
+  /** Forgets every draft, e.g. when the user deletes all chats. */
+  clear(): void {
+    this.forgetWhere(() => true);
   }
 
   /** Writes pending changes now, e.g. when the message box loses the focus or the plugin unloads. */
-  async flush(): Promise<void> {
-    if (this.timer === null) {
+  flush(): void {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.dirty) {
+      this.save();
+    }
+  }
+
+  private forgetWhere(forget: (key: string, draft: StoredDraft) => boolean): void {
+    const keys = [...this.drafts].filter(([key, draft]) => forget(key, draft)).map(([key]) => key);
+    if (keys.length === 0) {
       return;
     }
-    window.clearTimeout(this.timer);
-    this.timer = null;
-    await this.save();
+    for (const key of keys) {
+      this.drafts.delete(key);
+    }
+    this.scheduleSave();
+    for (const key of keys) {
+      this.emit({ key, text: '' });
+    }
+  }
+
+  private emit(change: DraftChange): void {
+    for (const listener of [...this.listeners]) {
+      listener(change);
+    }
   }
 
   private scheduleSave(): void {
+    this.dirty = true;
+    const now = Date.now();
+    if (this.pendingSince === null) {
+      this.pendingSince = now;
+    }
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    // Continuous typing is still saved now and then.
+    if (now - this.pendingSince >= SAVE_MAX_WAIT_MS) {
+      this.save();
+      return;
     }
     this.timer = window.setTimeout(() => {
       this.timer = null;
-      void this.save();
+      this.save();
     }, SAVE_DELAY_MS);
   }
 
-  private async save(): Promise<void> {
-    const data: StoredDrafts = { schema: 1, drafts: Object.fromEntries(this.drafts) };
+  private save(): void {
+    this.pendingSince = null;
+    const data: StoredDrafts = { schema: 1, drafts: Object.fromEntries(storable([...this.drafts])) };
     try {
-      await this.folder.write(this.file, JSON.stringify(data));
+      this.storage.saveLocalStorage(STORAGE_KEY, data);
+      this.dirty = false;
     } catch (error) {
       console.error('[tephra] Could not save the drafts of the message box', error);
     }
   }
+}
+
+/**
+ * The drafts that are kept across a restart: the newest ones that fit the
+ * limits, oldest change first.
+ */
+function storable(entries: [string, StoredDraft][]): [string, StoredDraft][] {
+  const kept: [string, StoredDraft][] = [];
+  let total = 0;
+  for (let index = entries.length - 1; index >= 0 && kept.length < MAX_DRAFTS; index--) {
+    const entry = entries[index];
+    const length = entry[1].text.length;
+    if (length > MAX_STORED_DRAFT_CHARS || total + length > MAX_STORED_TOTAL_CHARS) {
+      continue;
+    }
+    total += length;
+    kept.push(entry);
+  }
+  return kept.reverse();
 }

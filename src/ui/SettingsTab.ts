@@ -364,6 +364,8 @@ export class TephraSettingTab extends PluginSettingTab {
                       this.services.runner.stop(session.id);
                       await this.services.sessions.delete(session.id);
                     }
+                    // Also the drafts of new chats, which belong to no chat yet.
+                    this.services.drafts.clear();
                     this.services.bridge.refreshAll();
                     new Notice(t('settings.deleteAll.done'));
                   })();

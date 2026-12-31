@@ -1,53 +1,89 @@
-// Drafts of the message box: one per chat, kept across restarts.
+// Drafts of the message box: one per chat, kept across restarts in this device's local storage.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { DataAdapter } from 'obsidian';
-import { PluginFolder } from '../src/security/FileGuard';
-import { chatDraftKey, DraftStore, newChatDraftKey } from '../src/services/DraftStore';
-import { MemoryAdapter } from './support/harness';
+// Only for its `window`: the store schedules saves with window.setTimeout and imports nothing at runtime from "obsidian".
+import './support/obsidian-mock';
+import { chatDraftKey, DraftStore, newChatDraftKey, type DraftChange, type DraftStorage } from '../src/services/DraftStore';
 
-const DIR = '.obsidian/plugins/tephra';
+const KEY = 'tephra-drafts';
 
-function store(adapter: MemoryAdapter): DraftStore {
-  return new DraftStore(PluginFolder.open(adapter as unknown as DataAdapter, DIR));
+/** Local storage as Obsidian keeps it: a JSON copy per key. */
+class FakeStorage implements DraftStorage {
+  readonly stored = new Map<string, string>();
+  writes = 0;
+  fail = false;
+
+  loadLocalStorage(key: string): unknown {
+    const value = this.stored.get(key);
+    return value === undefined ? null : JSON.parse(value);
+  }
+
+  saveLocalStorage(key: string, data: unknown): void {
+    if (this.fail) {
+      throw new Error('quota exceeded');
+    }
+    this.writes++;
+    this.stored.set(key, JSON.stringify(data));
+  }
 }
 
-test('every chat keeps its own draft, also after a restart', async () => {
-  const adapter = new MemoryAdapter();
-  const drafts = store(adapter);
+function restart(storage: FakeStorage): DraftStore {
+  const drafts = new DraftStore(storage);
+  drafts.load();
+  return drafts;
+}
+
+/** Runs `body` with `Date.now` under the test's control. */
+function atTime(body: (advance: (ms: number) => void) => void): void {
+  const realNow = Date.now;
+  let now = 1_700_000_000_000;
+  Date.now = () => now;
+  try {
+    body((ms) => {
+      now += ms;
+    });
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+test('every chat keeps its own draft, also after a restart', () => {
+  const storage = new FakeStorage();
+  const drafts = new DraftStore(storage);
   drafts.set(chatDraftKey('s-a'), 'Frage an A\nzweite Zeile ');
   drafts.set(chatDraftKey('s-b'), 'Frage an B');
   drafts.set(newChatDraftKey('Ordner/Notiz.md'), 'Neuer Chat');
   assert.equal(drafts.get(chatDraftKey('s-a')), 'Frage an A\nzweite Zeile ', 'kept exactly as typed');
   assert.equal(drafts.get(chatDraftKey('s-c')), '', 'a chat without a draft starts empty');
-  await drafts.flush();
+  drafts.flush();
 
-  const restarted = store(adapter);
-  await restarted.load();
+  const restarted = restart(storage);
   assert.equal(restarted.get(chatDraftKey('s-a')), 'Frage an A\nzweite Zeile ');
   assert.equal(restarted.get(chatDraftKey('s-b')), 'Frage an B');
   assert.equal(restarted.get(newChatDraftKey('Ordner/Notiz.md')), 'Neuer Chat');
 });
 
-test('an emptied draft is forgotten and leaves the file', async () => {
-  const adapter = new MemoryAdapter();
-  const drafts = store(adapter);
+test('an emptied draft is forgotten and leaves the storage', () => {
+  const storage = new FakeStorage();
+  const drafts = new DraftStore(storage);
   drafts.set(chatDraftKey('s-a'), 'Text');
-  await drafts.flush();
+  drafts.flush();
   drafts.set(chatDraftKey('s-a'), '');
-  await drafts.flush();
-  const restarted = store(adapter);
-  await restarted.load();
-  assert.equal(restarted.get(chatDraftKey('s-a')), '');
-  assert.ok(![...adapter.files.values()].some((content) => content.includes('Text')), 'the text is gone from the stored file');
+  drafts.flush();
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), '');
+  assert.ok(!(storage.stored.get(KEY) ?? '').includes('Text'), 'the text is gone from the stored data');
 });
 
 test('the draft of a new chat moves to the chat its first action created, and follows a renamed note', () => {
-  const drafts = store(new MemoryAdapter());
+  const drafts = new DraftStore(new FakeStorage());
+  const changes: DraftChange[] = [];
+  drafts.onChange((change) => changes.push(change));
   drafts.set(newChatDraftKey('Alt.md'), 'Entwurf');
+  changes.length = 0;
   drafts.rename('Alt.md', 'Neu.md');
   assert.equal(drafts.get(newChatDraftKey('Alt.md')), '');
   assert.equal(drafts.get(newChatDraftKey('Neu.md')), 'Entwurf');
+  assert.deepEqual(changes, [{ key: newChatDraftKey('Neu.md'), text: 'Entwurf', from: newChatDraftKey('Alt.md') }], 'a box showing the old key follows');
 
   drafts.move(newChatDraftKey('Neu.md'), chatDraftKey('s-new'));
   assert.equal(drafts.get(newChatDraftKey('Neu.md')), '', 'the next new chat of the note starts empty');
@@ -56,44 +92,204 @@ test('the draft of a new chat moves to the chat its first action created, and fo
   drafts.set(newChatDraftKey('Neu.md'), 'zweiter');
   drafts.move(newChatDraftKey('Neu.md'), chatDraftKey('s-new'));
   assert.equal(drafts.get(chatDraftKey('s-new')), 'Entwurf\nzweiter', 'nothing typed is lost');
+  drafts.flush();
 });
 
-test('drafts of deleted chats and of the new chat of a deleted note are forgotten', () => {
-  const drafts = store(new MemoryAdapter());
-  drafts.set(chatDraftKey('s-keep'), 'bleibt');
-  drafts.set(chatDraftKey('s-gone'), 'weg');
-  drafts.set(newChatDraftKey('Weg.md'), 'auch weg');
-  drafts.set(newChatDraftKey('Da.md'), 'bleibt auch');
-  drafts.retainChats((id) => id === 's-keep');
-  drafts.forgetNote('Weg.md');
-  assert.equal(drafts.get(chatDraftKey('s-keep')), 'bleibt');
-  assert.equal(drafts.get(chatDraftKey('s-gone')), '');
-  assert.equal(drafts.get(newChatDraftKey('Weg.md')), '');
-  assert.equal(drafts.get(newChatDraftKey('Da.md')), 'bleibt auch', 'new-chat drafts are not chats that could be missing');
+test("a draft left under a renamed note's new path belonged to a note that is gone and is replaced", () => {
+  const drafts = new DraftStore(new FakeStorage());
+  drafts.set(newChatDraftKey('Ideen.md'), 'alt');
+  drafts.set(newChatDraftKey('Entwurf.md'), 'mein');
+  drafts.rename('Entwurf.md', 'Ideen.md');
+  assert.equal(drafts.get(newChatDraftKey('Ideen.md')), 'mein');
+
+  const changes: DraftChange[] = [];
+  drafts.onChange((change) => changes.push(change));
+  drafts.set(newChatDraftKey('Weg.md'), 'veraltet');
+  changes.length = 0;
+  drafts.rename('Leer.md', 'Weg.md');
+  assert.equal(drafts.get(newChatDraftKey('Weg.md')), '', 'also when the renamed note had no draft');
+  assert.deepEqual(changes, [{ key: newChatDraftKey('Weg.md'), text: '', from: newChatDraftKey('Leer.md') }]);
+  drafts.flush();
 });
 
-test('a broken or foreign file starts without drafts; the oldest drafts go beyond the limit', async () => {
-  const adapter = new MemoryAdapter();
-  await adapter.write(`${DIR}/drafts.json`, '{ kaputt');
-  const broken = store(adapter);
-  await broken.load();
-  assert.equal(broken.get(chatDraftKey('s-a')), '');
+test('drafts of deleted chats, of chats missing for long and of new chats on missing notes are forgotten', () => {
+  atTime((advance) => {
+    const drafts = new DraftStore(new FakeStorage());
+    drafts.set(chatDraftKey('s-keep'), 'bleibt');
+    drafts.set(chatDraftKey('s-gone'), 'weg');
+    drafts.set(chatDraftKey('s-old'), 'lange vermisst');
+    advance(40 * 24 * 60 * 60 * 1000);
+    drafts.set(chatDraftKey('s-young'), 'Datei kommt noch');
+    drafts.set(newChatDraftKey('Weg.md'), 'auch weg');
+    drafts.set(newChatDraftKey('Ordner/Drin.md'), 'mit dem Ordner weg');
+    drafts.set(newChatDraftKey('Da.md'), 'bleibt auch');
+    const changes: DraftChange[] = [];
+    drafts.onChange((change) => changes.push(change));
 
-  await adapter.write(`${DIR}/drafts.json`, JSON.stringify({ schema: 1, drafts: { 'chat:s-a': { text: 7, at: 1 }, other: { text: 'x', at: 1 }, 'chat:s-b': { text: 'ok', at: 2 } } }));
-  const foreign = store(adapter);
-  await foreign.load();
+    drafts.forgetChats(['s-gone']);
+    drafts.retainChats((id) => id === 's-keep', 30 * 24 * 60 * 60 * 1000);
+    drafts.forgetNote('Weg.md');
+    drafts.retainNotes((path) => !path.startsWith('Ordner/'));
+    assert.equal(drafts.get(chatDraftKey('s-keep')), 'bleibt');
+    assert.equal(drafts.get(chatDraftKey('s-gone')), '');
+    assert.equal(drafts.get(chatDraftKey('s-old')), '', 'missing for more than the grace period');
+    assert.equal(drafts.get(chatDraftKey('s-young')), 'Datei kommt noch', 'its chat may still be syncing');
+    assert.equal(drafts.get(newChatDraftKey('Weg.md')), '');
+    assert.equal(drafts.get(newChatDraftKey('Ordner/Drin.md')), '');
+    assert.equal(drafts.get(newChatDraftKey('Da.md')), 'bleibt auch');
+    assert.deepEqual(
+      changes.map((change) => change.key),
+      [chatDraftKey('s-gone'), chatDraftKey('s-old'), newChatDraftKey('Weg.md'), newChatDraftKey('Ordner/Drin.md')],
+      'boxes showing them are emptied',
+    );
+    assert.ok(changes.every((change) => change.text === ''));
+
+    drafts.clear();
+    assert.equal(drafts.get(chatDraftKey('s-keep')), '');
+    assert.equal(drafts.get(newChatDraftKey('Da.md')), '', 'deleting all chats also takes the drafts of new chats');
+    drafts.flush();
+  });
+});
+
+test('broken or foreign stored data starts without drafts', () => {
+  const storage = new FakeStorage();
+  storage.stored.set(KEY, JSON.stringify('kaputt'));
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), '');
+
+  storage.stored.set(KEY, JSON.stringify({ schema: 2, drafts: { 'chat:s-a': { text: 'neu', at: 1 } } }));
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), '', 'a newer format is not guessed at');
+
+  storage.stored.set(
+    KEY,
+    JSON.stringify({ schema: 1, drafts: { 'chat:s-a': { text: 7, at: 1 }, other: { text: 'x', at: 1 }, 'chat:s-c': { text: 'y', at: 'gestern' }, 'chat:s-b': { text: 'ok', at: 2 } } }),
+  );
+  const foreign = restart(storage);
   assert.equal(foreign.get(chatDraftKey('s-a')), '');
   assert.equal(foreign.get('other'), '');
+  assert.equal(foreign.get(chatDraftKey('s-c')), '');
   assert.equal(foreign.get(chatDraftKey('s-b')), 'ok');
 
-  const many = store(new MemoryAdapter());
-  for (let i = 0; i < 205; i++) {
-    many.set(chatDraftKey(`s-${i}`), `Entwurf ${i}`);
+  const throwing: DraftStorage = {
+    loadLocalStorage: () => {
+      throw new SyntaxError('Unexpected token');
+    },
+    saveLocalStorage: () => undefined,
+  };
+  const realWarn = console.warn;
+  const warnings: unknown[] = [];
+  console.warn = (...data: unknown[]) => warnings.push(data);
+  try {
+    const drafts = new DraftStore(throwing);
+    drafts.load();
+    assert.equal(drafts.get(chatDraftKey('s-b')), '');
+  } finally {
+    console.warn = realWarn;
   }
-  // Changing an old draft makes it recent again.
-  many.set(chatDraftKey('s-5'), 'geändert');
-  many.set(chatDraftKey('s-205'), 'neu');
-  assert.equal(many.get(chatDraftKey('s-0')), '');
-  assert.equal(many.get(chatDraftKey('s-5')), 'geändert');
-  assert.equal(many.get(chatDraftKey('s-205')), 'neu');
+  assert.equal(warnings.length, 1, 'reported in the console');
+});
+
+test('limits: the newest 200 drafts, long drafts only until Obsidian closes, and a cap on all stored text', () => {
+  atTime((advance) => {
+    const many = new DraftStore(new FakeStorage());
+    for (let i = 0; i < 205; i++) {
+      many.set(chatDraftKey(`s-${i}`), `Entwurf ${i}`);
+      advance(1);
+    }
+    // Changing an old draft makes it recent again.
+    many.set(chatDraftKey('s-5'), 'geändert');
+    many.set(chatDraftKey('s-205'), 'neu');
+    assert.equal(many.get(chatDraftKey('s-0')), '');
+    assert.equal(many.get(chatDraftKey('s-5')), 'geändert');
+    assert.equal(many.get(chatDraftKey('s-205')), 'neu');
+    many.flush();
+
+    const storage = new FakeStorage();
+    const drafts: Record<string, { text: string; at: number }> = {};
+    for (let i = 0; i < 1000; i++) {
+      drafts[chatDraftKey(`s-${i}`)] = { text: `Entwurf ${i}`, at: i };
+    }
+    drafts[chatDraftKey('riesig')] = { text: 'x'.repeat(100_001), at: 2000 };
+    storage.stored.set(KEY, JSON.stringify({ schema: 1, drafts }));
+    const loaded = restart(storage);
+    assert.equal(loaded.get(chatDraftKey('s-799')), '', 'stored data from elsewhere is cut to the limit on loading');
+    assert.equal(loaded.get(chatDraftKey('s-800')), 'Entwurf 800');
+    assert.equal(loaded.get(chatDraftKey('s-999')), 'Entwurf 999');
+    assert.equal(loaded.get(chatDraftKey('riesig')), '');
+
+    const sized = new FakeStorage();
+    const store = new DraftStore(sized);
+    assert.equal(store.set(chatDraftKey('s-lang'), 'x'.repeat(100_000)), true);
+    advance(1);
+    assert.equal(store.set(chatDraftKey('s-zu-lang'), 'y'.repeat(100_001)), false, 'too long to outlast a restart');
+    assert.equal(store.get(chatDraftKey('s-zu-lang')).length, 100_001, 'but kept while Obsidian runs');
+    for (let i = 0; i < 5; i++) {
+      advance(1);
+      store.set(chatDraftKey(`s-voll-${i}`), 'z'.repeat(100_000));
+    }
+    store.flush();
+    const after = restart(sized);
+    assert.equal(after.get(chatDraftKey('s-zu-lang')), '');
+    assert.equal(after.get(chatDraftKey('s-lang')), '', 'the oldest give way when all stored text would pass the cap');
+    assert.equal(after.get(chatDraftKey('s-voll-4')).length, 100_000);
+    assert.ok((sized.stored.get(KEY) ?? '').length < 520_000);
+  });
+});
+
+test('saving: nothing pending writes nothing, a failed save is tried again, and continuous typing is saved now and then', () => {
+  const storage = new FakeStorage();
+  const drafts = new DraftStore(storage);
+  drafts.flush();
+  assert.equal(storage.writes, 0);
+
+  storage.fail = true;
+  const realError = console.error;
+  console.error = () => undefined;
+  try {
+    drafts.set(chatDraftKey('s-a'), 'wichtig');
+    drafts.flush();
+  } finally {
+    console.error = realError;
+  }
+  storage.fail = false;
+  drafts.flush();
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), 'wichtig', 'the next flush writes what failed');
+  drafts.flush();
+  assert.equal(storage.writes, 1, 'and only once');
+
+  atTime((advance) => {
+    const typing = new FakeStorage();
+    const store = new DraftStore(typing);
+    let text = '';
+    for (let i = 0; i < 30; i++) {
+      text += 'a';
+      store.set(chatDraftKey('s-a'), text);
+      advance(200);
+    }
+    assert.ok(typing.writes >= 1, 'saved without a pause in typing');
+    store.flush();
+    assert.equal(restart(typing).get(chatDraftKey('s-a')), text);
+  });
+});
+
+test('every change is announced, so that other chat views showing the draft follow', () => {
+  const drafts = new DraftStore(new FakeStorage());
+  const changes: DraftChange[] = [];
+  const stop = drafts.onChange((change) => changes.push(change));
+  drafts.set(chatDraftKey('s-a'), 'abc');
+  drafts.set(chatDraftKey('s-a'), 'abc');
+  assert.deepEqual(changes, [{ key: chatDraftKey('s-a'), text: 'abc' }], 'an unchanged draft is not announced again');
+
+  changes.length = 0;
+  drafts.set(newChatDraftKey('X.md'), 'neu');
+  drafts.move(newChatDraftKey('X.md'), chatDraftKey('s-a'));
+  assert.deepEqual(changes.slice(1), [
+    { key: newChatDraftKey('X.md'), text: '' },
+    { key: chatDraftKey('s-a'), text: 'abc\nneu' },
+  ]);
+
+  stop();
+  changes.length = 0;
+  drafts.set(chatDraftKey('s-a'), '');
+  assert.equal(changes.length, 0, 'not after the subscription ended');
+  drafts.flush();
 });
