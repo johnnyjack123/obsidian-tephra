@@ -17,6 +17,10 @@ export class SessionStore {
   private readonly dir = 'sessions';
   private readonly timers = new Map<string, number>();
   private readonly pending = new Map<string, Session>();
+  /** Writes under way, so that deleting waits for them. */
+  private readonly writing = new Map<string, Promise<void>>();
+  /** Deleted sessions: a save still scheduled for one, e.g. when its run ends, must not bring its file back. */
+  private readonly deleted = new Set<string>();
 
   /**
    * @param folder - The plugin's own folder, e.g. `.obsidian/plugins/tephra`, as the guard confines it.
@@ -60,6 +64,9 @@ export class SessionStore {
    * @param session - The session to persist.
    */
   scheduleSave(session: Session): void {
+    if (this.deleted.has(session.id)) {
+      return;
+    }
     this.pending.set(session.id, session);
     const existing = this.timers.get(session.id);
     if (existing !== undefined) {
@@ -89,13 +96,12 @@ export class SessionStore {
       return;
     }
     this.pending.delete(id);
-    try {
-      if (!(await this.folder.exists(this.dir))) {
-        await this.folder.mkdir(this.dir);
-      }
-      await this.folder.write(this.fileFor(id), JSON.stringify(session));
-    } catch (error) {
-      console.error(`[tephra] Could not save session ${id}`, error);
+    // One write per session at a time, so that an older state never lands last.
+    const write = (this.writing.get(id) ?? Promise.resolve()).then(() => this.write(id, session));
+    this.writing.set(id, write);
+    await write;
+    if (this.writing.get(id) === write) {
+      this.writing.delete(id);
     }
   }
 
@@ -105,12 +111,15 @@ export class SessionStore {
    * @param id - Session id.
    */
   async delete(id: string): Promise<void> {
+    this.deleted.add(id);
     const timer = this.timers.get(id);
     if (timer !== undefined) {
       window.clearTimeout(timer);
       this.timers.delete(id);
     }
     this.pending.delete(id);
+    // A write already under way would bring the file back after its removal.
+    await this.writing.get(id);
     const file = this.fileFor(id);
     if (await this.folder.exists(file)) {
       await this.folder.remove(file);
@@ -120,6 +129,20 @@ export class SessionStore {
   /** Writes all pending sessions, e.g. when the plugin unloads. */
   async flush(): Promise<void> {
     await Promise.all([...this.pending.keys()].map((id) => this.saveNow(id)));
+  }
+
+  private async write(id: string, session: Session): Promise<void> {
+    try {
+      if (!(await this.folder.exists(this.dir))) {
+        await this.folder.mkdir(this.dir);
+      }
+      if (this.deleted.has(id)) {
+        return;
+      }
+      await this.folder.write(this.fileFor(id), JSON.stringify(session));
+    } catch (error) {
+      console.error(`[tephra] Could not save session ${id}`, error);
+    }
   }
 
   private fileFor(id: string): string {
