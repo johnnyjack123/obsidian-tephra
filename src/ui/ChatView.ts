@@ -226,6 +226,7 @@ export class ChatView extends ItemView {
       this.app.vault.on('rename', (file, oldPath) => {
         if (oldPath === this.notePath) {
           this.notePath = file.path;
+          // The message box follows through the draft store's rename announcement (see DraftStore.rename).
           this.renderHeader();
           // A chat without messages names its note.
           if (!this.emptyEl.hasClass('is-hidden')) {
