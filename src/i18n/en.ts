@@ -212,6 +212,7 @@ export const en = {
   'notice.tooManyRefs': 'At most {max} passages per message.',
   'notice.busy': 'The agent is still working.',
   'notice.draftTooLong': 'This draft is very long and will not be kept across a restart.',
+  'notice.draftsNotSaved': 'Drafts could not be saved; changed ones are only kept until the next restart.',
   'notice.linkMissing': '“{link}” does not exist. Links in the chat only open existing notes.',
   'notice.pinned': 'Chat pinned to this note.',
   'notice.unpinned': 'Chat follows the active note again.',

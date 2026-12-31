@@ -12,6 +12,8 @@ class FakeStorage implements DraftStorage {
   readonly stored = new Map<string, string>();
   writes = 0;
   fail = false;
+  /** Like Chromium: a write is refused only if it grows the stored value past this size. */
+  quota = Infinity;
 
   loadLocalStorage(key: string): unknown {
     const value = this.stored.get(key);
@@ -24,11 +26,12 @@ class FakeStorage implements DraftStorage {
       this.stored.delete(key);
       return;
     }
-    if (this.fail) {
+    const json = JSON.stringify(data);
+    if (this.fail || (json.length > (this.stored.get(key)?.length ?? 0) && json.length > this.quota)) {
       throw new Error('quota exceeded');
     }
     this.writes++;
-    this.stored.set(key, JSON.stringify(data));
+    this.stored.set(key, json);
   }
 }
 
@@ -248,7 +251,7 @@ test('broken or foreign stored data starts without drafts', () => {
   assert.equal(warnings.length, 1, 'reported in the console');
 });
 
-test('limits: the newest 200 drafts, long drafts only until Obsidian closes, and a cap on all stored text', () => {
+test('limits: the newest 200 drafts, long drafts not across a restart, and a cap on all stored text', () => {
   atTime((advance) => {
     const many = new DraftStore(new FakeStorage());
     for (let i = 0; i < 205; i++) {
@@ -281,7 +284,7 @@ test('limits: the newest 200 drafts, long drafts only until Obsidian closes, and
     assert.equal(store.set(chatDraftKey('s-lang'), 'x'.repeat(100_000)), true);
     advance(1);
     assert.equal(store.set(chatDraftKey('s-zu-lang'), 'y'.repeat(100_001)), false, 'too long to outlast a restart');
-    assert.equal(store.get(chatDraftKey('s-zu-lang')).length, 100_001, 'but kept while Obsidian runs');
+    assert.equal(store.get(chatDraftKey('s-zu-lang')).length, 100_001, 'but kept in memory');
     for (let i = 0; i < 5; i++) {
       advance(1);
       store.set(chatDraftKey(`s-voll-${i}`), 'z'.repeat(100_000));
@@ -341,6 +344,74 @@ test('saving: nothing pending writes nothing, a failed save is tried again, and 
     store.flush();
     assert.equal(restart(typing).get(chatDraftKey('s-a')), text);
   });
+});
+
+test('full storage: a growing save keeps the untouched drafts, drops the changed one and tells the user once', () => {
+  atTime((advance) => {
+    const storage = new FakeStorage();
+    let told = 0;
+    const drafts = new DraftStore(storage, () => told++);
+    for (let i = 0; i < 10; i++) {
+      drafts.set(chatDraftKey(`s-${i}`), `Entwurf ${i}`);
+    }
+    drafts.flush();
+    storage.quota = (storage.stored.get(KEY) ?? '').length;
+
+    // Sending clears a draft: the stored value shrinks, which full storage still accepts.
+    drafts.set(chatDraftKey('s-0'), '');
+    drafts.flush();
+    assert.equal(restart(storage).get(chatDraftKey('s-0')), '');
+    assert.equal(told, 0);
+    // Full again, e.g. by another plugin.
+    storage.quota = (storage.stored.get(KEY) ?? '').length;
+
+    const realError = console.error;
+    console.error = () => undefined;
+    try {
+      advance(1);
+      drafts.set(chatDraftKey('s-1'), 'Entwurf 1 mit viel mehr Text');
+      drafts.flush();
+      advance(1);
+      drafts.set(chatDraftKey('s-2'), 'Entwurf 2 auch länger');
+      drafts.flush();
+    } finally {
+      console.error = realError;
+    }
+    const after = restart(storage);
+    assert.equal(after.get(chatDraftKey('s-1')), '', 'the changed draft is not stored in its old form');
+    assert.equal(after.get(chatDraftKey('s-2')), '');
+    for (let i = 3; i < 10; i++) {
+      assert.equal(after.get(chatDraftKey(`s-${i}`)), `Entwurf ${i}`, 'the drafts left alone survive');
+    }
+    assert.equal(drafts.get(chatDraftKey('s-1')), 'Entwurf 1 mit viel mehr Text', 'still in memory');
+    assert.equal(told, 1, 'told once, not at every failed save');
+  });
+});
+
+test('a chat that stays open for weeks counts as seen when Obsidian closes', () => {
+  atTime((advance) => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const storage = new FakeStorage();
+    const drafts = new DraftStore(storage);
+    drafts.trackChats(['s-a']);
+    drafts.set(chatDraftKey('s-a'), 'liegt lange');
+    drafts.flush();
+    advance(40 * DAY);
+    drafts.close();
+    const writes = storage.writes;
+    drafts.close();
+    assert.equal(storage.writes, writes, 'at most once a day');
+    const start = restart(storage);
+    start.retainChats(() => false, 30 * DAY);
+    assert.equal(start.get(chatDraftKey('s-a')), 'liegt lange', 'its file may just be syncing');
+    start.flush();
+  });
+});
+
+test('a broken sighting time does not drop the draft', () => {
+  const storage = new FakeStorage();
+  storage.stored.set(KEY, JSON.stringify({ schema: 1, drafts: { 'chat:s-a': { text: 'bleibt', at: 1, seen: 'gestern' } } }));
+  assert.equal(restart(storage).get(chatDraftKey('s-a')), 'bleibt');
 });
 
 test('every change is announced, so that other chat views showing the draft follow', () => {

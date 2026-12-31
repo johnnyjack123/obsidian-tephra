@@ -211,6 +211,7 @@ export const de: Messages = {
   'notice.tooManyRefs': 'Höchstens {max} Stellen pro Nachricht.',
   'notice.busy': 'Der Agent arbeitet noch.',
   'notice.draftTooLong': 'Dieser Entwurf ist sehr lang und wird nicht über einen Neustart hinweg gespeichert.',
+  'notice.draftsNotSaved': 'Entwürfe konnten nicht gespeichert werden; geänderte bleiben nur bis zum Neustart erhalten.',
   'notice.linkMissing': '„{link}“ gibt es nicht. Links im Chat öffnen nur vorhandene Notizen.',
   'notice.pinned': 'Chat an diese Notiz geheftet.',
   'notice.unpinned': 'Chat folgt wieder der aktiven Notiz.',

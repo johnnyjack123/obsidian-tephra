@@ -125,6 +125,8 @@ export class ChatView extends ItemView {
   private draftTooLongTold = false;
   /** The command list was opened from the menu over a draft, which a command picked there leaves alone. */
   private slashOverDraft = false;
+  /** The box holds only the slash that opened the command list: shown, not stored, and gone when the list closes. */
+  private slashPlaceholder = false;
   private pillsEl!: HTMLElement;
   private contextEl!: HTMLElement;
   private sendButton!: HTMLButtonElement;
@@ -401,6 +403,8 @@ export class ChatView extends ItemView {
    */
   setDraft(text: string, append = false): void {
     this.switchTab('chat');
+    // An open command list would take the next Enter; closing it also drops a slash that only opened it.
+    this.hideSlash();
     this.setComposerText(append && this.textarea.value ? `${this.textarea.value}\n${text}` : text);
     this.focusComposer();
   }
@@ -1321,6 +1325,7 @@ export class ChatView extends ItemView {
       return;
     }
     this.draftKey = key;
+    this.slashPlaceholder = false;
     this.textarea.value = key ? this.services.drafts.get(key) : '';
     this.autosize();
     this.hideSlash();
@@ -1342,10 +1347,16 @@ export class ChatView extends ItemView {
   private draftChanged(change: DraftChange): void {
     if (change.from !== undefined && change.from === this.draftKey) {
       this.draftKey = change.key;
+      // A draft the store let go over its limit is still in the box: it stays, under the new key.
+      if (change.text === '' && this.textarea.value !== '' && !this.slashPlaceholder) {
+        this.storeDraft();
+        return;
+      }
     }
     if (change.key !== this.draftKey || this.textarea.value === change.text) {
       return;
     }
+    this.slashPlaceholder = false;
     this.textarea.value = change.text;
     this.autosize();
     this.hideSlash();
@@ -1414,8 +1425,9 @@ export class ChatView extends ItemView {
   }
 
   private updateSlash(): void {
-    // The user typed: a list opened over a draft is an ordinary one from now on.
+    // The user typed: a list opened over a draft is an ordinary one from now on, and the slash is theirs.
     this.slashOverDraft = false;
+    this.slashPlaceholder = false;
     const value = this.textarea.value;
     if (!value.startsWith('/') || value.startsWith('//') || /\s/.test(value)) {
       this.hideSlash();
@@ -1473,6 +1485,13 @@ export class ChatView extends ItemView {
     this.slashMatches = [];
     this.slashOverDraft = false;
     this.textarea.removeAttribute('aria-activedescendant');
+    if (this.slashPlaceholder) {
+      this.slashPlaceholder = false;
+      if (this.textarea.value === '/') {
+        this.textarea.value = '';
+        this.autosize();
+      }
+    }
   }
 
   private openSlashHelp(): void {
@@ -1483,6 +1502,7 @@ export class ChatView extends ItemView {
       this.autosize();
       this.focusComposer();
       this.updateSlash();
+      this.slashPlaceholder = true;
       return;
     }
     // A draft stays in the box: the list opens over it until the user types.

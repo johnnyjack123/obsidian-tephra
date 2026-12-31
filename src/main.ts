@@ -79,21 +79,22 @@ export default class TephraPlugin extends Plugin {
     this.annotations = new AnnotationService(this.sessions, this.notes, () => this.config);
     this.cursor = new CursorService();
     this.references = new ReferenceStore();
-    this.drafts = new DraftStore(this.app);
+    this.drafts = new DraftStore(this.app, () => new Notice(t('notice.draftsNotSaved')));
     this.drafts.load();
     this.drafts.retainChats((id) => this.sessions.get(id) !== undefined, MISSING_CHAT_DRAFT_MS);
     const chatIds = (): string[] => this.sessions.all().map((session) => session.id);
     this.drafts.trackChats(chatIds());
     // A deleted chat takes its draft along; a chat that was only never loaded keeps it.
     this.registerEvent(this.sessions.onSessionsChanged(() => this.drafts.trackChats(chatIds())));
-    // A phone may end Obsidian in the background without unloading the plugin. The main window's document, also when a popout has the focus.
+    // A phone may end Obsidian in the background without unloading the plugin.
+    // Listens on the main window's document, which stays the same when a popout has the focus.
     const appDocument = this.app.workspace.containerEl.doc;
     this.registerDomEvent(appDocument, 'visibilitychange', () => {
       if (appDocument.visibilityState === 'hidden') {
-        this.drafts.flush();
+        this.drafts.close();
       }
     });
-    this.registerEvent(this.app.workspace.on('quit', () => this.drafts.flush()));
+    this.registerEvent(this.app.workspace.on('quit', () => this.drafts.close()));
     this.web = new WebResearch(this.app, () => this.config);
     this.catalog = new ModelCatalog(folder, 'models-dev.json', () => this.config.modelsDev);
     this.modelLists = new ModelLists((profile) => {
@@ -332,7 +333,7 @@ export default class TephraPlugin extends Plugin {
     void this.sessions.flush();
     void this.flashcards.flush();
     void this.agentUrls.flush();
-    this.drafts.flush();
+    this.drafts.close();
   }
 
   private async saveSettings(): Promise<void> {

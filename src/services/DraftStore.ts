@@ -9,6 +9,7 @@ const MAX_STORED_TOTAL_CHARS = 500_000;
 const SAVE_DELAY_MS = 500;
 /** Longest time continuous typing goes without a save. */
 const SAVE_MAX_WAIT_MS = 5_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const STORAGE_KEY = 'tephra-drafts';
 const CHAT_PREFIX = 'chat:';
 const NEW_CHAT_PREFIX = 'note:';
@@ -36,7 +37,7 @@ export interface DraftChange {
   key: string;
   /** Its text now; empty when it was forgotten. */
   text: string;
-  /** Set when the draft moved here from this key (its note was renamed): a box showing it shows {@link key} from now on. */
+  /** Set when a note was renamed, also if it had no draft: a box showing this key shows {@link key} from now on. */
   from?: string;
 }
 
@@ -79,11 +80,19 @@ export class DraftStore {
   private pendingSince: number | null = null;
   /** Changes not written yet; a failed save keeps it set so that the next flush tries again. */
   private dirty = false;
+  /** The drafts as last written, to fall back to when a save fails. */
+  private saved: [string, StoredDraft][] = [];
+  /** The user was told that drafts cannot be saved. */
+  private failureTold = false;
 
   /**
    * @param storage - Obsidian's local storage for the vault.
+   * @param onSaveFailed - Called once when drafts cannot be saved, e.g. because local storage is full.
    */
-  constructor(private readonly storage: DraftStorage) {}
+  constructor(
+    private readonly storage: DraftStorage,
+    private readonly onSaveFailed: () => void = () => undefined,
+  ) {}
 
   /** Loads the stored drafts; missing or broken data starts empty. */
   load(): void {
@@ -99,11 +108,12 @@ export class DraftStore {
           entry[1] !== null &&
           typeof entry[1].text === 'string' &&
           entry[1].text !== '' &&
-          Number.isFinite(entry[1].at) &&
-          (entry[1].seen === undefined || Number.isFinite(entry[1].seen)),
+          Number.isFinite(entry[1].at),
       );
       entries.sort((a, b) => a[1].at - b[1].at);
-      this.drafts = new Map(storable(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at, seen: draft.seen }])));
+      // A broken sighting time is dropped, not the draft.
+      this.drafts = new Map(storable(entries.map(([key, draft]) => [key, { text: draft.text, at: draft.at, seen: Number.isFinite(draft.seen) ? draft.seen : undefined }])));
+      this.saved = copyOf([...this.drafts]);
     } catch (error) {
       console.warn('[tephra] Could not read the drafts of the message box', error);
     }
@@ -180,7 +190,8 @@ export class DraftStore {
   }
 
   /**
-   * Follows a renamed note with the draft of its new chat.
+   * Follows a renamed note with the draft of its new chat. Announced also
+   * when the note had no draft, so that a box on its new chat follows it.
    *
    * @param oldPath - Path before the rename.
    * @param newPath - Path after it.
@@ -279,7 +290,20 @@ export class DraftStore {
     this.forgetWhere(() => true);
   }
 
-  /** Writes pending changes now, e.g. when the message box loses the focus or the plugin unloads. */
+  /**
+   * Writes pending changes and notes that the chats with drafts still exist
+   * (see {@link retainChats}), at most once a day. For quitting, unloading
+   * and going into the background.
+   */
+  close(): void {
+    const dayAgo = Date.now() - DAY_MS;
+    if ([...this.drafts].some(([key, draft]) => this.isKnownChat(key) && (draft.seen ?? draft.at) < dayAgo)) {
+      this.dirty = true;
+    }
+    this.flush();
+  }
+
+  /** Writes pending changes now, e.g. when the message box loses the focus. */
   flush(): void {
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
@@ -331,22 +355,52 @@ export class DraftStore {
     }, SAVE_DELAY_MS);
   }
 
+  private isKnownChat(key: string): boolean {
+    return key.startsWith(CHAT_PREFIX) && this.knownChats !== null && this.knownChats.has(key.slice(CHAT_PREFIX.length));
+  }
+
   private save(): void {
     this.pendingSince = null;
-    const data: StoredDrafts = { schema: 1, drafts: Object.fromEntries(storable([...this.drafts])) };
-    try {
-      this.storage.saveLocalStorage(STORAGE_KEY, data);
-      this.dirty = false;
-    } catch (error) {
-      console.error('[tephra] Could not save the drafts of the message box', error);
-      // The older copy would bring back sent text after a restart; removing it needs no space.
-      try {
-        this.storage.saveLocalStorage(STORAGE_KEY, null);
-      } catch (removeError) {
-        console.error('[tephra] Could not remove the old drafts of the message box', removeError);
+    const now = Date.now();
+    // A chat that is there now has been seen now.
+    for (const [key, draft] of this.drafts) {
+      if (this.isKnownChat(key)) {
+        draft.seen = now;
       }
     }
+    if (this.write(storable([...this.drafts]))) {
+      this.dirty = false;
+      return;
+    }
+    // Local storage refuses only writes that grow. The drafts as last written, without those changed
+    // since, take no more room: sent text cannot come back, and the drafts left alone stay.
+    const unchanged = this.saved.filter(([key, draft]) => this.drafts.get(key)?.text === draft.text);
+    if (!this.write(unchanged)) {
+      // Removing needs no room at all.
+      this.write(null);
+    }
+    if (!this.failureTold) {
+      this.failureTold = true;
+      this.onSaveFailed();
+    }
   }
+
+  /** Writes the given drafts, or removes the stored ones for `null`; `false` if local storage refused. */
+  private write(entries: [string, StoredDraft][] | null): boolean {
+    try {
+      this.storage.saveLocalStorage(STORAGE_KEY, entries === null ? null : ({ schema: 1, drafts: Object.fromEntries(entries) } satisfies StoredDrafts));
+      this.saved = entries === null ? [] : copyOf(entries);
+      return true;
+    } catch (error) {
+      console.error('[tephra] Could not save the drafts of the message box', error);
+      return false;
+    }
+  }
+}
+
+/** Copies of drafts, so that later changes do not reach them. */
+function copyOf(entries: [string, StoredDraft][]): [string, StoredDraft][] {
+  return entries.map(([key, draft]) => [key, { ...draft }]);
 }
 
 /**
