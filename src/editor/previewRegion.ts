@@ -46,10 +46,43 @@ export interface DrawnPassage {
   to: number;
   /** Whole lines drawn as a block (a table, callout or display formula), as opposed to a formula or embed inside a line. */
   block: boolean;
+  /**
+   * Where a cursor makes Obsidian show the text instead: the whole block, or
+   * the formulas and embeds in the passage inside a line.
+   */
+  reveal: ReadonlyArray<{ from: number; to: number }>;
 }
 
 /** Embeds and images, which Obsidian draws in a line, and code spans, which keep them as text. */
 const EMBED = /(`+)[^`\n]*?\1|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\)/g;
+
+/** A line holding nothing but one embed or image, which Obsidian may draw as a block of its own. */
+const LONE_EMBED = /^(?:!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\))$/;
+
+/** The line below a table's header: cells of dashes, with colons for the alignment. */
+const TABLE_DELIMITER = /^\|[\s|:-]*-[\s|:-]*$/;
+
+/** A heading line, which ends a paragraph, so a table may follow it directly. */
+const HEADING = /^#{1,6}(?:\s|$)/;
+
+/**
+ * Lines that end a callout where the next line does not start with `>`:
+ * a blank line, a heading, a list item, a code fence or HTML. Other lines,
+ * tables and formulas among them, are drawn as part of the callout.
+ */
+function endsCallout(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length === 0 || HEADING.test(trimmed) || /^(?:[-*+]|\d+[.)])(?:\s|$)/.test(trimmed) || /^(?:`{3,}|~{3,}|<)/.test(trimmed);
+}
+
+/** Tells whether the character at an offset is escaped by an odd number of backslashes before it. */
+function escapedAt(text: string, at: number): boolean {
+  let count = 0;
+  for (let i = at - 1; i >= 0 && text[i] === '\\'; i--) {
+    count++;
+  }
+  return count % 2 === 1;
+}
 
 /** The formulas and embeds in a line that Obsidian draws in place of their text. */
 function drawnSpansIn(line: Line): Array<{ from: number; to: number }> {
@@ -61,8 +94,8 @@ function drawnSpansIn(line: Line): Array<{ from: number; to: number }> {
     } else if (segment.raw.includes('![')) {
       for (const match of segment.raw.matchAll(EMBED)) {
         const at = match.index ?? 0;
-        // An escaped `!` or `[` keeps the embed as text.
-        if (!match[0].startsWith('`') && segment.raw[at - 1] !== '\\') {
+        // An escaped `!` keeps the embed as text; an escaped backslash before it does not.
+        if (!match[0].startsWith('`') && !escapedAt(segment.raw, at)) {
           spans.push({ from: pos + at, to: pos + at + match[0].length });
         }
       }
@@ -110,6 +143,10 @@ export class NoteBlocks {
   /** Lines looked at so far: the formulas and embeds Obsidian draws in them. */
   private readonly spans = new Map<number, Array<{ from: number; to: number }>>();
   private frontmatter: number | null = null;
+  /** Lines Obsidian draws as part of a callout, by line number, found once. */
+  private callouts: Map<number, LineSpan> | null = null;
+  /** Formulas across lines inside each plain quote, by the quote's first line. */
+  private readonly quoteFormulaSpans = new Map<number, Map<number, LineSpan>>();
 
   /**
    * @param doc - The note.
@@ -272,38 +309,127 @@ export class NoteBlocks {
    * @param to - End of the passage; equal to `from` for text only added there.
    * @returns The whole lines to draw in its place, widened to the blocks they
    *   cut through; inside one line the passage widened to the formulas and
-   *   embeds it touches; `null` where it shows as text.
+   *   embeds it touches; `null` where it shows as text, or where the lines
+   *   would reach into the frontmatter.
    */
   drawnPassage(from: number, to: number): DrawnPassage | null {
-    const first = this.doc.lineAt(from).number;
-    const last = this.doc.lineAt(to).number;
-    const lines = (): DrawnPassage => {
-      const wide = this.widen({ start: first, end: last });
-      return { from: this.doc.line(wide.start).from, to: this.doc.line(wide.end).to, block: true };
-    };
+    const { first, last } = this.touchedLines(from, to);
     for (let n = first; n <= last; n++) {
       if (this.drawnBlockOf(n)) {
-        return lines();
+        return this.linesPassage(first, last);
       }
     }
     let start = from;
     let end = to;
-    let hit = false;
+    const reveal: Array<{ from: number; to: number }> = [];
     for (let n = first; n <= last; n++) {
       for (const span of this.drawnSpans(n)) {
         // Text added right before or after a formula shows next to it; only text added inside it is hidden.
         if (from === to ? span.from < from && from < span.to : span.from < to && span.to > from) {
-          hit = true;
+          reveal.push(span);
           start = Math.min(start, span.from);
           end = Math.max(end, span.to);
         }
       }
     }
-    if (!hit) {
+    if (reveal.length === 0) {
       return null;
     }
     // Across lines a passage drawn in a line would join them: the lines are drawn as a block.
-    return first === last ? { from: start, to: end, block: false } : lines();
+    return first === last ? { from: start, to: end, block: false, reveal } : this.linesPassage(first, last);
+  }
+
+  /**
+   * Finds what Obsidian draws between two positions, each on its own: every
+   * table, callout or display formula the text touches, whole, and every
+   * formula or embed in its other lines. Text around them shows as text.
+   *
+   * @param from - Start of the text.
+   * @param to - End of the text; equal to `from` for text removed there.
+   * @returns The passages, in order; none where all of it shows as text.
+   */
+  drawnPieces(from: number, to: number): DrawnPassage[] {
+    if (to <= from) {
+      const place = this.drawnPassage(from, to);
+      return place ? [place] : [];
+    }
+    const { first, last } = this.touchedLines(from, to);
+    const pieces: DrawnPassage[] = [];
+    let n = first;
+    while (n <= last) {
+      if (this.drawnBlockOf(n)) {
+        const place = this.linesPassage(n, n);
+        if (place) {
+          pieces.push(place);
+          n = this.doc.lineAt(place.to).number + 1;
+          continue;
+        }
+      }
+      for (const span of this.drawnSpans(n)) {
+        if (span.from < to && span.to > from) {
+          pieces.push({ from: span.from, to: span.to, block: false, reveal: [span] });
+        }
+      }
+      n++;
+    }
+    return pieces;
+  }
+
+  /**
+   * The whole lines between two positions as one drawn block, widened to the
+   * blocks they cut through.
+   *
+   * @param from - A position in the first line.
+   * @param to - A position in the last line.
+   * @returns The block, or `null` where it would reach into the frontmatter.
+   */
+  drawnLines(from: number, to: number): DrawnPassage | null {
+    return this.linesPassage(this.doc.lineAt(from).number, this.doc.lineAt(to).number);
+  }
+
+  /**
+   * The lines text between two positions is on. A line break at either end
+   * belongs to the line it ends or starts, which the text does not reach.
+   */
+  private touchedLines(from: number, to: number): { first: number; last: number } {
+    let first = this.doc.lineAt(from);
+    let last = this.doc.lineAt(to);
+    if (to > from && from === first.to && first.number < last.number) {
+      first = this.doc.line(first.number + 1);
+    }
+    if (to > from && to === last.from && last.number > first.number) {
+      last = this.doc.line(last.number - 1);
+    }
+    return { first: first.number, last: last.number };
+  }
+
+  private linesPassage(first: number, last: number): DrawnPassage | null {
+    const wide = this.widenDrawn({ start: first, end: last });
+    // Obsidian draws the frontmatter as its properties: a block reaching into it would cover half of them.
+    if (wide.start <= this.frontmatterEnd()) {
+      return null;
+    }
+    const from = this.doc.line(wide.start).from;
+    const to = this.doc.line(wide.end).to;
+    return { from, to, block: true, reveal: [{ from, to }] };
+  }
+
+  /**
+   * Widens a span of lines so that it cuts neither through a block Obsidian
+   * draws, which would be drawn again below it, nor through a table, quote
+   * or fenced block.
+   */
+  private widenDrawn(span: LineSpan): LineSpan {
+    let { start, end } = span;
+    for (;;) {
+      const wideStart = Math.min(start, this.blockOf(start)?.start ?? start, this.drawnBlockOf(start)?.start ?? start);
+      const wideEnd = Math.max(end, this.blockOf(end)?.end ?? end, this.drawnBlockOf(end)?.end ?? end);
+      if (wideStart === start && wideEnd === end) {
+        return span.start === start && span.end === end ? span : { start, end };
+      }
+      start = wideStart;
+      end = wideEnd;
+    }
   }
 
   /**
@@ -321,8 +447,12 @@ export class NoteBlocks {
   }
 
   private findDrawnBlock(n: number): LineSpan | null {
-    if (n <= this.frontmatterEnd()) {
+    if (n <= this.frontmatterEnd() || this.inUnclosedCode(this.doc.line(n).from)) {
       return null;
+    }
+    const callout = this.calloutLines().get(n);
+    if (callout) {
+      return callout;
     }
     const fenced = this.fencedLines().get(n);
     if (fenced) {
@@ -330,10 +460,17 @@ export class NoteBlocks {
     }
     const run = this.blockOf(n);
     if (run) {
-      const head = this.doc.line(run.start).text.trimStart();
-      return head.startsWith('|') || /^>\s*\[!/.test(head) ? run : null;
+      const head = this.doc.line(run.start).text;
+      if (head.startsWith('|')) {
+        return this.tableAt(run, n);
+      }
+      // A formula across the lines of a plain quote is drawn in it; the quote's other lines show as text.
+      return head.trimStart().startsWith('>') ? (this.quoteFormulas(run).get(n) ?? null) : null;
     }
     const text = this.doc.line(n).text.trim();
+    if (LONE_EMBED.test(text)) {
+      return { start: n, end: n };
+    }
     if (!text.startsWith('$$')) {
       return null;
     }
@@ -341,11 +478,111 @@ export class NoteBlocks {
     return segments.length === 1 && segments[0].display === true ? { start: n, end: n } : null;
   }
 
+  /**
+   * The table Obsidian draws for a run of lines starting with `|`: a header
+   * at the very start of its line, a delimiter line below it, and the rows
+   * after it up to the first indented one. It does not draw one right after
+   * a paragraph, a list or a quote, where the lines continue that text.
+   */
+  private tableAt(run: LineSpan, n: number): LineSpan | null {
+    const head = run.start;
+    if (run.end === head || !TABLE_DELIMITER.test(this.doc.line(head + 1).text) || !this.startsBlock(head)) {
+      return null;
+    }
+    let end = head + 1;
+    while (end < run.end && this.doc.line(end + 1).text.startsWith('|')) {
+      end++;
+    }
+    return n <= end ? { start: head, end } : null;
+  }
+
+  /** Tells whether a line can start a block of its own: it follows a blank line, a heading or a fenced block, or nothing. */
+  private startsBlock(n: number): boolean {
+    if (n === 1 || n === this.frontmatterEnd() + 1) {
+      return true;
+    }
+    const previous = this.doc.line(n - 1).text.trim();
+    return previous.length === 0 || HEADING.test(previous) || this.fencedLines().get(n - 1)?.end === n - 1;
+  }
+
+  /**
+   * The callouts of the note, by every line Obsidian draws as part of them:
+   * a quote whose first line starts with `[!type]`, the lines after it that
+   * start with `>`, and the lines that continue it without (see {@link endsCallout}).
+   */
+  private calloutLines(): Map<number, LineSpan> {
+    if (this.callouts) {
+      return this.callouts;
+    }
+    const result = new Map<number, LineSpan>();
+    this.callouts = result;
+    const fences = this.fencedLines();
+    const isCode = (k: number): boolean => {
+      const fenced = fences.get(k);
+      return (fenced !== undefined && /^(`{3,}|~{3,})/.test(this.doc.line(fenced.start).text.trim())) || this.inUnclosedCode(this.doc.line(k).from);
+    };
+    let start: number | null = null;
+    let callout = false;
+    const close = (end: number): void => {
+      if (start !== null && callout) {
+        const span = { start, end };
+        for (let k = start; k <= end; k++) {
+          result.set(k, span);
+        }
+      }
+      start = null;
+    };
+    for (let n = this.frontmatterEnd() + 1; n <= this.doc.lines; n++) {
+      const text = this.doc.line(n).text;
+      if (isCode(n)) {
+        close(n - 1);
+      } else if (text.trimStart().startsWith('>')) {
+        if (start === null) {
+          start = n;
+          callout = /^>\s*\[!/.test(text.trimStart());
+        }
+      } else if (start !== null && endsCallout(text)) {
+        close(n - 1);
+      }
+    }
+    close(this.doc.lines);
+    return result;
+  }
+
+  /** The formulas across lines inside a plain quote, by every line in them, with the `>` of each line left out. */
+  private quoteFormulas(run: LineSpan): Map<number, LineSpan> {
+    let spans = this.quoteFormulaSpans.get(run.start);
+    if (spans) {
+      return spans;
+    }
+    spans = new Map<number, LineSpan>();
+    this.quoteFormulaSpans.set(run.start, spans);
+    let open: number | null = null;
+    for (let k = run.start; k <= run.end; k++) {
+      const inner = this.doc.line(k).text.replace(/^\s*(?:>\s?)+/, '');
+      if (!inner.includes('$$')) {
+        continue;
+      }
+      const openAfter = displayMathOpenAfter(inner, open !== null);
+      if (open === null && openAfter) {
+        open = k;
+      } else if (open !== null && !openAfter) {
+        const span = { start: open, end: k };
+        for (let j = open; j <= k; j++) {
+          spans.set(j, span);
+        }
+        open = null;
+      }
+    }
+    return spans;
+  }
+
   /** The formulas and embeds Obsidian draws in a line that is not inside a block; none in frontmatter or code. */
   private drawnSpans(n: number): Array<{ from: number; to: number }> {
     let spans = this.spans.get(n);
     if (!spans) {
-      spans = n <= this.frontmatterEnd() || this.fencedLines().has(n) ? [] : drawnSpansIn(this.doc.line(n));
+      const line = this.doc.line(n);
+      spans = n <= this.frontmatterEnd() || this.fencedLines().has(n) || this.inUnclosedCode(line.from) ? [] : drawnSpansIn(line);
       this.spans.set(n, spans);
     }
     return spans;

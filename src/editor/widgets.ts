@@ -586,12 +586,26 @@ export class SuggestionTextWidget extends ItemWidget {
 
 /** Where a change removed text: a thin marker, since there is no new text to mark. */
 export class ChangeRemovalWidget extends ItemWidget {
+  /**
+   * @param item - The change.
+   * @param agentName - Name of the agent.
+   * @param block - Whether the marker is a line of its own, beside a block Obsidian draws that would cover it in a line.
+   */
+  constructor(item: RenderItem, agentName: string, private readonly block = false) {
+    super(item, agentName);
+  }
+
+  protected extraEq(other: ItemWidget): boolean {
+    return other instanceof ChangeRemovalWidget && other.block === this.block;
+  }
+
   ignoreEvent(event: Event): boolean {
     return event.type !== 'mouseover';
   }
 
   toDOM(): HTMLElement {
-    return createSpan({ cls: 'tephra-mark tephra-mark--removal', attr: { 'data-tephra-id': this.item.id, 'aria-label': t('widget.changeRemoved') } });
+    const attr = { 'data-tephra-id': this.item.id, 'aria-label': t('widget.changeRemoved') };
+    return this.block ? createDiv({ cls: 'tephra-mark tephra-mark--removal is-block', attr }) : createSpan({ cls: 'tephra-mark tephra-mark--removal', attr });
   }
 }
 
@@ -637,6 +651,10 @@ export class PreviewBlockWidget extends ItemWidget {
 
   protected extraEq(other: ItemWidget): boolean {
     return other instanceof PreviewBlockWidget && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
+  }
+
+  get estimatedHeight(): number {
+    return estimatedHeightOf([this.markdown]);
   }
 
   ignoreEvent(event: Event): boolean {
@@ -694,6 +712,10 @@ export class SuggestionBlockWidget extends ItemWidget {
     return other instanceof SuggestionBlockWidget && other.active === this.active && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
   }
 
+  get estimatedHeight(): number {
+    return estimatedHeightOf([this.markdown]);
+  }
+
   ignoreEvent(event: Event): boolean {
     // Pointing at the lines highlights their card.
     return event.type !== 'mouseover';
@@ -743,6 +765,59 @@ function passesClicks(event: Event): boolean {
   return event.type !== 'mouseover' && event.type !== 'mousedown';
 }
 
+/** How far a finger may move between touching and lifting for a tap; farther, it scrolled. */
+const TAP_SLOP = 10;
+
+/**
+ * Puts the cursor at the start of a drawn passage on a tap or on a click the
+ * editor did not take. On a phone a tap brings no press the editor could
+ * take, often no click either, and touch cannot place the cursor inside a
+ * drawing.
+ */
+function revealOnTap(view: EditorView, el: HTMLElement): void {
+  const reveal = (): void => {
+    if (el.isConnected) {
+      view.dispatch({ selection: { anchor: view.posAtDOM(el) } });
+      view.focus();
+    }
+  };
+  let touched: { x: number; y: number } | null = null;
+  el.addEventListener(
+    'touchstart',
+    (event) => {
+      const touch = event.touches.item(0);
+      touched = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : null;
+    },
+    { passive: true },
+  );
+  el.addEventListener('touchend', (event) => {
+    const touch = event.changedTouches.item(0);
+    const start = touched;
+    touched = null;
+    if (start && touch && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) <= TAP_SLOP) {
+      reveal();
+    }
+  });
+  el.addEventListener('click', (event) => {
+    if (!event.defaultPrevented) {
+      reveal();
+    }
+  });
+}
+
+/** Rough heights for blocks not drawn yet, so the editor can place what comes after them before scrolling there. */
+const ESTIMATED_LINE_HEIGHT = 26;
+const ESTIMATED_BLOCK_GAP = 12;
+
+/** The rough height of blocks of rendered Markdown, from their lines. */
+function estimatedHeightOf(markdowns: readonly string[]): number {
+  let lines = 0;
+  for (const markdown of markdowns) {
+    lines += markdown.split('\n').length;
+  }
+  return lines * ESTIMATED_LINE_HEIGHT + markdowns.length * ESTIMATED_BLOCK_GAP;
+}
+
 /**
  * A formula or embed Obsidian would draw in a line, shown in its place with
  * the mark it would carry as text: struck through where a suggestion
@@ -776,10 +851,11 @@ export class DrawnTextWidget extends ItemWidget {
     return passesClicks(event);
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const el = createSpan({ cls: this.cls, attr: { 'data-tephra-id': this.item.id } });
     drawnPassages.set(el, `${this.item.id}\n${this.source}`);
     appendWithMath(el, this.source, this.actions);
+    revealOnTap(view, el);
     return el;
   }
 
@@ -803,6 +879,16 @@ export interface DrawnProposal {
   markdown: string;
 }
 
+/** How a drawn block shows the text as it reads. */
+export interface DrawnCurrent {
+  /** `old` where suggestions replace text in it, `kept` where they only add to it, `change` where only changes wrote in it. */
+  mode: 'old' | 'kept' | 'change';
+  /** The suggestions and changes in it, for screen readers. */
+  label: string;
+  /** Whether changes wrote in it too, besides the suggestions. */
+  changed: boolean;
+}
+
 /**
  * A table, callout or display formula Obsidian would draw, shown in its
  * place with the suggestions and changes inside it, rendered like the note:
@@ -816,7 +902,7 @@ export class DrawnBlockWidget extends ItemWidget {
    * @param agentName - Name of the agent.
    * @param sourcePath - Note that links resolve against.
    * @param markdown - The block as it reads.
-   * @param mode - Whether suggestions replace the block (`old`) or only changes wrote in it (`change`).
+   * @param current - How the block as it reads is marked.
    * @param active - Whether the card of a suggestion or change in it is pointed at or holds the cursor.
    * @param proposals - Each suggestion's version of the block.
    * @param actions - Provides the Markdown renderer.
@@ -827,8 +913,8 @@ export class DrawnBlockWidget extends ItemWidget {
     private readonly sourcePath: string,
     /** The block as it reads. */
     readonly markdown: string,
-    /** Whether suggestions replace the block (`old`) or only changes wrote in it (`change`). */
-    readonly mode: 'old' | 'change',
+    /** How the block as it reads is marked. */
+    readonly current: DrawnCurrent,
     private readonly active: boolean,
     /** Each suggestion's version of the block. */
     readonly proposals: readonly DrawnProposal[],
@@ -837,9 +923,19 @@ export class DrawnBlockWidget extends ItemWidget {
     super(item, agentName);
   }
 
+  /** Whether suggestions replace the block (`old`), only add to it (`kept`), or only changes wrote in it (`change`). */
+  get mode(): DrawnCurrent['mode'] {
+    return this.current.mode;
+  }
+
+  get estimatedHeight(): number {
+    return estimatedHeightOf([this.markdown, ...this.proposals.map((proposal) => proposal.markdown)]);
+  }
+
   private content(): string {
     const proposals = this.proposals.map((proposal) => [proposal.item.id, proposal.item.label, proposal.item.outdated, addsActiveContent(proposal.item), proposal.markdown].join('\n'));
-    return [this.item.id, this.item.label, this.sourcePath, this.mode, this.markdown, ...proposals].join('\u0000');
+    const { mode, label, changed } = this.current;
+    return [this.item.id, this.sourcePath, mode, label, changed, this.markdown, ...proposals].join('\u0000');
   }
 
   protected extraEq(other: ItemWidget): boolean {
@@ -855,13 +951,13 @@ export class DrawnBlockWidget extends ItemWidget {
     return passesClicks(event);
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const el = createDiv({ cls: 'tephra-drawn', attr: { 'data-tephra-id': this.item.id } });
     drawnPassages.set(el, this.content());
     const components: Component[] = [];
     renderedPassages.set(el, components);
-    const label = this.mode === 'old' ? t('widget.drawnOld', { label: this.item.label }) : t('widget.change', { label: this.item.label });
-    const current = el.createDiv({ cls: `tephra-preview-block tephra-drawn__${this.mode}`, attr: { 'data-tephra-id': this.item.id, 'aria-label': label } });
+    const cls = `tephra-preview-block tephra-drawn__${this.current.mode}${this.current.changed ? ' has-change' : ''}`;
+    const current = el.createDiv({ cls, attr: { 'data-tephra-id': this.item.id, 'aria-label': this.current.label } });
     components.push(this.actions.renderMarkdown(this.markdown, current.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' }), this.sourcePath));
     for (const proposal of this.proposals) {
       const id = proposal.item.id;
@@ -881,6 +977,7 @@ export class DrawnBlockWidget extends ItemWidget {
     this.highlight(el);
     // Links in it are not followed, also not with the middle button: a click puts the cursor there instead.
     stopLinks(el);
+    revealOnTap(view, el);
     return el;
   }
 

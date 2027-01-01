@@ -307,6 +307,7 @@ export const en = {
   'widget.suggestion': 'Suggestion {label}',
   'widget.addedLines': 'New lines from suggestion {label}',
   'widget.drawnOld': 'Text that suggestion {label} replaces',
+  'widget.drawnKept': 'Text that suggestion {label} adds to',
   'widget.preview': 'Preview',
   'widget.previewEnd': 'End preview',
   'widget.previewOf': 'Preview of suggestion {label}',

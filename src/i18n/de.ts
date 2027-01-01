@@ -306,6 +306,7 @@ export const de: Messages = {
   'widget.suggestion': 'Vorschlag {label}',
   'widget.addedLines': 'Neue Zeilen aus Vorschlag {label}',
   'widget.drawnOld': 'Text, den Vorschlag {label} ersetzt',
+  'widget.drawnKept': 'Text, den Vorschlag {label} ergänzt',
   'widget.preview': 'Vorschau',
   'widget.previewEnd': 'Vorschau beenden',
   'widget.previewOf': 'Vorschau von Vorschlag {label}',

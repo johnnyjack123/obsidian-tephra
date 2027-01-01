@@ -529,6 +529,14 @@ body.is-mobile {
   background: var(--tephra-delete-line);
 }
 
+/* Beside a table, callout or formula Obsidian draws: a short line of its own. */
+.tephra-mark--removal.is-block {
+  display: block;
+  width: var(--tephra-space-8);
+  height: var(--tephra-mark-line);
+  margin: var(--tephra-space-hair) 0;
+}
+
 .tephra-preview-block {
   margin: var(--tephra-space-1) 0;
   padding: 0 var(--tephra-space-2);
@@ -594,6 +602,23 @@ body.is-mobile {
 
 .tephra-drawn__change.is-active {
   background: var(--tephra-insert-bg-hover);
+}
+
+/* The block as it reads where suggestions only add to it: nothing in it goes. */
+.tephra-drawn__kept {
+  border-left-color: var(--tephra-border-strong);
+  background: transparent;
+}
+
+.tephra-drawn__kept.is-active {
+  background: var(--tephra-insert-bg);
+}
+
+/* Text that changes wrote, in a passage that suggestions also replace: underlined as changed words are. */
+.tephra-drawn__old.has-change,
+.tephra-drawn__kept.has-change,
+.tephra-mark--suggestion-old.has-change {
+  border-bottom: var(--tephra-mark-line) dotted var(--tephra-insert-line);
 }
 
 .tephra-preview-block--removal {
