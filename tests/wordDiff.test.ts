@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EditorState } from '@codemirror/state';
+import { editorLivePreviewField } from 'obsidian';
 import { buildDecorations } from '../src/editor/decorations';
 import { annotationLayerField, setItemsEffect, setLayoutEffect, toggleExpandedEffect, type RenderItem } from '../src/editor/state';
-import { CardWidget, ChangeRemovalWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
+import { CardWidget, ChangeRemovalWidget, DrawnBlockWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from '../src/editor/widgets';
 import { lineChanges, wordChanges, type WordChange } from '../src/core/wordDiff';
 
 function apply(before: string, after: string, changes: WordChange[]): string {
@@ -140,11 +141,14 @@ interface Drawn {
   above?: boolean;
   /** An opened card below the line, with its side. */
   card?: number;
+  /** A block Obsidian draws, drawn with the suggestions in it: their versions. */
+  drawn?: string[];
 }
 
-function drawn(doc: string, items: RenderItem[], open?: string): Drawn[] {
+/** The decorations of a note in live preview, as Obsidian opens it, or in source mode. */
+function drawn(doc: string, items: RenderItem[], open?: string, live = true): Drawn[] {
   const effects = [setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }), ...(open ? [setLayoutEffect.of('inline'), toggleExpandedEffect.of(open)] : [])];
-  const state = EditorState.create({ doc, extensions: [annotationLayerField] }).update({ effects }).state;
+  const state = EditorState.create({ doc, extensions: [annotationLayerField, editorLivePreviewField.init(() => live)] }).update({ effects }).state;
   const found: Drawn[] = [];
   const cursor = buildDecorations(state, ACTIONS).iter();
   while (cursor.value) {
@@ -158,6 +162,7 @@ function drawn(doc: string, items: RenderItem[], open?: string): Drawn[] {
       ...(widget instanceof ChangeRemovalWidget ? { removal: true } : {}),
       ...(widget instanceof SuggestionBlockWidget ? { block: widget.markdown, above: (spec.side ?? 0) < 0 } : {}),
       ...(widget instanceof CardWidget ? { card: spec.side ?? 0 } : {}),
+      ...(widget instanceof DrawnBlockWidget ? { drawn: widget.proposals.map((proposal) => proposal.markdown) } : {}),
     });
     cursor.next();
   }
@@ -195,12 +200,13 @@ test('in the note, lines a suggestion adds are a block between the lines, also r
   const afterFence = doc.indexOf('$$\nWeiter') + 2;
   const inTable = doc.indexOf('| 1 | 2 |') - 1;
   const word = doc.indexOf(' Weg');
-  const found = drawn(doc, [
+  const items = [
     item({ id: 's1', kind: 'suggestion', from: afterFormula, to: afterFormula, text: '\n> **Probe:** $2+9-4=7$' }),
     item({ id: 's2', kind: 'suggestion', from: afterFence, to: afterFence, text: '\nProbe B: $x=1$' }),
     item({ id: 's3', kind: 'suggestion', from: word, to: word, text: ' kurzen' }),
     item({ id: 's4', kind: 'suggestion', from: inTable, to: inTable, text: '\n| 0 | 0 |' }),
-  ]);
+  ];
+  const found = drawn(doc, items, undefined, false);
   const blocks = found.filter((d) => d.block !== undefined);
   assert.deepEqual(
     blocks.map((d) => [d.from, d.block, d.above]),
@@ -211,17 +217,26 @@ test('in the note, lines a suggestion adds are a block between the lines, also r
     'shown above the next line, not as text at the end of the formula, which Obsidian draws over',
   );
   assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), [' kurzen', '\n| 0 | 0 |'], 'words in a line, and rows inside a table, stay in the line');
+  const live = drawn(doc, items);
+  assert.deepEqual(live.filter((d) => d.block !== undefined).map((d) => [d.from, d.block, d.above]), blocks.map((d) => [d.from, d.block, d.above]), 'the same in live preview');
+  assert.deepEqual(live.filter((d) => d.text !== undefined).map((d) => d.text), [' kurzen']);
+  assert.deepEqual(
+    live.flatMap((d) => d.drawn ?? []),
+    ['| a | b |\n|---|---|\n| 0 | 0 |\n| 1 | 2 |'],
+    'in live preview Obsidian draws the table over the row: it is drawn with the table',
+  );
 });
 
 test('lines added after a block at the end of the note or before another block are a block too; a quote\u2019s continuation stays in its line', () => {
   const doc = 'Text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n> [!note] Hinweis\n> Inhalt\n\n$$\nx = 1\n$$';
   const tableEnd = doc.indexOf('| 1 | 2 |') + 9;
   const quoteEnd = doc.indexOf('> Inhalt') + 8;
-  const found = drawn(doc, [
+  const items = [
     item({ id: 's1', kind: 'suggestion', from: doc.length, to: doc.length, text: '\n\nNach der Formel.' }),
     item({ id: 's2', kind: 'suggestion', from: tableEnd, to: tableEnd, text: '\n\nZwischen den Blöcken.' }),
     item({ id: 's3', kind: 'suggestion', from: quoteEnd, to: quoteEnd, text: '\nmehr Inhalt' }),
-  ]);
+  ];
+  const found = drawn(doc, items, undefined, false);
   assert.deepEqual(
     found.filter((d) => d.block !== undefined).map((d) => [d.from, d.block, d.above]),
     [
@@ -230,6 +245,12 @@ test('lines added after a block at the end of the note or before another block a
     ],
   );
   assert.deepEqual(found.filter((d) => d.text !== undefined).map((d) => d.text), ['\nmehr Inhalt'], 'a line right after a quote line belongs to the quote');
+  const live = drawn(doc, items);
+  assert.deepEqual(
+    live.flatMap((d) => d.drawn ?? []),
+    ['> [!note] Hinweis\n> Inhalt\nmehr Inhalt'],
+    'in live preview Obsidian draws the callout over the line: it is drawn with the callout',
+  );
 });
 
 test('an opened card follows added lines, unless the suggestion changes more further down', () => {

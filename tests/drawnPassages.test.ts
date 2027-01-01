@@ -12,6 +12,7 @@ import {
   DrawnTextWidget,
   PingWidget,
   PreviewBlockWidget,
+  PreviewTextWidget,
   SuggestionBlockWidget,
   SuggestionTextWidget,
   type EditorActions,
@@ -467,12 +468,19 @@ test('lines added after a line that continues a callout are drawn with the callo
   assert.equal(blocksOf(doc).blockEnd(doc.indexOf('> a')), doc.indexOf('weiter2') + 7, 'a card goes below the whole callout');
 });
 
-test('a suggestion reaching into the frontmatter is left as text without stopping the others in the table', () => {
+test('a suggestion reaching from the frontmatter into a drawn table shows its new text with the table and a mark before it', () => {
   const doc = '---\ntitle: x\n---\n| a | b |\n| - | - |\n| 1 | 2 |\n\nEnde';
   const s1 = suggestion(doc, 's1', '| 1 | 2 |', '| 1 | 3 |');
   const s2 = item({ id: 's2', kind: 'suggestion', from: doc.indexOf('x\n'), to: doc.indexOf('| a') + 3, text: 'y', secondary: 'z', outdated: true });
-  const widget = decorationsOf(stateWith(doc, [s1, s2], { cursor: doc.length })).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
-  assert.deepEqual(widget?.proposals.map((p) => p.item.id), ['s1']);
+  const found = decorationsOf(stateWith(doc, [s1, s2], { cursor: doc.length }));
+  const drawn = found.find((d) => d.widget instanceof DrawnBlockWidget);
+  const widget = drawn?.widget as DrawnBlockWidget | undefined;
+  assert.deepEqual(widget?.proposals.map((p) => [p.item.id, p.markdown.split('\n')[0]]), [
+    ['s1', '| a | b |'],
+    ['s2', 'y | b |'],
+  ]);
+  assert.ok(!found.some((d) => d.widget instanceof SuggestionTextWidget && drawn && d.from >= drawn.from && d.from <= drawn.to), 'nothing is left under the table');
+  assert.ok(found.some((d) => d.cls.includes('suggestion-old') && d.from === doc.indexOf('x\n')), 'the frontmatter keeps a mark');
 });
 
 test('the labels name suggestions that replace and suggestions that add apart', () => {
@@ -505,4 +513,97 @@ test('long lines of unclosed brackets or dashes are read quickly', () => {
   const dashes = `Text\n\n| a |\n|${'-'.repeat(50000)}x\nEnde`;
   assert.equal(drawnText(dashes, 'a'), null);
   assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+test('many formulas in one change are merged quickly, also with the whole note selected', () => {
+  const lines = Array.from({ length: 20000 }, (_, i) => `Zeile ${i} mit $a_${i}$ und Text`);
+  const doc = lines.join('\n');
+  const change = item({ id: 'c1', kind: 'change', from: 0, to: doc.length, text: doc, secondary: '' });
+  const started = Date.now();
+  const state = stateWith(doc, [change]);
+  const found = decorationsOf(state).filter((d) => d.widget instanceof DrawnTextWidget);
+  assert.equal(found.length, 20000);
+  decorationsOf(state.update({ selection: EditorSelection.single(0, doc.length) }).state);
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+});
+
+test('a preview in a line a drawn block would take along keeps the block from being drawn', () => {
+  const doc = 'Satz $a$ eins\nzwei drei\n\nEnde';
+  const s1 = item({ id: 's1', kind: 'suggestion', from: 5, to: doc.indexOf(' drei'), text: 'X', secondary: 'anders', outdated: true });
+  const s2 = suggestion(doc, 's2', 'drei', 'vier');
+  const state = stateWith(doc, [s1, s2], { cursor: doc.length }).update({ effects: togglePreviewEffect.of('s2') }).state;
+  const found = decorationsOf(state);
+  assert.ok(found.some((d) => d.widget instanceof PreviewTextWidget), 'the preview shows');
+  assert.ok(!found.some((d) => d.widget instanceof DrawnBlockWidget), 'no block covers it');
+});
+
+test('a formula block in the lines that continue a callout belongs to the callout for cards and previews', () => {
+  const doc = 'Text\n\n> [!note] T\n$$\nx^2\n$$\nweiter\n\nEnde';
+  const blocks = blocksOf(doc);
+  assert.equal(blocks.blockEnd(doc.indexOf('x^2')), doc.indexOf('weiter') + 6);
+  assert.deepEqual(drawnText(doc, 'x^2'), { text: '> [!note] T\n$$\nx^2\n$$\nweiter', block: true });
+});
+
+test('removing the blank line before a table shows the table becoming part of the line above', () => {
+  const doc = 'Davor\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nEnde';
+  for (const from of [5, 6]) {
+    const s1 = item({ id: 's1', kind: 'suggestion', from, to: from + 1, text: '', secondary: '\n' });
+    const widget = decorationsOf(stateWith(doc, [s1], { cursor: doc.length })).find((d) => d.widget instanceof DrawnBlockWidget);
+    assert.ok(widget, `removing the line break at ${from}`);
+    assert.equal(doc.slice(widget.from, widget.to), 'Davor\n\n| a | b |\n| - | - |\n| 1 | 2 |');
+    assert.deepEqual((widget.widget as DrawnBlockWidget).proposals.map((p) => p.markdown), ['Davor\n| a | b |\n| - | - |\n| 1 | 2 |']);
+  }
+});
+
+test('a long table shows only the rows a suggestion changes below its header', () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `| ${i} | x |`);
+  const doc = ['Text', '', '| n | v |', '| - | - |', ...rows, '', 'Ende'].join('\n');
+  const s1 = suggestion(doc, 's1', '| 10 | x |', '| 10 | y |');
+  const s2 = suggestion(doc, 's2', '| 0 | x |', '| 0 | z |');
+  const widget = decorationsOf(stateWith(doc, [s1, s2])).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.ok(widget);
+  assert.equal(widget.markdown.split('\n').length, 32, 'the table as it reads stays whole');
+  assert.deepEqual(widget.proposals.map((p) => p.markdown), ['| n | v |\n| - | - |\n| … |\n| 10 | y |\n| … |', '| n | v |\n| - | - |\n| 0 | z |\n| … |']);
+});
+
+test('the labels speak of several suggestions and changes in the plural', () => {
+  const doc = 'Davor\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nDanach';
+  const s1 = suggestion(doc, 's1', '| 1 | 2 |', '| 1 | 3 |');
+  const s2 = suggestion(doc, 's2', '| a | b |', '| a | c |');
+  const widget = decorationsOf(stateWith(doc, [s1, s2])).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.equal(widget?.current.label, 'Text that suggestions s1, s2 replace');
+});
+
+test('an external image stays in the line; angle brackets make a block; a short delimiter row still makes a table', () => {
+  assert.deepEqual(drawnText('Text\n\n![](https://example.com/image?id=3)\n\nEnde', 'example'), { text: '![](https://example.com/image?id=3)', block: false });
+  assert.deepEqual(drawnText('Text\n\n![](<mein bild.png>)\n\nEnde', 'mein'), { text: '![](<mein bild.png>)', block: true });
+  assert.deepEqual(drawnText('Text\n\n| a | b |\n| - |\n| 1 | 2 |\n\nEnde', '1'), { text: '| a | b |\n| - |\n| 1 | 2 |', block: true });
+});
+
+test('formulas in indented code and inside inline HTML stay text; those in lists, comments of Obsidian and around HTML are drawn', () => {
+  assert.equal(drawnText('Absatz\n\n    Code $y^2$ hier\n\nEnde', 'y^2'), null);
+  assert.equal(drawnText('## H\n    nach Kopf $i$\n\nEnde', '$i$'), null);
+  assert.deepEqual(drawnText('Absatz\n    weiter $y^2$\n\nEnde', 'y^2'), { text: '$y^2$', block: false }, 'right after a paragraph the line goes on with it');
+  assert.deepEqual(drawnText('- Punkt\n\n    weiter $f$ hier\n\n    noch $g$', '$g$'), { text: '$g$', block: false }, 'in a list');
+  assert.equal(drawnText('Text <b>fett $c$</b> mitte', '$c$'), null);
+  assert.equal(drawnText('<!-- Kommentar $j$ -->', '$j$'), null);
+  assert.deepEqual(drawnText('<b>x</b> $d$ danach', '$d$'), { text: '$d$', block: false });
+  assert.deepEqual(drawnText('%% Kommentar $y^2$ %%', 'y^2'), { text: '$y^2$', block: false });
+});
+
+test('fenced blocks are read only as far as needed, with the same result', () => {
+  const doc = ['Text $a$', '```', 'code $b$', '```', '$$', 'x', '$$', 'Rest $c$', '```', 'offen $d$'].join('\n');
+  const lazy = blocksOf(doc);
+  assert.deepEqual(lazy.drawnPassage(doc.indexOf('$a$') + 1, doc.indexOf('$a$') + 2)?.block, false);
+  assert.equal(lazy.drawnPassage(doc.indexOf('$b$') + 1, doc.indexOf('$b$') + 2), null, 'code');
+  assert.deepEqual(drawnText(doc, 'x', { after: '$$' }), { text: '$$\nx\n$$', block: true });
+  assert.deepEqual(lazy.drawnPassage(doc.indexOf('$c$') + 1, doc.indexOf('$c$') + 2)?.block, false);
+  assert.equal(lazy.inUnclosedCode(doc.indexOf('offen')), true);
+  assert.equal(blocksOf(doc).inUnclosedCode(doc.indexOf('Rest')), false, 'asked first about a line above the open fence');
+});
+
+test('in source mode a suggestion inside an inline formula is previewed in place', () => {
+  const doc = 'Satz $x^2$ hier.';
+  const at = doc.indexOf('x^2');
+  assert.deepEqual(blocksOf(doc).previewRegions(at, at + 1, 'y', false), [{ kind: 'inline', from: at, to: at + 1 }]);
 });

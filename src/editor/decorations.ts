@@ -1,7 +1,7 @@
 import { Prec, type EditorState, type Extension, type Range, type SelectionRange, type Text } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
 import { editorLivePreviewField } from 'obsidian';
-import { t } from '../i18n';
+import { t, type MessageKey } from '../i18n';
 import { NoteBlocks, previewMarkdown, type DrawnPassage, type PreviewRegion, type Replacement } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
 import {
@@ -70,13 +70,13 @@ type BlockRegion = Extract<PreviewRegion, { kind: 'block' }>;
  *   quote or fenced block (also one never closed) or continuing a table or
  *   quote; it is then shown in the line.
  */
-function addedLines(blocks: NoteBlocks, part: ChangedPart): BlockRegion[] | null {
+function addedLines(blocks: NoteBlocks, part: ChangedPart, live: boolean): BlockRegion[] | null {
   // Blank lines only show as a line break in the line: as a block they would be empty. In a code block that is never
   // closed, the lines would be code.
   if (part.to > part.from || part.text.trim().length === 0 || blocks.inUnclosedCode(part.from)) {
     return null;
   }
-  const regions = blocks.previewRegions(part.from, part.to, part.text);
+  const regions = blocks.previewRegions(part.from, part.to, part.text, live);
   if (regions.every((region): region is BlockRegion => region.kind === 'block' && region.from === region.to)) {
     return regions;
   }
@@ -93,6 +93,14 @@ interface BlockPreview {
   replacements: Replacement[];
 }
 
+/** What {@link pushPreviews} drew. */
+interface Previews {
+  /** The block previews, so cards can be placed below them. */
+  blocks: BlockPreview[];
+  /** The text previews inside lines, so no passage is drawn over them. */
+  inline: Array<{ from: number; to: number }>;
+}
+
 /**
  * Shows the previewed suggestions as if they were applied. Only decorations
  * change: the note keeps its text until a suggestion is accepted. Text
@@ -101,13 +109,15 @@ interface BlockPreview {
  * widened to the whole table, quote or fenced block, and merged where
  * previews meet.
  *
- * @returns The block previews, so cards can be placed below them.
+ * @returns The previews drawn.
  */
-function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, layerState: AnnotationLayerState, blocks: NoteBlocks, actions: EditorActions): BlockPreview[] {
+function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, layerState: AnnotationLayerState, blocks: NoteBlocks, actions: EditorActions): Previews {
   const agentName = layerState.options.agentName;
   const path = layerState.path ?? '';
   const docLength = state.doc.length;
+  const live = state.field(editorLivePreviewField, false) === true;
   const inline: Array<{ item: RenderItem; from: number; to: number }> = [];
+  const shownInline: Array<{ from: number; to: number }> = [];
   const groups: BlockPreview[] = [];
   for (const item of layerState.items) {
     if (!isPreviewing(layerState, item)) {
@@ -115,7 +125,7 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
     }
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
-    for (const region of blocks.previewRegions(from, to, item.text)) {
+    for (const region of blocks.previewRegions(from, to, item.text, live)) {
       if (region.kind === 'inline') {
         inline.push({ item, from, to });
         continue;
@@ -152,8 +162,10 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
       group.replacements.push({ from, to, text: item.text });
     } else if (to > from) {
       ranges.push(Decoration.replace({ widget: new PreviewTextWidget(item, agentName) }).range(from, to));
+      shownInline.push({ from, to });
     } else {
       ranges.push(Decoration.widget({ widget: new PreviewTextWidget(item, agentName), side: 1 }).range(from));
+      shownInline.push({ from, to });
     }
   }
   for (const group of groups) {
@@ -164,12 +176,90 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
       ranges.push(Decoration.widget({ widget, block: true, side: group.above ? -2 : 1 }).range(group.from));
     }
   }
-  return groups;
+  return { blocks: groups, inline: shownInline };
 }
 
 /** A passage Obsidian draws itself, with the parts of the suggestions and changes hidden in it. */
 interface DrawnGroup extends DrawnPassage {
   parts: Map<RenderItem, ChangedPart[]>;
+}
+
+/** Rows of a table beyond which a suggestion's version shows only the rows it changes, below the header. */
+const FOLD_ROWS = 12;
+
+/** Stands for the rows a folded version of a table leaves out. */
+const FOLDED_ROWS = '| … |';
+
+/** The Markdown of drawn passages and of their versions, per version of the note: it is asked for on every cursor move. */
+const drawnMarkdownCache = new WeakMap<Text, Map<string, string>>();
+
+/**
+ * The Markdown a drawn block shows: the passage as it reads, or as a
+ * suggestion would make it. A long table a suggestion changes shows, below
+ * its header, only the rows the suggestion changes or adds, with `…` rows
+ * for those left out: a copy of every row for each suggestion would be
+ * slow to draw and to read.
+ *
+ * @param doc - The note.
+ * @param group - The passage.
+ * @param parts - The suggestion's parts in it; none for the passage as it reads.
+ * @returns The Markdown.
+ */
+function drawnMarkdown(doc: Text, group: DrawnPassage, parts: readonly ChangedPart[]): string {
+  let known = drawnMarkdownCache.get(doc);
+  if (!known) {
+    known = new Map();
+    drawnMarkdownCache.set(doc, known);
+  }
+  const key = [`${group.from}-${group.to}`, ...parts.map((part) => `${part.from}-${part.to}-${part.text.length}:${part.text}`)].join('\n');
+  let markdown = known.get(key);
+  if (markdown === undefined) {
+    markdown = foldedTable(doc, group, parts) ?? previewMarkdown(doc, group.from, group.to, parts);
+    known.set(key, markdown);
+  }
+  return markdown;
+}
+
+/** A suggestion's version of a long table with only its header and the rows the suggestion changes; `null` for other passages. */
+function foldedTable(doc: Text, group: DrawnPassage, parts: readonly ChangedPart[]): string | null {
+  const first = doc.lineAt(group.from).number;
+  const last = doc.lineAt(group.to).number;
+  if (parts.length === 0 || last - first - 1 <= FOLD_ROWS) {
+    return null;
+  }
+  for (let n = first; n <= last; n++) {
+    if (!doc.line(n).text.startsWith('|')) {
+      return null;
+    }
+  }
+  // The lines each part is on, merged where they meet; the header and delimiter lines always.
+  const runs: Array<[number, number]> = [[first, first + 1]];
+  for (const part of [...parts].sort((a, b) => a.from - b.from)) {
+    const start = doc.lineAt(part.from).number;
+    const end = doc.lineAt(part.to).number;
+    const previous = runs[runs.length - 1];
+    if (start <= previous[1] + 1) {
+      previous[1] = Math.max(previous[1], end);
+    } else {
+      runs.push([start, end]);
+    }
+  }
+  const pieces: string[] = [];
+  for (const [start, end] of runs) {
+    if (pieces.length > 0) {
+      pieces.push(FOLDED_ROWS);
+    }
+    const from = doc.line(start).from;
+    const to = doc.line(end).to;
+    const rows = previewMarkdown(doc, from, to, parts.filter((part) => part.from >= from && part.to <= to));
+    if (rows.length > 0) {
+      pieces.push(rows);
+    }
+  }
+  if (runs[runs.length - 1][1] < last) {
+    pieces.push(FOLDED_ROWS);
+  }
+  return pieces.join('\n');
 }
 
 /** The text between two positions with parts of a suggestion applied. */
@@ -219,21 +309,72 @@ function coreOf(doc: Text, part: ChangedPart): { from: number; to: number } {
   return to > from ? { from, to } : part;
 }
 
-/** Adds a drawn passage to a list, merged with the passages it overlaps. */
-function mergePlace(places: DrawnPassage[], place: DrawnPassage): void {
-  let merged = place;
-  for (let i = places.length - 1; i >= 0; i--) {
-    const other = places[i];
-    if (other.from < merged.to && other.to > merged.from) {
-      // A passage inside a line overlaps lines drawn as a block only within them.
-      const from = Math.min(other.from, merged.from);
-      const to = Math.max(other.to, merged.to);
-      const block = other.block || merged.block;
-      merged = { from, to, block, reveal: block ? [{ from, to }] : [...other.reveal, ...merged.reveal] };
-      places.splice(i, 1);
+/** Merges two drawn passages that overlap. A passage inside a line overlaps lines drawn as a block only within them. */
+function merged(a: DrawnPassage, b: DrawnPassage): DrawnPassage {
+  const from = Math.min(a.from, b.from);
+  const to = Math.max(a.to, b.to);
+  const block = a.block || b.block;
+  return { from, to, block, reveal: block ? [{ from, to }] : [...a.reveal, ...b.reveal] };
+}
+
+/** The index of the first passage in a list sorted by position, without overlaps, that ends after a position. */
+function firstEndingAfter(places: readonly DrawnPassage[], pos: number): number {
+  let low = 0;
+  let high = places.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (places[mid].to <= pos) {
+      low = mid + 1;
+    } else {
+      high = mid;
     }
   }
-  places.push(merged);
+  return low;
+}
+
+/**
+ * Adds a drawn passage to a list sorted by position, without overlaps,
+ * merged with the passages it overlaps. Found by halving the list: one
+ * change over a long note can bring a passage for every formula in it.
+ */
+function mergePlace(places: DrawnPassage[], place: DrawnPassage): void {
+  const start = firstEndingAfter(places, place.from);
+  let result = place;
+  let end = start;
+  while (end < places.length && places[end].from < result.to) {
+    if (places[end].to > result.from) {
+      result = merged(places[end], result);
+    }
+    end++;
+  }
+  places.splice(start, end - start, result);
+}
+
+/** The passages of a list sorted by position, without overlaps, that a part lies in (see {@link touches}), in order. */
+function touching<T extends DrawnPassage>(places: readonly T[], part: { from: number; to: number }): T[] {
+  const found: T[] = [];
+  // A block also covers its edges: one ending right at the part counts.
+  for (let i = firstEndingAfter(places, part.from - 1); i < places.length && places[i].from <= part.to; i++) {
+    if (touches(places[i], part)) {
+      found.push(places[i]);
+    }
+  }
+  return found;
+}
+
+/**
+ * Tells whether a preview would be hidden by a passage drawn over it: a
+ * preview in a line inside it or at the edges of a block, a block preview
+ * inside it.
+ */
+function coversPreview(place: DrawnPassage, preview: { from: number; to: number }, inline: boolean): boolean {
+  if (inline && place.block) {
+    return preview.from <= place.to && preview.to >= place.from;
+  }
+  if (preview.to === preview.from) {
+    return place.from < preview.from && preview.from < place.to;
+  }
+  return preview.from < place.to && preview.to > place.from;
 }
 
 /**
@@ -289,7 +430,7 @@ function pushDrawn(
   state: EditorState,
   layerState: AnnotationLayerState,
   blocks: NoteBlocks,
-  previews: readonly BlockPreview[],
+  previews: Previews,
   changed: ReadonlyMap<RenderItem, ChangedPart[]>,
   addedOf: (part: ChangedPart) => BlockRegion[] | null,
   actions: EditorActions,
@@ -323,6 +464,7 @@ function pushDrawn(
     return core;
   };
   // What Obsidian draws over the parts: around a suggestion's part, or each formula, embed or block in a change's.
+  // Kept in order, without overlaps.
   const places = drawn.places;
   for (const [item, parts] of changed) {
     for (const part of parts) {
@@ -334,7 +476,7 @@ function pushDrawn(
         found = blocks.drawnPieces(part.from, part.to);
       } else if (coreOfPart(part) === part && part.to > part.from && doc.sliceString(part.from, part.to).trim().length === 0) {
         // Only line breaks: joining or splitting lines at a block takes the lines on both sides.
-        found = [blocks.drawnPassage(part.from, part.from) || blocks.drawnPassage(part.to, part.to) ? blocks.drawnLines(part.from, part.to) : null];
+        found = [blocks.drawnAround(part.from, part.to)];
       } else {
         const core = coreOfPart(part);
         found = [blocks.drawnPassage(core.from, core.to)];
@@ -356,7 +498,7 @@ function pushDrawn(
       for (const part of item.kind === 'suggestion' ? parts : []) {
         const core = coreOfPart(part);
         const place =
-          outside.has(part) || widgetsOf(item, part) ? undefined : places.find((candidate) => touches(candidate, core) && (core.from < candidate.from || core.to > candidate.to));
+          outside.has(part) || widgetsOf(item, part) ? undefined : touching(places, core).find((candidate) => core.from < candidate.from || core.to > candidate.to);
         if (!place) {
           continue;
         }
@@ -364,7 +506,6 @@ function pushDrawn(
         const to = Math.max(place.to, core.to);
         const wider = place.block || doc.lineAt(from).number !== doc.lineAt(to).number ? blocks.drawnLines(from, to) : { from, to, block: false, reveal: place.reveal };
         if (wider) {
-          places.splice(places.indexOf(place), 1);
           mergePlace(places, wider);
         } else {
           outside.add(part);
@@ -373,10 +514,15 @@ function pushDrawn(
       }
     }
   }
-  // With the cursor in a passage Obsidian shows its text, and under a block preview the preview shows.
+  // With the cursor in a passage Obsidian shows its text, and where a suggestion is previewed the preview shows.
   const selection = state.selection.ranges;
   const groups: DrawnGroup[] = places
-    .filter((place) => !selection.some((range) => revealedBy(place, range)) && !previews.some((preview) => preview.from < place.to && preview.to > place.from))
+    .filter(
+      (place) =>
+        !selection.some((range) => revealedBy(place, range)) &&
+        !previews.blocks.some((preview) => coversPreview(place, preview, false)) &&
+        !previews.inline.some((preview) => coversPreview(place, preview, true)),
+    )
     .map((place) => ({ ...place, parts: new Map<RenderItem, ChangedPart[]>() }));
   drawn.places = groups;
   const add = (group: DrawnGroup, item: RenderItem, part: ChangedPart): void => {
@@ -384,13 +530,13 @@ function pushDrawn(
   };
   for (const [item, parts] of groups.length > 0 ? changed : []) {
     for (const part of parts) {
-      if (outside.has(part)) {
-        continue;
-      }
       const widgets = widgetsOf(item, part);
       if (widgets) {
         // Its own block would be covered by a block drawn here: it is drawn in that block instead.
-        const group = groups.find((candidate) => widgets.some(({ pos, side }) => coversBlockWidget(candidate, pos, side)));
+        let group: DrawnGroup | undefined;
+        for (const { pos, side } of widgets) {
+          group ??= touching(groups, { from: pos, to: pos }).find((candidate) => coversBlockWidget(candidate, pos, side));
+        }
         if (group) {
           add(group, item, part);
           leftover.set(part, []);
@@ -398,7 +544,9 @@ function pushDrawn(
         continue;
       }
       if (item.kind === 'suggestion') {
-        const group = groups.find((candidate) => touches(candidate, coreOfPart(part)));
+        // Also a part left out of taking a passage along, reaching into the frontmatter: its new text is drawn with
+        // the passage, or the passage would cover it.
+        const group = touching(groups, coreOfPart(part))[0];
         if (group) {
           // A line break at an end outside the passage keeps a mark; the new text is drawn with the passage.
           add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: part.text });
@@ -410,7 +558,7 @@ function pushDrawn(
         continue;
       }
       // A change is cut at the passages: the text around them keeps its marks.
-      const inside = groups.filter((candidate) => touches(candidate, part)).sort((a, b) => a.from - b.from);
+      const inside = touching(groups, part);
       if (inside.length === 0) {
         continue;
       }
@@ -444,18 +592,19 @@ function pushDrawn(
     const changes = members.filter(([item]) => item.kind === 'change');
     const first = (suggestions[0] ?? members[0])[0];
     const isActive = members.some(([item]) => item.id === active);
-    const labels = (list: ReadonlyArray<[RenderItem, ChangedPart[]]>): string => list.map(([item]) => item.label).join(', ');
+    const labels = (list: ReadonlyArray<[RenderItem, ChangedPart[]]>, one: MessageKey, many: MessageKey): string[] =>
+      list.length === 0 ? [] : [t(list.length === 1 ? one : many, { label: list.map(([item]) => item.label).join(', ') })];
     const label = [
-      ...(replacing.length > 0 ? [t('widget.drawnOld', { label: labels(replacing) })] : []),
-      ...(adding.length > 0 ? [t('widget.drawnKept', { label: labels(adding) })] : []),
-      ...(changes.length > 0 ? [t('widget.change', { label: labels(changes) })] : []),
+      ...labels(replacing, 'widget.drawnOld', 'widget.drawnOldMany'),
+      ...labels(adding, 'widget.drawnKept', 'widget.drawnKeptMany'),
+      ...labels(changes, 'widget.change', 'widget.changes'),
     ].join('; ');
     if (group.block) {
       // Where suggestions only add to the block, nothing in it goes: it is not struck through.
       const mode = suggestions.length === 0 ? 'change' : replacing.length === 0 ? 'kept' : 'old';
       const current = { mode, label, changed: suggestions.length > 0 && changes.length > 0 } as const;
-      const proposals = suggestions.map(([item, parts]) => ({ item, active: item.id === active, markdown: previewMarkdown(doc, group.from, group.to, parts) }));
-      const widget = new DrawnBlockWidget(first, agentName, layerState.path ?? '', previewMarkdown(doc, group.from, group.to, []), current, isActive, proposals, actions);
+      const proposals = suggestions.map(([item, parts]) => ({ item, active: item.id === active, markdown: drawnMarkdown(doc, group, parts) }));
+      const widget = new DrawnBlockWidget(first, agentName, layerState.path ?? '', drawnMarkdown(doc, group, []), current, isActive, proposals, actions);
       ranges.push(Decoration.replace({ widget, block: true }).range(group.from, group.to));
       drawnBlocks.push({ from: group.from, to: group.to, above: false, items: members.map(([item]) => item), replacements: [] });
       continue;
@@ -466,7 +615,10 @@ function pushDrawn(
         ? `tephra-mark tephra-mark--suggestion-old${outdated ? ' is-outdated' : ''}${changes.length > 0 ? ' has-change' : ''}`
         : 'tephra-mark tephra-mark--change';
     // A tap puts the cursor at the first formula or embed, where Obsidian shows the passage's text.
-    const revealAt = group.reveal.length > 0 ? Math.min(...group.reveal.map((span) => span.from)) - group.from : 0;
+    let revealAt = group.to - group.from;
+    for (const span of group.reveal) {
+      revealAt = Math.min(revealAt, span.from - group.from);
+    }
     const spec = { cls: isActive ? `${cls} is-active` : cls, source: doc.sliceString(group.from, group.to), label, revealAt };
     ranges.push(Decoration.replace({ widget: new DrawnTextWidget(first, agentName, spec, actions) }).range(group.from, group.to));
     for (const [item, parts] of suggestions) {
@@ -507,17 +659,17 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
       changed.set(item, changeParts(state, item, from, to));
     }
   }
+  const live = state.field(editorLivePreviewField, false) === true;
   // Where the lines parts of suggestions only add go, found once: drawing passages asks too.
   const addedCache = new Map<ChangedPart, BlockRegion[] | null>();
   const addedOf = (part: ChangedPart): BlockRegion[] | null => {
     let lines = addedCache.get(part);
     if (lines === undefined) {
-      lines = addedLines(blocks, part);
+      lines = addedLines(blocks, part, live);
       addedCache.set(part, lines);
     }
     return lines;
   };
-  const live = state.field(editorLivePreviewField, false) === true;
   const { leftover, drawnBlocks, places } = pushDrawn(ranges, state, layerState, blocks, previews, changed, addedOf, actions);
   // Lines suggestions add, drawn as blocks outside a preview, and the blocks drawn with the suggestions and changes in them.
   const added: BlockPreview[] = [...drawnBlocks];
@@ -531,7 +683,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     // A previewed suggestion's card follows its last preview, which can end above lines the suggestion keeps.
     // Last in the note, not in the list: merging moves groups to its end. At the same position, below comes after above.
     let own: BlockPreview | undefined;
-    for (const preview of previewing ? previews : added) {
+    for (const preview of previewing ? previews.blocks : added) {
       if (preview.items.includes(item) && (!own || preview.to > own.to || (preview.to === own.to && own.above && !preview.above))) {
         own = preview;
       }
@@ -546,7 +698,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     }
     // Below the whole table, callout or preview: inside it the card would be hidden.
     let at = own ? own.to : blocks.blockEnd(to);
-    for (const preview of [...previews, ...drawnBlocks]) {
+    for (const preview of [...previews.blocks, ...drawnBlocks]) {
       if (preview.from <= at && preview.to >= at) {
         at = Math.max(at, preview.to);
       }
@@ -570,7 +722,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
           ranges.push(mark('tephra-mark tephra-mark--ping', item, false).range(from, to));
         }
         // Inside a passage drawn here the ping goes before it, as a line of its own before a block.
-        const host = places.find((place) => (place.block ? place.from <= from && from <= place.to : place.from < from && from < place.to));
+        const host = touching(places, { from, to: from })[0];
         const widget = new PingWidget(item, options.agentName, actions, host?.block === true);
         ranges.push(Decoration.widget({ widget, side: -1, block: host?.block === true }).range(host ? host.from : from));
         break;

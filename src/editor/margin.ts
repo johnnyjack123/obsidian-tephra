@@ -85,6 +85,15 @@ function hiddenPassageBox(view: EditorView, block: BlockInfo, blocks: NoteBlocks
   if (!widget || widget.getAttribute('contenteditable') !== 'false' || view.posAtDOM(widget) !== block.from) {
     return null;
   }
+  if (block.widget instanceof DrawnBlockWidget) {
+    // A block this plugin draws shows the passage as it reads first: its cells there, if it is one table, or that part.
+    const current = widget.querySelector('.tephra-drawn > .tephra-preview-block') ?? widget;
+    const tables = current.querySelectorAll('table');
+    const table = tables.length === 1 && view.state.doc.lineAt(block.from).text.startsWith('|') ? tables.item(0) : null;
+    const start = table ? blocks.tableCell(from) : null;
+    const end = table ? blocks.tableCell(Math.max(from, to - 1)) : null;
+    return (table && start && end ? cellsBox(table, start, end) : null) ?? current.getBoundingClientRect();
+  }
   const table = widget.querySelector('table');
   if (table) {
     const start = blocks.tableCell(from);
@@ -279,14 +288,16 @@ class MarginView implements PluginValue {
       const to = Math.min(Math.max(item.to, from), docLength);
       const height = entry.el.offsetHeight;
       const block = view.lineBlockAt(from);
-      if (isForeignBlock(block)) {
+      // A block this plugin draws with the suggestions in it marks the passage itself: it gets no frame.
+      const ownBlock = block.type === BlockType.WidgetRange && block.widget instanceof DrawnBlockWidget;
+      if (isForeignBlock(block) || ownBlock) {
         // Inside a table, callout or diagram Obsidian draws itself the passage is hidden: its cells or the whole block stand for it.
         const drawn = hiddenPassageBox(view, block, blocks, from, to);
         const host: Box = drawn
           ? { left: toX(drawn.left), top: toY(drawn.top), width: (drawn.right - drawn.left) / scaleX, height: (drawn.bottom - drawn.top) / scaleY }
           : { left: textLeft, top: documentTop + block.top, width: textRight - textLeft, height: block.height };
         const anchor = layer.layout === 'inline' ? host.top + (Math.min(host.height, view.defaultLineHeight) - height) / 2 : host.top;
-        entries.push({ id: item.id, anchor, height, end: { x: host.left + host.width, y: host.top + Math.min(LINK_OFFSET, host.height / 2) }, host });
+        entries.push({ id: item.id, anchor, height, end: { x: host.left + host.width, y: host.top + Math.min(LINK_OFFSET, host.height / 2) }, host: ownBlock ? null : host });
         continue;
       }
       const start = view.coordsAtPos(from, 1);

@@ -69,15 +69,23 @@ const IMAGE = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
 /**
  * Tells whether Obsidian draws a line as an embed block of its own: one
  * embed of a note or other file, not an image, from the start of the line.
- * An indented embed or an image it draws inside the line.
+ * An indented embed, an image or a web address it draws inside the line.
  */
 function isLoneEmbed(text: string): boolean {
   const match = LONE_EMBED.exec(text);
   if (!match) {
     return false;
   }
-  const target = match[1] !== undefined ? match[1].split(/[|#^]/)[0] : (match[2] ?? '').trim().split(/\s/)[0];
-  return !IMAGE.test(target.trim());
+  if (match[1] !== undefined) {
+    return !IMAGE.test(match[1].split(/[|#^]/)[0].trim());
+  }
+  const link = (match[2] ?? '').trim();
+  // Obsidian 1.16 draws a target in angle brackets as a block, whatever it names.
+  if (link.startsWith('<')) {
+    return true;
+  }
+  // A web address names an image or other media from outside the vault, which it draws inside the line.
+  return !/^[a-z][a-z0-9+.-]*:/i.test(link) && !IMAGE.test(link.split(/\s/)[0]);
 }
 
 /** The line below a table's header: cells of dashes, with colons for the alignment. The first class has no dash, so a long line is read once. */
@@ -105,12 +113,18 @@ function escapedAt(text: string, at: number): boolean {
   return count % 2 === 1;
 }
 
+/** An HTML comment, or an HTML element opened and closed in one line; the lengths are bounded as in {@link EMBED}. */
+const INLINE_HTML = /<!--.{0,1000}?-->|<([a-z][a-z0-9-]{0,30})\b[^>\n]{0,500}>.{0,1000}?<\/\1\s*>/gi;
+
 /** The formulas and embeds in a line that Obsidian draws in place of their text. */
 function drawnSpansIn(line: Line): Array<{ from: number; to: number }> {
   const spans: Array<{ from: number; to: number }> = [];
+  // A formula inside an HTML comment or element Obsidian shows as text.
+  const html = line.text.includes('<') ? [...line.text.matchAll(INLINE_HTML)].map((match) => ({ from: match.index ?? 0, to: (match.index ?? 0) + match[0].length })) : [];
   let pos = line.from;
   for (const segment of splitMath(line.text)) {
-    if (segment.tex !== undefined) {
+    const at = pos - line.from;
+    if (segment.tex !== undefined && !html.some((range) => range.from < at + segment.raw.length && range.to > at)) {
       spans.push({ from: pos, to: pos + segment.raw.length });
     } else if (segment.raw.includes('![')) {
       for (const match of segment.raw.matchAll(EMBED)) {
@@ -154,7 +168,16 @@ const INLINE_MARKUP = /[*_`$~<]|==|\[\[|\]\(/;
  */
 export class NoteBlocks {
   private static readonly known = new WeakMap<Text, NoteBlocks>();
-  private fences: Map<number, LineSpan> | null = null;
+  /** The fenced code and math blocks read so far, by every line in them, fences included. */
+  private readonly fences = new Map<number, LineSpan>();
+  /** Where reading the fenced blocks stands: the next line to read, and the blocks open there. */
+  private readonly scan: { next: number; code: { line: number; fence: string } | null; math: number | null; reopened: number | null } = {
+    next: 0,
+    code: null,
+    math: null,
+    // The last line that closed one formula and opened the next, while that next one is open.
+    reopened: null,
+  };
   /** First line of a code fence that is never closed: Obsidian shows the rest of the note as code. */
   private unclosedFrom: number | null = null;
   /** Tables and quotes found so far, by every line in them. */
@@ -164,13 +187,16 @@ export class NoteBlocks {
   /** Lines looked at so far: the formulas and embeds Obsidian draws in them. */
   private readonly spans = new Map<number, Array<{ from: number; to: number }>>();
   private frontmatter: number | null = null;
-  /** Lines Obsidian draws as part of a callout, by line number, found once. */
-  private callouts: Map<number, LineSpan> | null = null;
+  /** Lines looked at so far: the callout Obsidian draws them as part of, or `null`. */
+  private readonly callouts = new Map<number, LineSpan | null>();
+  /** Indented lines looked at so far: whether they are indented code. */
+  private readonly indentedCode = new Map<number, boolean>();
+  /** Whether the note holds a fence or a callout at all, read once. */
+  private marks: { fences: boolean; callouts: boolean } | null = null;
   /** The fenced blocks that hold code, as opposed to a formula. */
   private readonly codeFences = new Set<LineSpan>();
   /** The table Obsidian draws for each run of lines starting with `|`, by the run's first line. */
   private readonly tables = new Map<number, LineSpan | null>();
-  private text: string | null = null;
   /** Formulas across lines inside each plain quote, by the quote's first line. */
   private readonly quoteFormulaSpans = new Map<number, Map<number, LineSpan>>();
 
@@ -204,8 +230,9 @@ export class NoteBlocks {
    * @returns `true` from the opening fence of such a block on.
    */
   inUnclosedCode(pos: number): boolean {
-    this.fencedLines();
-    return this.unclosedFrom !== null && this.doc.lineAt(pos).number >= this.unclosedFrom;
+    const n = this.doc.lineAt(pos).number;
+    this.scanFences(n);
+    return this.unclosedFrom !== null && n >= this.unclosedFrom;
   }
 
   /**
@@ -225,7 +252,7 @@ export class NoteBlocks {
       return null;
     }
     const first = text.split('\n')[1] ?? '';
-    if (this.blockOf(line.number) && !this.fencedLines().has(line.number) && first.trim().length > 0) {
+    if (this.blockOf(line.number) && !this.fenceAt(line.number) && first.trim().length > 0) {
       return null;
     }
     return line.to;
@@ -241,16 +268,17 @@ export class NoteBlocks {
    * @param from - Start of the text the suggestion replaces.
    * @param to - End of that text.
    * @param proposed - The proposed text.
+   * @param live - Whether the editor is in live preview, where Obsidian draws formulas and embeds over their text.
    * @returns The regions to replace, in order; at least one.
    */
-  previewRegions(from: number, to: number, proposed: string): PreviewRegion[] {
+  previewRegions(from: number, to: number, proposed: string, live = true): PreviewRegion[] {
     const first = this.doc.lineAt(from);
     const last = this.doc.lineAt(to);
     const sameLine = first.number === last.number && !proposed.includes('\n');
     const wholeLines = to > from && from === first.from && to === last.to;
     const span = this.widen({ start: first.number, end: last.number });
     // Inside a formula or embed Obsidian draws, text replaced in place would be hidden behind its drawing.
-    if (sameLine && !wholeLines && !this.blockOf(first.number) && !INLINE_MARKUP.test(proposed) && !this.drawnPassage(from, to)) {
+    if (sameLine && !wholeLines && !this.blockOf(first.number) && !INLINE_MARKUP.test(proposed) && !(live && this.drawnPassage(from, to))) {
       return [{ kind: 'inline', from, to }];
     }
     const after = this.doc.sliceString(first.from, from) + proposed + this.doc.sliceString(to, last.to);
@@ -302,7 +330,7 @@ export class NoteBlocks {
     const above = (line: Line): Replacement => ({ from: line.from, to: line.from, text: `${text}\n` });
     const withLine = (line: Line, replacement: Replacement): PreviewRegion => shown({ start: line.number, end: line.number }, replacement);
     const inside = previousBlock !== null && nextBlock !== null && previousBlock.start === nextBlock.start;
-    const continues = previous !== null && previousBlock !== null && !this.fencedLines().has(previous.number) && lines[0].trim().length > 0;
+    const continues = previous !== null && previousBlock !== null && !this.fenceAt(previous.number) && lines[0].trim().length > 0;
     if (previous && (inside || continues)) {
       return withLine(previous, below(previous));
     }
@@ -419,6 +447,30 @@ export class NoteBlocks {
   }
 
   /**
+   * The lines a part made only of line breaks joins or splits, with the
+   * line before it where it starts at a line start and the line after it
+   * where it ends at a line end: removing or adding a blank line there can
+   * turn a table into text or end a callout. Drawn only where one of those
+   * lines lies in a block Obsidian draws.
+   *
+   * @param from - Start of the part.
+   * @param to - End of the part.
+   * @returns The lines, widened to the blocks they cut through, or `null`.
+   */
+  drawnAround(from: number, to: number): DrawnPassage | null {
+    const start = this.doc.lineAt(from);
+    const end = this.doc.lineAt(to);
+    const first = from === start.from && start.number > 1 ? start.number - 1 : start.number;
+    const last = to === end.to && end.number < this.doc.lines ? end.number + 1 : end.number;
+    for (let n = first; n <= last; n++) {
+      if (this.drawnBlockOf(n)) {
+        return this.linesPassage(first, last);
+      }
+    }
+    return null;
+  }
+
+  /**
    * The lines text between two positions is on. A line break at either end
    * belongs to the line it ends or starts, which the text does not reach.
    */
@@ -482,11 +534,11 @@ export class NoteBlocks {
     if (n <= this.frontmatterEnd() || this.inUnclosedCode(this.doc.line(n).from)) {
       return null;
     }
-    const callout = this.calloutLines().get(n);
+    const callout = this.calloutAt(n);
     if (callout) {
       return callout;
     }
-    const fenced = this.fencedLines().get(n);
+    const fenced = this.fenceAt(n);
     if (fenced) {
       return this.codeFences.has(fenced) ? null : fenced;
     }
@@ -549,62 +601,120 @@ export class NoteBlocks {
   }
 
   /**
-   * The callouts of the note, by every line Obsidian draws as part of them:
-   * a quote whose first line starts with `[!type]`, the lines after it that
-   * start with `>`, and the lines that continue it without (see {@link endsCallout}).
+   * The callout Obsidian draws a line as part of: a quote whose first line
+   * starts with `[!type]`, the lines after it that start with `>`, and the
+   * lines that continue it without (see {@link endsCallout}). Found from the
+   * line up and down to the lines that end it, not by reading the whole
+   * note, and kept for every line looked at on the way.
    */
-  private calloutLines(): Map<number, LineSpan> {
-    if (this.callouts) {
-      return this.callouts;
+  private calloutAt(n: number): LineSpan | null {
+    const known = this.callouts.get(n);
+    if (known !== undefined) {
+      return known;
     }
-    const result = new Map<number, LineSpan>();
-    this.callouts = result;
-    // Most notes have no callout: then the lines are not read one by one.
-    if (!this.source().includes('[!')) {
-      return result;
+    if (!this.markers().callouts) {
+      return null;
     }
-    const fences = this.fencedLines();
     const frontmatter = this.frontmatterEnd();
-    const isCode = (k: number): boolean => {
-      const fenced = fences.get(k);
-      return (fenced !== undefined && this.codeFences.has(fenced)) || (this.unclosedFrom !== null && k >= this.unclosedFrom);
+    const isQuote = (k: number): boolean => this.doc.line(k).text.trimStart().startsWith('>');
+    // A line in the frontmatter or in code, or one that ends a callout and does not start with `>`, is in none.
+    const breaks = (k: number): boolean => {
+      if (k <= frontmatter || this.isCode(k)) {
+        return true;
+      }
+      const text = this.doc.line(k).text;
+      return !text.trimStart().startsWith('>') && endsCallout(text);
     };
-    let start: number | null = null;
-    let callout = false;
-    const close = (end: number): void => {
-      if (start !== null && callout) {
-        const span = { start, end };
-        for (let k = start; k <= end; k++) {
-          result.set(k, span);
-        }
-      }
-      start = null;
-    };
-    let n = 0;
-    for (const text of this.doc.iterLines()) {
-      n++;
-      if (n <= frontmatter) {
-        continue;
-      }
-      if (isCode(n)) {
-        close(n - 1);
-      } else if (text.trimStart().startsWith('>')) {
-        if (start === null) {
-          start = n;
-          callout = /^>\s*\[!/.test(text.trimStart());
-        }
-      } else if (start !== null && endsCallout(text)) {
-        close(n - 1);
-      }
+    if (breaks(n)) {
+      this.callouts.set(n, null);
+      return null;
     }
-    close(n);
-    return result;
+    let top = n;
+    while (top > 1 && !breaks(top - 1)) {
+      top--;
+    }
+    // From there, the first line starting with `>` starts a quote, which goes on to the next line that breaks it.
+    let start = top;
+    while (start <= n && !isQuote(start)) {
+      start++;
+    }
+    if (start > n) {
+      let after = n;
+      while (after < this.doc.lines && !breaks(after + 1) && !isQuote(after + 1)) {
+        after++;
+      }
+      for (let k = top; k <= after; k++) {
+        this.callouts.set(k, null);
+      }
+      return null;
+    }
+    let end = n;
+    while (end < this.doc.lines && !breaks(end + 1)) {
+      end++;
+    }
+    const span = /^>\s*\[!/.test(this.doc.line(start).text.trimStart()) ? { start, end } : null;
+    for (let k = top; k < start; k++) {
+      this.callouts.set(k, null);
+    }
+    for (let k = start; k <= end; k++) {
+      this.callouts.set(k, span);
+    }
+    return span;
   }
 
-  /** The note's text, read once. */
-  private source(): string {
-    this.text ??= this.doc.toString();
-    return this.text;
+  /**
+   * Whether the note holds a fence or a callout at all, read once in one
+   * pass: most notes have neither, and then no line is looked at for them.
+   */
+  private markers(): { fences: boolean; callouts: boolean } {
+    if (!this.marks) {
+      let fences = false;
+      let callouts = false;
+      for (const text of this.doc.iterLines()) {
+        fences ||= text.includes('```') || text.includes('~~~') || text.includes('$$');
+        callouts ||= text.includes('[!');
+        if (fences && callouts) {
+          break;
+        }
+      }
+      this.marks = { fences, callouts };
+    }
+    return this.marks;
+  }
+
+  /**
+   * Tells whether a line is indented code, which Obsidian shows as text
+   * without formulas: indented by four spaces or a tab after a blank line
+   * or a heading, and not inside a list.
+   */
+  private inIndentedCode(n: number): boolean {
+    const indented = (k: number): boolean => /^(?: {4}| {0,3}\t)/.test(this.doc.line(k).text);
+    if (!indented(n)) {
+      return false;
+    }
+    const known = this.indentedCode.get(n);
+    if (known !== undefined) {
+      return known;
+    }
+    const frontmatter = this.frontmatterEnd();
+    const blank = (k: number): boolean => this.doc.line(k).text.trim().length === 0;
+    let anchor = n - 1;
+    while (anchor > frontmatter && (blank(anchor) || indented(anchor))) {
+      anchor--;
+    }
+    const head = anchor > frontmatter ? this.doc.line(anchor).text : null;
+    // Indented lines after a list item, or after lines indented less, go on with the list.
+    const list = head !== null && (/^\s/.test(head) || /^(?:[-*+]|\d+[.)])(?:\s|$)/.test(head));
+    // Right after a paragraph they go on with it, as text; after a blank line or a heading they are code.
+    let code = !list && (head === null || HEADING.test(head));
+    for (let k = anchor + 1; k <= this.doc.lines && (blank(k) || indented(k)); k++) {
+      if (blank(k)) {
+        code ||= !list;
+      } else {
+        this.indentedCode.set(k, code);
+      }
+    }
+    return this.indentedCode.get(n) ?? false;
   }
 
   /** The formulas across lines inside a plain quote, by every line in them, with the `>` of each line left out. */
@@ -635,12 +745,12 @@ export class NoteBlocks {
     return spans;
   }
 
-  /** The formulas and embeds Obsidian draws in a line that is not inside a block; none in frontmatter or code. */
+  /** The formulas and embeds Obsidian draws in a line that is not inside a block; none in frontmatter, fenced or indented code. */
   private drawnSpans(n: number): Array<{ from: number; to: number }> {
     let spans = this.spans.get(n);
     if (!spans) {
       const line = this.doc.line(n);
-      spans = n <= this.frontmatterEnd() || this.fencedLines().has(n) || this.inUnclosedCode(line.from) ? [] : drawnSpansIn(line);
+      spans = n <= this.frontmatterEnd() || this.fenceAt(n) || this.inUnclosedCode(line.from) || this.inIndentedCode(n) ? [] : drawnSpansIn(line);
       this.spans.set(n, spans);
     }
     return spans;
@@ -668,7 +778,7 @@ export class NoteBlocks {
    */
   inTable(pos: number): boolean {
     const line = this.doc.lineAt(pos);
-    return !this.fencedLines().has(line.number) && line.text.trimStart().startsWith('|');
+    return !this.fenceAt(line.number) && line.text.trimStart().startsWith('|');
   }
 
   /**
@@ -711,9 +821,8 @@ export class NoteBlocks {
    * would freeze the editor.
    */
   private blockOf(n: number): LineSpan | null {
-    const fences = this.fencedLines();
-    // A callout includes the lines that continue it without `>`, as Obsidian draws them with it.
-    const fenced = fences.get(n) ?? this.calloutLines().get(n) ?? this.runs.get(n);
+    // A callout includes the lines that continue it without `>`, formulas among them, as Obsidian draws them with it.
+    const fenced = this.calloutAt(n) ?? this.fenceAt(n) ?? this.runs.get(n);
     if (fenced) {
       return fenced;
     }
@@ -727,10 +836,10 @@ export class NoteBlocks {
     }
     let start = n;
     let end = n;
-    while (start > 1 && !fences.has(start - 1) && kindOf(start - 1) === kind) {
+    while (start > 1 && !this.fenceAt(start - 1) && kindOf(start - 1) === kind) {
       start--;
     }
-    while (end < this.doc.lines && !fences.has(end + 1) && kindOf(end + 1) === kind) {
+    while (end < this.doc.lines && !this.fenceAt(end + 1) && kindOf(end + 1) === kind) {
       end++;
     }
     const span = { start, end };
@@ -758,78 +867,89 @@ export class NoteBlocks {
     return 0;
   }
 
-  /** Lines inside fenced code or math blocks, fences included, by line number. */
-  private fencedLines(): Map<number, LineSpan> {
-    if (this.fences) {
-      return this.fences;
+  /** The fenced code or math block a line lies in, fences included. */
+  private fenceAt(n: number): LineSpan | undefined {
+    this.scanFences(n);
+    return this.fences.get(n);
+  }
+
+  /** Tells whether a line lies in fenced code, closed or never closed. */
+  private isCode(n: number): boolean {
+    const fenced = this.fenceAt(n);
+    return (fenced !== undefined && this.codeFences.has(fenced)) || (this.unclosedFrom !== null && n >= this.unclosedFrom);
+  }
+
+  /**
+   * Reads the fenced code and math blocks from the top of the note as far
+   * as needed to know every block a line lies in: up to that line, and on
+   * to the end of a block still open there. Typing near the top of a long
+   * note then does not read all of it.
+   */
+  private scanFences(target: number): void {
+    if (!this.markers().fences) {
+      return;
     }
-    const result = new Map<number, LineSpan>();
-    this.fences = result;
-    const text = this.source();
-    if (!text.includes('```') && !text.includes('~~~') && !text.includes('$$')) {
-      return result;
+    const scan = this.scan;
+    const last = this.doc.lines;
+    if (scan.next === 0) {
+      scan.next = this.frontmatterEnd() + 1;
     }
     const enclose = (start: number, end: number, isCode = false): void => {
       const span = { start, end };
       for (let k = start; k <= end; k++) {
-        result.set(k, span);
+        this.fences.set(k, span);
       }
       if (isCode) {
         this.codeFences.add(span);
       }
     };
-    let code: { line: number; fence: string } | null = null;
-    let math: number | null = null;
-    // The last line that closed one formula and opened the next, while that next one is open.
-    let reopened: number | null = null;
-    let n = this.frontmatterEnd() + 1;
-    while (n <= this.doc.lines) {
+    while (scan.next <= last && (scan.next <= target || (scan.code !== null && scan.code.line <= target) || (scan.math !== null && scan.math <= target))) {
+      const n = scan.next;
       const raw = this.doc.line(n).text;
       const line = raw.trim();
-      if (code) {
-        if (line.startsWith(code.fence) && /^[`~]+$/.test(line)) {
-          enclose(code.line, n, true);
-          code = null;
+      if (scan.code) {
+        if (line.startsWith(scan.code.fence) && /^[`~]+$/.test(line)) {
+          enclose(scan.code.line, n, true);
+          scan.code = null;
         }
       } else {
-        const fence = math === null ? /^(`{3,}|~{3,})/.exec(line) : null;
+        const fence = scan.math === null ? /^(`{3,}|~{3,})/.exec(line) : null;
         if (fence) {
-          code = { line: n, fence: fence[1] };
-        } else if (math !== null || !(line.startsWith('|') || line.startsWith('>'))) {
+          scan.code = { line: n, fence: fence[1] };
+        } else if (scan.math !== null || !(line.startsWith('|') || line.startsWith('>'))) {
           // A formula inside a table or quote is drawn with it, as part of that block, so only other lines count.
           // `$$x$$` on one line is a complete formula; `$$\begin{align*}` opens one that `\end{align*}$$` closes.
-          const open = math !== null;
+          const open = scan.math !== null;
           const openAfter = raw.includes('$$') ? displayMathOpenAfter(raw, open) : open;
           if (!open && openAfter) {
-            math = n;
-          } else if (math !== null && !openAfter) {
-            enclose(math, n);
-            math = null;
-            reopened = null;
+            scan.math = n;
+          } else if (scan.math !== null && !openAfter) {
+            enclose(scan.math, n);
+            scan.math = null;
+            scan.reopened = null;
           } else if (open && raw.includes('$$')) {
             // The first `$$` closed the open formula, so a later one on this line opened the next.
-            reopened = n;
+            scan.reopened = n;
           }
         }
       }
-      n++;
-      if (n > this.doc.lines && math !== null) {
+      scan.next++;
+      if (scan.next > last && scan.math !== null) {
         // Obsidian shows a `$$` that nothing closes as text: what follows it is read again without it.
         // Opened on a line that closed the formula before it, it leaves that formula standing.
-        if (reopened !== null) {
-          enclose(math, reopened);
-          n = reopened + 1;
+        if (scan.reopened !== null) {
+          enclose(scan.math, scan.reopened);
+          scan.next = scan.reopened + 1;
         } else {
-          n = math + 1;
+          scan.next = scan.math + 1;
         }
-        math = null;
-        reopened = null;
+        scan.math = null;
+        scan.reopened = null;
       }
     }
-    if (code) {
-      this.unclosedFrom = code.line;
+    if (scan.next > last && scan.code) {
+      this.unclosedFrom = scan.code.line;
     }
-    return result;
   }
 }
 

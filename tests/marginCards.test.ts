@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EditorState, Text } from '@codemirror/state';
+import { editorLivePreviewField } from 'obsidian';
 import { realignPassage, sameTableText } from '../src/core/realign';
 import { buildDecorations } from '../src/editor/decorations';
 import { chooseLayout, stackEntries, type LayoutInput } from '../src/editor/marginLayout';
@@ -29,8 +30,9 @@ function item(partial: Partial<RenderItem> & Pick<RenderItem, 'id' | 'kind' | 'f
   return { label: partial.id, revision: 1, text: '', secondary: '', note: '', outdated: false, revertible: false, idle: false, ...partial };
 }
 
-function stateWith(doc: string, items: RenderItem[], layout: CardLayout = 'margin'): EditorState {
-  const state = EditorState.create({ doc, extensions: [annotationLayerField] });
+/** A note in live preview, as Obsidian opens it, or in source mode. */
+function stateWith(doc: string, items: RenderItem[], layout: CardLayout = 'margin', live = true): EditorState {
+  const state = EditorState.create({ doc, extensions: [annotationLayerField, editorLivePreviewField.init(() => live)] });
   return state.update({ effects: [setItemsEffect.of({ path: 'a.md', items, options: OPTIONS }), setLayoutEffect.of(layout)] }).state;
 }
 

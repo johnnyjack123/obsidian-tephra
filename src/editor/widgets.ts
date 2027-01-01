@@ -1,5 +1,5 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
-import { Menu, Platform, setIcon, type Component } from 'obsidian';
+import { editorLivePreviewField, loadMathJax, Menu, Platform, setIcon, type Component } from 'obsidian';
 import { activeContentRisks } from '../core/editValidator';
 import { splitMath } from '../core/markdownSafety';
 import { shorten } from '../core/text';
@@ -332,7 +332,7 @@ function togglePreview(view: EditorView, id: string): void {
     const from = Math.min(item.from, docLength);
     const to = Math.min(Math.max(item.to, from), docLength);
     let anchor = head;
-    for (const region of NoteBlocks.of(view.state.doc).previewRegions(from, to, item.text)) {
+    for (const region of NoteBlocks.of(view.state.doc).previewRegions(from, to, item.text, view.state.field(editorLivePreviewField, false) === true)) {
       if (region.kind === 'inline') {
         if (anchor > from && anchor < to) {
           anchor = to;
@@ -460,14 +460,31 @@ export function buildMarker(view: EditorView, item: RenderItem, agentName: strin
   return marker;
 }
 
-/** Appends text with its formulas rendered; a formula MathJax cannot render keeps its source. */
+/**
+ * Appends text with its formulas rendered; a formula MathJax cannot render
+ * keeps its source. Right after Obsidian starts, MathJax may not be loaded
+ * yet: such a formula is rendered once it is.
+ */
 function appendWithMath(parent: HTMLElement, text: string, actions: EditorActions): void {
   for (const segment of splitMath(text)) {
-    const rendered = segment.tex === undefined ? null : actions.renderMath(segment.tex, segment.display ?? false);
+    const tex = segment.tex;
+    const display = segment.display ?? false;
+    const rendered = tex === undefined ? null : actions.renderMath(tex, display);
     if (rendered) {
       parent.appendChild(rendered);
-    } else {
+    } else if (tex === undefined) {
       parent.appendText(segment.raw);
+    } else {
+      const source = parent.createSpan({ text: segment.raw });
+      void loadMathJax().then(
+        () => {
+          const later = actions.renderMath(tex, display);
+          if (later) {
+            source.replaceWith(later);
+          }
+        },
+        () => undefined,
+      );
     }
   }
 }
@@ -1005,6 +1022,7 @@ export class DrawnBlockWidget extends ItemWidget {
     const components: Component[] = [];
     renderedPassages.set(el, components);
     const cls = `tephra-preview-block tephra-drawn__${this.current.mode}${this.current.changed ? ' has-change' : ''}`;
+    // Pointing at the passage as it reads points at its first suggestion, or first change; each version points at its own.
     const current = el.createDiv({ cls, attr: { 'data-tephra-id': this.item.id, 'aria-label': this.current.label } });
     components.push(this.actions.renderMarkdown(this.markdown, current.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' }), this.sourcePath));
     for (const proposal of this.proposals) {

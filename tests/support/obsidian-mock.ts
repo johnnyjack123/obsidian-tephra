@@ -305,6 +305,15 @@ export const MarkdownRenderer = { render: async (): Promise<void> => undefined }
 export const editorLivePreviewField = StateField.define<boolean>({ create: () => false, update: (value) => value });
 
 /**
+ * MathJax loader stub: there is nothing to load in tests.
+ *
+ * @returns A promise that resolves at once.
+ */
+export function loadMathJax(): Promise<void> {
+  return Promise.resolve();
+}
+
+/**
  * MathJax stub: tests have no DOM to render into.
  *
  * @returns Never.
