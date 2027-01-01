@@ -1,6 +1,6 @@
 {
   "name": "tephra",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Obsidian plugin: a sidebar AI agent that can only see the notes you explicitly share with it.",
   "main": "main.js",
   "private": true,
