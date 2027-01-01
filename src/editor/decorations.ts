@@ -177,10 +177,10 @@ function withParts(doc: Text, from: number, to: number, parts: readonly ChangedP
   let text = '';
   let pos = from;
   for (const part of [...parts].sort((a, b) => a.from - b.from)) {
-    text += doc.sliceString(pos, part.from) + part.text;
-    pos = part.to;
+    text += doc.sliceString(pos, Math.max(pos, part.from)) + part.text;
+    pos = Math.max(pos, part.to);
   }
-  return text + doc.sliceString(pos, to);
+  return text + doc.sliceString(Math.min(pos, to), to);
 }
 
 /**
@@ -188,11 +188,35 @@ function withParts(doc: Text, from: number, to: number, parts: readonly ChangedP
  * removes text inside it. A block also covers its edges, so text added at
  * the end of its last line is hidden too.
  */
-function touches(place: DrawnPassage, part: ChangedPart): boolean {
+function touches(place: DrawnPassage, part: { from: number; to: number }): boolean {
   if (part.to > part.from) {
     return part.from < place.to && part.to > place.from;
   }
   return place.block ? place.from <= part.from && part.from <= place.to : place.from < part.from && part.from < place.to;
+}
+
+/**
+ * Tells whether a passage drawn as a block covers a block widget: one at a
+ * position inside it, or at an edge on its inner side.
+ */
+function coversBlockWidget(place: DrawnPassage, pos: number, side: number): boolean {
+  return place.block && ((place.from < pos && pos < place.to) || (pos === place.from && side > 0) || (pos === place.to && side < 0));
+}
+
+/**
+ * The part of a suggestion without a line break at either end: the break
+ * belongs to the line it ends or starts, which the part does not otherwise
+ * reach. A part that is only line breaks stays as it is.
+ */
+function coreOf(doc: Text, part: ChangedPart): { from: number; to: number } {
+  let { from, to } = part;
+  if (to > from && doc.sliceString(from, from + 1) === '\n') {
+    from++;
+  }
+  if (to > from && doc.sliceString(to - 1, to) === '\n') {
+    to--;
+  }
+  return to > from ? { from, to } : part;
 }
 
 /** Adds a drawn passage to a list, merged with the passages it overlaps. */
@@ -238,6 +262,16 @@ function removalEdge(blocks: NoteBlocks, pos: number): 'start' | 'end' | null {
   return pos === place.from ? 'start' : pos === place.to ? 'end' : null;
 }
 
+/** What {@link pushDrawn} drew. */
+interface Drawn {
+  /** For each part drawn here the pieces of it still to mark as text, none for a part drawn whole. */
+  leftover: Map<ChangedPart, ChangedPart[]>;
+  /** The blocks drawn, so cards go below them. */
+  drawnBlocks: BlockPreview[];
+  /** Every passage drawn, so pings inside go next to it. */
+  places: DrawnPassage[];
+}
+
 /**
  * Draws the suggestions and changes hidden behind what Obsidian draws in
  * live preview (a table, callout, formula or embed) in its place while the
@@ -248,8 +282,7 @@ function removalEdge(blocks: NoteBlocks, pos: number): 'start' | 'end' | null {
  * inside, Obsidian shows the text with the usual marks, and a preview there
  * shows the passage as it would read.
  *
- * @returns For each part drawn here the pieces of it still to mark as text
- *   (none for a part drawn whole), and the blocks drawn, so cards go below them.
+ * @returns What was drawn.
  */
 function pushDrawn(
   ranges: Array<Range<Decoration>>,
@@ -260,26 +293,52 @@ function pushDrawn(
   changed: ReadonlyMap<RenderItem, ChangedPart[]>,
   addedOf: (part: ChangedPart) => BlockRegion[] | null,
   actions: EditorActions,
-): { leftover: Map<ChangedPart, ChangedPart[]>; drawnBlocks: BlockPreview[] } {
-  const leftover = new Map<ChangedPart, ChangedPart[]>();
-  const drawnBlocks: BlockPreview[] = [];
+): Drawn {
+  const drawn: Drawn = { leftover: new Map(), drawnBlocks: [], places: [] };
   // In source mode Obsidian draws nothing in place of the text: the marks show.
   if (state.field(editorLivePreviewField, false) !== true) {
-    return { leftover, drawnBlocks };
+    return drawn;
   }
   const { doc } = state;
-  // Lines a suggestion only adds are drawn between the lines, and text removed at the edge of a block is marked
-  // beside it: neither is hidden.
-  const shown = (item: RenderItem, part: ChangedPart): boolean =>
-    part.from === part.to && (item.kind === 'suggestion' ? addedOf(part) !== null : removalEdge(blocks, part.from) !== null);
+  const { leftover, drawnBlocks } = drawn;
+  // Where lines a suggestion only adds are drawn between the lines, or where text removed at the edge of a block is
+  // marked beside it: block widgets of their own, hidden only inside a block drawn here.
+  const widgetsOf = (item: RenderItem, part: ChangedPart): Array<{ pos: number; side: number }> | null => {
+    if (part.from !== part.to) {
+      return null;
+    }
+    if (item.kind === 'suggestion') {
+      return addedOf(part)?.map((region) => ({ pos: region.from, side: region.above ? -2 : 1 })) ?? null;
+    }
+    const edge = removalEdge(blocks, part.from);
+    return edge === null ? null : [{ pos: part.from, side: edge === 'start' ? -1 : 1 }];
+  };
+  const cores = new Map<ChangedPart, { from: number; to: number }>();
+  const coreOfPart = (part: ChangedPart): { from: number; to: number } => {
+    let core = cores.get(part);
+    if (!core) {
+      core = coreOf(doc, part);
+      cores.set(part, core);
+    }
+    return core;
+  };
   // What Obsidian draws over the parts: around a suggestion's part, or each formula, embed or block in a change's.
-  const places: DrawnPassage[] = [];
+  const places = drawn.places;
   for (const [item, parts] of changed) {
     for (const part of parts) {
-      if (shown(item, part)) {
+      if (widgetsOf(item, part)) {
         continue;
       }
-      const found = item.kind === 'suggestion' ? [blocks.drawnPassage(part.from, part.to)] : blocks.drawnPieces(part.from, part.to);
+      let found: Array<DrawnPassage | null>;
+      if (item.kind === 'change') {
+        found = blocks.drawnPieces(part.from, part.to);
+      } else if (coreOfPart(part) === part && part.to > part.from && doc.sliceString(part.from, part.to).trim().length === 0) {
+        // Only line breaks: joining or splitting lines at a block takes the lines on both sides.
+        found = [blocks.drawnPassage(part.from, part.from) || blocks.drawnPassage(part.to, part.to) ? blocks.drawnLines(part.from, part.to) : null];
+      } else {
+        const core = coreOfPart(part);
+        found = [blocks.drawnPassage(core.from, core.to)];
+      }
       for (const place of found) {
         if (place) {
           mergePlace(places, place);
@@ -288,22 +347,27 @@ function pushDrawn(
     }
   }
   // A suggestion reaching out of a drawn passage takes it along: its new text cannot be split at the passage's edge.
+  // One that would take it into the frontmatter is left out, as text.
+  const outside = new Set<ChangedPart>();
   let grown = places.length > 0;
   while (grown) {
     grown = false;
     for (const [item, parts] of changed) {
       for (const part of item.kind === 'suggestion' ? parts : []) {
-        const place = shown(item, part) ? undefined : places.find((candidate) => touches(candidate, part) && (part.from < candidate.from || part.to > candidate.to));
+        const core = coreOfPart(part);
+        const place =
+          outside.has(part) || widgetsOf(item, part) ? undefined : places.find((candidate) => touches(candidate, core) && (core.from < candidate.from || core.to > candidate.to));
         if (!place) {
           continue;
         }
-        places.splice(places.indexOf(place), 1);
-        const from = Math.min(place.from, part.from);
-        const to = Math.max(place.to, part.to);
+        const from = Math.min(place.from, core.from);
+        const to = Math.max(place.to, core.to);
         const wider = place.block || doc.lineAt(from).number !== doc.lineAt(to).number ? blocks.drawnLines(from, to) : { from, to, block: false, reveal: place.reveal };
-        // A passage that would reach into the frontmatter is not drawn at all.
         if (wider) {
+          places.splice(places.indexOf(place), 1);
           mergePlace(places, wider);
+        } else {
+          outside.add(part);
         }
         grown = true;
       }
@@ -314,19 +378,34 @@ function pushDrawn(
   const groups: DrawnGroup[] = places
     .filter((place) => !selection.some((range) => revealedBy(place, range)) && !previews.some((preview) => preview.from < place.to && preview.to > place.from))
     .map((place) => ({ ...place, parts: new Map<RenderItem, ChangedPart[]>() }));
+  drawn.places = groups;
   const add = (group: DrawnGroup, item: RenderItem, part: ChangedPart): void => {
     group.parts.set(item, [...(group.parts.get(item) ?? []), part]);
   };
   for (const [item, parts] of groups.length > 0 ? changed : []) {
     for (const part of parts) {
-      if (shown(item, part)) {
+      if (outside.has(part)) {
         continue;
       }
-      if (item.kind === 'suggestion') {
-        const group = groups.find((candidate) => touches(candidate, part));
+      const widgets = widgetsOf(item, part);
+      if (widgets) {
+        // Its own block would be covered by a block drawn here: it is drawn in that block instead.
+        const group = groups.find((candidate) => widgets.some(({ pos, side }) => coversBlockWidget(candidate, pos, side)));
         if (group) {
           add(group, item, part);
           leftover.set(part, []);
+        }
+        continue;
+      }
+      if (item.kind === 'suggestion') {
+        const group = groups.find((candidate) => touches(candidate, coreOfPart(part)));
+        if (group) {
+          // A line break at an end outside the passage keeps a mark; the new text is drawn with the passage.
+          add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: part.text });
+          leftover.set(part, [
+            ...(part.from < group.from ? [{ from: part.from, to: group.from, text: '' }] : []),
+            ...(part.to > group.to ? [{ from: group.to, to: part.to, text: '' }] : []),
+          ]);
         }
         continue;
       }
@@ -360,17 +439,20 @@ function pushDrawn(
       continue;
     }
     const suggestions = members.filter(([item]) => item.kind === 'suggestion');
+    const replacing = suggestions.filter(([, parts]) => parts.some((part) => part.to > part.from));
+    const adding = suggestions.filter(([, parts]) => parts.every((part) => part.to === part.from));
     const changes = members.filter(([item]) => item.kind === 'change');
     const first = (suggestions[0] ?? members[0])[0];
     const isActive = members.some(([item]) => item.id === active);
     const labels = (list: ReadonlyArray<[RenderItem, ChangedPart[]]>): string => list.map(([item]) => item.label).join(', ');
+    const label = [
+      ...(replacing.length > 0 ? [t('widget.drawnOld', { label: labels(replacing) })] : []),
+      ...(adding.length > 0 ? [t('widget.drawnKept', { label: labels(adding) })] : []),
+      ...(changes.length > 0 ? [t('widget.change', { label: labels(changes) })] : []),
+    ].join('; ');
     if (group.block) {
       // Where suggestions only add to the block, nothing in it goes: it is not struck through.
-      const mode = suggestions.length === 0 ? 'change' : suggestions.every(([, parts]) => parts.every((part) => part.from === part.to)) ? 'kept' : 'old';
-      const label = [
-        ...(suggestions.length > 0 ? [t(mode === 'kept' ? 'widget.drawnKept' : 'widget.drawnOld', { label: labels(suggestions) })] : []),
-        ...(changes.length > 0 ? [t('widget.change', { label: labels(changes) })] : []),
-      ].join('; ');
+      const mode = suggestions.length === 0 ? 'change' : replacing.length === 0 ? 'kept' : 'old';
       const current = { mode, label, changed: suggestions.length > 0 && changes.length > 0 } as const;
       const proposals = suggestions.map(([item, parts]) => ({ item, active: item.id === active, markdown: previewMarkdown(doc, group.from, group.to, parts) }));
       const widget = new DrawnBlockWidget(first, agentName, layerState.path ?? '', previewMarkdown(doc, group.from, group.to, []), current, isActive, proposals, actions);
@@ -383,8 +465,10 @@ function pushDrawn(
       suggestions.length > 0
         ? `tephra-mark tephra-mark--suggestion-old${outdated ? ' is-outdated' : ''}${changes.length > 0 ? ' has-change' : ''}`
         : 'tephra-mark tephra-mark--change';
-    const widget = new DrawnTextWidget(first, agentName, isActive ? `${cls} is-active` : cls, doc.sliceString(group.from, group.to), actions);
-    ranges.push(Decoration.replace({ widget }).range(group.from, group.to));
+    // A tap puts the cursor at the first formula or embed, where Obsidian shows the passage's text.
+    const revealAt = group.reveal.length > 0 ? Math.min(...group.reveal.map((span) => span.from)) - group.from : 0;
+    const spec = { cls: isActive ? `${cls} is-active` : cls, source: doc.sliceString(group.from, group.to), label, revealAt };
+    ranges.push(Decoration.replace({ widget: new DrawnTextWidget(first, agentName, spec, actions) }).range(group.from, group.to));
     for (const [item, parts] of suggestions) {
       const text = withParts(doc, group.from, group.to, parts);
       if (text.length > 0) {
@@ -392,7 +476,7 @@ function pushDrawn(
       }
     }
   }
-  return { leftover, drawnBlocks };
+  return drawn;
 }
 
 /**
@@ -434,7 +518,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     return lines;
   };
   const live = state.field(editorLivePreviewField, false) === true;
-  const { leftover, drawnBlocks } = pushDrawn(ranges, state, layerState, blocks, previews, changed, addedOf, actions);
+  const { leftover, drawnBlocks, places } = pushDrawn(ranges, state, layerState, blocks, previews, changed, addedOf, actions);
   // Lines suggestions add, drawn as blocks outside a preview, and the blocks drawn with the suggestions and changes in them.
   const added: BlockPreview[] = [...drawnBlocks];
 
@@ -481,12 +565,16 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         }
         pushCard(item, to);
         break;
-      case 'ping':
+      case 'ping': {
         if (to > from) {
           ranges.push(mark('tephra-mark tephra-mark--ping', item, false).range(from, to));
         }
-        ranges.push(Decoration.widget({ widget: new PingWidget(item, options.agentName, actions), side: -1 }).range(from));
+        // Inside a passage drawn here the ping goes before it, as a line of its own before a block.
+        const host = places.find((place) => (place.block ? place.from <= from && from <= place.to : place.from < from && from < place.to));
+        const widget = new PingWidget(item, options.agentName, actions, host?.block === true);
+        ranges.push(Decoration.widget({ widget, side: -1, block: host?.block === true }).range(host ? host.from : from));
         break;
+      }
       case 'suggestion':
         // Previews were drawn above.
         if (!isPreviewing(layerState, item)) {

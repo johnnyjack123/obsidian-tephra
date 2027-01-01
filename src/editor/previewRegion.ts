@@ -53,14 +53,35 @@ export interface DrawnPassage {
   reveal: ReadonlyArray<{ from: number; to: number }>;
 }
 
-/** Embeds and images, which Obsidian draws in a line, and code spans, which keep them as text. */
-const EMBED = /(`+)[^`\n]*?\1|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\)/g;
+/**
+ * Embeds and images, which Obsidian draws in a line, and code spans, which
+ * keep them as text. The lengths are bounded: on a long line of unclosed
+ * brackets an unbounded search would take time growing with its square.
+ */
+const EMBED = /(`+)[^`\n]{0,1000}?\1|!\[\[[^\]\n]{1,1000}\]\]|!\[[^\]\n]{0,1000}\]\([^)\n]{1,1000}\)/g;
 
-/** A line holding nothing but one embed or image, which Obsidian may draw as a block of its own. */
-const LONE_EMBED = /^(?:!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\))$/;
+/** A line holding nothing but one embed, from its very start: the target as a wiki link or as a Markdown link. */
+const LONE_EMBED = /^(?:!\[\[([^\]\n]{1,1000})\]\]|!\[[^\]\n]{0,1000}\]\(([^)\n]{1,1000})\))\s*$/;
 
-/** The line below a table's header: cells of dashes, with colons for the alignment. */
-const TABLE_DELIMITER = /^\|[\s|:-]*-[\s|:-]*$/;
+/** Images, which Obsidian draws inside the line even when they stand alone on it. */
+const IMAGE = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
+
+/**
+ * Tells whether Obsidian draws a line as an embed block of its own: one
+ * embed of a note or other file, not an image, from the start of the line.
+ * An indented embed or an image it draws inside the line.
+ */
+function isLoneEmbed(text: string): boolean {
+  const match = LONE_EMBED.exec(text);
+  if (!match) {
+    return false;
+  }
+  const target = match[1] !== undefined ? match[1].split(/[|#^]/)[0] : (match[2] ?? '').trim().split(/\s/)[0];
+  return !IMAGE.test(target.trim());
+}
+
+/** The line below a table's header: cells of dashes, with colons for the alignment. The first class has no dash, so a long line is read once. */
+const TABLE_DELIMITER = /^\|[\s|:]*-[\s|:-]*$/;
 
 /** A heading line, which ends a paragraph, so a table may follow it directly. */
 const HEADING = /^#{1,6}(?:\s|$)/;
@@ -145,6 +166,11 @@ export class NoteBlocks {
   private frontmatter: number | null = null;
   /** Lines Obsidian draws as part of a callout, by line number, found once. */
   private callouts: Map<number, LineSpan> | null = null;
+  /** The fenced blocks that hold code, as opposed to a formula. */
+  private readonly codeFences = new Set<LineSpan>();
+  /** The table Obsidian draws for each run of lines starting with `|`, by the run's first line. */
+  private readonly tables = new Map<number, LineSpan | null>();
+  private text: string | null = null;
   /** Formulas across lines inside each plain quote, by the quote's first line. */
   private readonly quoteFormulaSpans = new Map<number, Map<number, LineSpan>>();
 
@@ -335,8 +361,13 @@ export class NoteBlocks {
     if (reveal.length === 0) {
       return null;
     }
-    // Across lines a passage drawn in a line would join them: the lines are drawn as a block.
-    return first === last ? { from: start, to: end, block: false, reveal } : this.linesPassage(first, last);
+    if (first !== last) {
+      // Across lines a passage drawn in a line would join them: the lines are drawn as a block.
+      return this.linesPassage(first, last);
+    }
+    // A line break at either end stays out of it, or the passage would join its line with the next.
+    const line = this.doc.line(first);
+    return { from: Math.max(start, line.from), to: Math.min(end, line.to), block: false, reveal };
   }
 
   /**
@@ -403,6 +434,7 @@ export class NoteBlocks {
     return { first: first.number, last: last.number };
   }
 
+  /** Lines drawn as one block, widened to the blocks they cut through; `null` where that reaches into the frontmatter. */
   private linesPassage(first: number, last: number): DrawnPassage | null {
     const wide = this.widenDrawn({ start: first, end: last });
     // Obsidian draws the frontmatter as its properties: a block reaching into it would cover half of them.
@@ -456,7 +488,7 @@ export class NoteBlocks {
     }
     const fenced = this.fencedLines().get(n);
     if (fenced) {
-      return /^(`{3,}|~{3,})/.test(this.doc.line(fenced.start).text.trim()) ? null : fenced;
+      return this.codeFences.has(fenced) ? null : fenced;
     }
     const run = this.blockOf(n);
     if (run) {
@@ -467,10 +499,11 @@ export class NoteBlocks {
       // A formula across the lines of a plain quote is drawn in it; the quote's other lines show as text.
       return head.trimStart().startsWith('>') ? (this.quoteFormulas(run).get(n) ?? null) : null;
     }
-    const text = this.doc.line(n).text.trim();
-    if (LONE_EMBED.test(text)) {
+    const raw = this.doc.line(n).text;
+    if (isLoneEmbed(raw)) {
       return { start: n, end: n };
     }
+    const text = raw.trim();
     if (!text.startsWith('$$')) {
       return null;
     }
@@ -482,9 +515,19 @@ export class NoteBlocks {
    * The table Obsidian draws for a run of lines starting with `|`: a header
    * at the very start of its line, a delimiter line below it, and the rows
    * after it up to the first indented one. It does not draw one right after
-   * a paragraph, a list or a quote, where the lines continue that text.
+   * a paragraph, a list, a quote, a rule or a fenced block, where Obsidian
+   * 1.16 shows the lines as text.
    */
   private tableAt(run: LineSpan, n: number): LineSpan | null {
+    let table = this.tables.get(run.start);
+    if (table === undefined) {
+      table = this.findTable(run);
+      this.tables.set(run.start, table);
+    }
+    return table && n <= table.end ? table : null;
+  }
+
+  private findTable(run: LineSpan): LineSpan | null {
     const head = run.start;
     if (run.end === head || !TABLE_DELIMITER.test(this.doc.line(head + 1).text) || !this.startsBlock(head)) {
       return null;
@@ -493,16 +536,16 @@ export class NoteBlocks {
     while (end < run.end && this.doc.line(end + 1).text.startsWith('|')) {
       end++;
     }
-    return n <= end ? { start: head, end } : null;
+    return { start: head, end };
   }
 
-  /** Tells whether a line can start a block of its own: it follows a blank line, a heading or a fenced block, or nothing. */
+  /** Tells whether a table can start at a line: it follows a blank line or a heading, or nothing. */
   private startsBlock(n: number): boolean {
     if (n === 1 || n === this.frontmatterEnd() + 1) {
       return true;
     }
     const previous = this.doc.line(n - 1).text.trim();
-    return previous.length === 0 || HEADING.test(previous) || this.fencedLines().get(n - 1)?.end === n - 1;
+    return previous.length === 0 || HEADING.test(previous);
   }
 
   /**
@@ -516,10 +559,15 @@ export class NoteBlocks {
     }
     const result = new Map<number, LineSpan>();
     this.callouts = result;
+    // Most notes have no callout: then the lines are not read one by one.
+    if (!this.source().includes('[!')) {
+      return result;
+    }
     const fences = this.fencedLines();
+    const frontmatter = this.frontmatterEnd();
     const isCode = (k: number): boolean => {
       const fenced = fences.get(k);
-      return (fenced !== undefined && /^(`{3,}|~{3,})/.test(this.doc.line(fenced.start).text.trim())) || this.inUnclosedCode(this.doc.line(k).from);
+      return (fenced !== undefined && this.codeFences.has(fenced)) || (this.unclosedFrom !== null && k >= this.unclosedFrom);
     };
     let start: number | null = null;
     let callout = false;
@@ -532,8 +580,12 @@ export class NoteBlocks {
       }
       start = null;
     };
-    for (let n = this.frontmatterEnd() + 1; n <= this.doc.lines; n++) {
-      const text = this.doc.line(n).text;
+    let n = 0;
+    for (const text of this.doc.iterLines()) {
+      n++;
+      if (n <= frontmatter) {
+        continue;
+      }
       if (isCode(n)) {
         close(n - 1);
       } else if (text.trimStart().startsWith('>')) {
@@ -545,8 +597,14 @@ export class NoteBlocks {
         close(n - 1);
       }
     }
-    close(this.doc.lines);
+    close(n);
     return result;
+  }
+
+  /** The note's text, read once. */
+  private source(): string {
+    this.text ??= this.doc.toString();
+    return this.text;
   }
 
   /** The formulas across lines inside a plain quote, by every line in them, with the `>` of each line left out. */
@@ -627,7 +685,8 @@ export class NoteBlocks {
     }
     const line = this.doc.lineAt(pos);
     const table = this.blockOf(line.number);
-    if (!table) {
+    // A table inside a callout belongs to the callout's block: its rows are not counted from there.
+    if (!table || !this.doc.line(table.start).text.trimStart().startsWith('|')) {
       return null;
     }
     const index = line.number - table.start;
@@ -653,7 +712,8 @@ export class NoteBlocks {
    */
   private blockOf(n: number): LineSpan | null {
     const fences = this.fencedLines();
-    const fenced = fences.get(n) ?? this.runs.get(n);
+    // A callout includes the lines that continue it without `>`, as Obsidian draws them with it.
+    const fenced = fences.get(n) ?? this.calloutLines().get(n) ?? this.runs.get(n);
     if (fenced) {
       return fenced;
     }
@@ -705,14 +765,17 @@ export class NoteBlocks {
     }
     const result = new Map<number, LineSpan>();
     this.fences = result;
-    const text = this.doc.toString();
+    const text = this.source();
     if (!text.includes('```') && !text.includes('~~~') && !text.includes('$$')) {
       return result;
     }
-    const enclose = (start: number, end: number): void => {
+    const enclose = (start: number, end: number, isCode = false): void => {
       const span = { start, end };
       for (let k = start; k <= end; k++) {
         result.set(k, span);
+      }
+      if (isCode) {
+        this.codeFences.add(span);
       }
     };
     let code: { line: number; fence: string } | null = null;
@@ -725,7 +788,7 @@ export class NoteBlocks {
       const line = raw.trim();
       if (code) {
         if (line.startsWith(code.fence) && /^[`~]+$/.test(line)) {
-          enclose(code.line, n);
+          enclose(code.line, n, true);
           code = null;
         }
       } else {

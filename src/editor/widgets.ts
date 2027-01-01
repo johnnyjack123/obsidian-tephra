@@ -523,14 +523,28 @@ export class CardWidget extends ItemWidget {
 
 /** Pulsing marker with a label at the start of a pinged passage. */
 export class PingWidget extends ItemWidget {
-  constructor(item: RenderItem, agentName: string, private readonly actions: EditorActions) {
+  /**
+   * @param item - The ping.
+   * @param agentName - Name of the agent.
+   * @param actions - Dismisses the ping.
+   * @param block - Whether it stands on a line of its own, before a block drawn over its passage.
+   */
+  constructor(item: RenderItem, agentName: string, private readonly actions: EditorActions, private readonly block = false) {
     super(item, agentName);
   }
 
+  protected extraEq(other: ItemWidget): boolean {
+    return other instanceof PingWidget && other.block === this.block;
+  }
+
   toDOM(): HTMLElement {
-    const el = createSpan({ cls: 'tephra-ping', attr: { role: 'status', 'aria-label': t('widget.ping', { label: this.item.label, text: this.item.text }) } });
-    el.createSpan({ cls: 'tephra-ping__dot' });
-    const bubble = el.createSpan({ cls: 'tephra-ping__bubble' });
+    const ping = createSpan({ cls: 'tephra-ping', attr: { role: 'status', 'aria-label': t('widget.ping', { label: this.item.label, text: this.item.text }) } });
+    const el = this.block ? createDiv({ cls: 'tephra-ping-line' }) : ping;
+    if (this.block) {
+      el.appendChild(ping);
+    }
+    ping.createSpan({ cls: 'tephra-ping__dot' });
+    const bubble = ping.createSpan({ cls: 'tephra-ping__bubble' });
     bubble.createSpan({ cls: 'tephra-ping__text', text: this.item.text });
     const close = bubble.createEl('button', { cls: 'tephra-icon-btn tephra-icon-btn--small', attr: { 'aria-label': t('widget.dismissPing'), type: 'button' } });
     setIcon(close, 'x');
@@ -653,6 +667,7 @@ export class PreviewBlockWidget extends ItemWidget {
     return other instanceof PreviewBlockWidget && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
   }
 
+  /** A rough height from the lines, for the editor to place what follows before the preview is drawn. */
   get estimatedHeight(): number {
     return estimatedHeightOf([this.markdown]);
   }
@@ -712,6 +727,7 @@ export class SuggestionBlockWidget extends ItemWidget {
     return other instanceof SuggestionBlockWidget && other.active === this.active && other.sourcePath === this.sourcePath && other.markdown === this.markdown;
   }
 
+  /** A rough height from the lines, for the editor to place what follows before the block is drawn. */
   get estimatedHeight(): number {
     return estimatedHeightOf([this.markdown]);
   }
@@ -767,34 +783,42 @@ function passesClicks(event: Event): boolean {
 
 /** How far a finger may move between touching and lifting for a tap; farther, it scrolled. */
 const TAP_SLOP = 10;
+/** How long a tap may last; longer, it is a long press, which selects or opens a menu. */
+const TAP_TIME = 500;
 
 /**
- * Puts the cursor at the start of a drawn passage on a tap or on a click the
- * editor did not take. On a phone a tap brings no press the editor could
- * take, often no click either, and touch cannot place the cursor inside a
- * drawing.
+ * Puts the cursor into a drawn passage on a tap or on a click the editor did
+ * not take, where Obsidian then shows its text. On a phone a tap brings no
+ * press the editor could take, often no click either, and touch cannot place
+ * the cursor inside a drawing.
+ *
+ * @param offset - Where in the passage the cursor goes: at its first formula or embed.
  */
-function revealOnTap(view: EditorView, el: HTMLElement): void {
+function revealOnTap(view: EditorView, el: HTMLElement, offset: number): void {
   const reveal = (): void => {
     if (el.isConnected) {
-      view.dispatch({ selection: { anchor: view.posAtDOM(el) } });
+      view.dispatch({ selection: { anchor: Math.min(view.posAtDOM(el) + offset, view.state.doc.length) }, scrollIntoView: true });
       view.focus();
     }
   };
-  let touched: { x: number; y: number } | null = null;
+  let touched: { x: number; y: number; time: number } | null = null;
   el.addEventListener(
     'touchstart',
     (event) => {
       const touch = event.touches.item(0);
-      touched = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : null;
+      // A touch that cannot be cancelled stops a scroll that is still moving: it is not a tap.
+      touched = event.touches.length === 1 && touch && event.cancelable ? { x: touch.clientX, y: touch.clientY, time: event.timeStamp } : null;
     },
     { passive: true },
   );
+  el.addEventListener('touchcancel', () => {
+    touched = null;
+  });
   el.addEventListener('touchend', (event) => {
     const touch = event.changedTouches.item(0);
     const start = touched;
     touched = null;
-    if (start && touch && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) <= TAP_SLOP) {
+    if (start && touch && event.timeStamp - start.time <= TAP_TIME && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) <= TAP_SLOP) {
       reveal();
     }
   });
@@ -818,6 +842,18 @@ function estimatedHeightOf(markdowns: readonly string[]): number {
   return lines * ESTIMATED_LINE_HEIGHT + markdowns.length * ESTIMATED_BLOCK_GAP;
 }
 
+/** What a formula or embed drawn in a line shows. */
+export interface DrawnTextSpec {
+  /** The classes of its mark. */
+  cls: string;
+  /** The passage as written in the note. */
+  source: string;
+  /** The suggestions and changes in it, for screen readers. */
+  label: string;
+  /** Offset of its first formula or embed in the passage, where a tap puts the cursor. */
+  revealAt: number;
+}
+
 /**
  * A formula or embed Obsidian would draw in a line, shown in its place with
  * the mark it would carry as text: struck through where a suggestion
@@ -828,23 +864,34 @@ export class DrawnTextWidget extends ItemWidget {
   /**
    * @param item - The (first) suggestion or change in it.
    * @param agentName - Name of the agent.
-   * @param cls - The classes of its mark.
-   * @param source - The passage as written in the note.
+   * @param spec - What it shows.
    * @param actions - Provides the formula renderer.
    */
   constructor(
     item: RenderItem,
     agentName: string,
-    private readonly cls: string,
-    /** The passage as written in the note. */
-    readonly source: string,
+    private readonly spec: DrawnTextSpec,
     private readonly actions: EditorActions,
   ) {
     super(item, agentName);
   }
 
+  /** The passage as written in the note. */
+  get source(): string {
+    return this.spec.source;
+  }
+
+  /** Offset of its first formula or embed in the passage, where a tap puts the cursor. */
+  get revealAt(): number {
+    return this.spec.revealAt;
+  }
+
+  private content(): string {
+    return [this.item.id, this.spec.source, this.spec.label, this.spec.revealAt].join('\n');
+  }
+
   protected extraEq(other: ItemWidget): boolean {
-    return other instanceof DrawnTextWidget && other.cls === this.cls && other.source === this.source;
+    return other instanceof DrawnTextWidget && other.spec.cls === this.spec.cls && other.content() === this.content();
   }
 
   ignoreEvent(event: Event): boolean {
@@ -852,19 +899,19 @@ export class DrawnTextWidget extends ItemWidget {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const el = createSpan({ cls: this.cls, attr: { 'data-tephra-id': this.item.id } });
-    drawnPassages.set(el, `${this.item.id}\n${this.source}`);
-    appendWithMath(el, this.source, this.actions);
-    revealOnTap(view, el);
+    const el = createSpan({ cls: this.spec.cls, attr: { 'data-tephra-id': this.item.id, 'aria-label': this.spec.label } });
+    drawnPassages.set(el, this.content());
+    appendWithMath(el, this.spec.source, this.actions);
+    revealOnTap(view, el, this.spec.revealAt);
     return el;
   }
 
   updateDOM(dom: HTMLElement): boolean {
     // Only the highlight changed: drawing the formula again would make it flicker.
-    if (drawnPassages.get(dom) !== `${this.item.id}\n${this.source}`) {
+    if (drawnPassages.get(dom) !== this.content()) {
       return false;
     }
-    dom.className = this.cls;
+    dom.className = this.spec.cls;
     return true;
   }
 }
@@ -928,6 +975,7 @@ export class DrawnBlockWidget extends ItemWidget {
     return this.current.mode;
   }
 
+  /** A rough height from the lines of all its sections, for the editor to place what follows before it is drawn. */
   get estimatedHeight(): number {
     return estimatedHeightOf([this.markdown, ...this.proposals.map((proposal) => proposal.markdown)]);
   }
@@ -977,7 +1025,7 @@ export class DrawnBlockWidget extends ItemWidget {
     this.highlight(el);
     // Links in it are not followed, also not with the middle button: a click puts the cursor there instead.
     stopLinks(el);
-    revealOnTap(view, el);
+    revealOnTap(view, el, 0);
     return el;
   }
 

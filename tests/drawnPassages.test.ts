@@ -10,6 +10,7 @@ import {
   ChangeRemovalWidget,
   DrawnBlockWidget,
   DrawnTextWidget,
+  PingWidget,
   PreviewBlockWidget,
   SuggestionBlockWidget,
   SuggestionTextWidget,
@@ -390,4 +391,118 @@ test('a table a suggestion only adds a row to is not struck through, and a callo
     ],
   );
   assert.ok(widgets.every((w) => w.estimatedHeight > 0));
+});
+
+test('deleting a whole line with a formula draws only that line; the line break does not pull the next line up', () => {
+  const doc = 'Erste Zeile\nFormel $x^2$ hier\nDritte Zeile';
+  const found = decorationsOf(stateWith(doc, [suggestion(doc, 's1', 'Formel $x^2$ hier\n', '')]));
+  const drawn = found.find((d) => d.widget instanceof DrawnTextWidget);
+  assert.ok(drawn);
+  assert.equal(doc.slice(drawn.from, drawn.to), 'Formel $x^2$ hier');
+  assert.ok(!found.some((d) => d.widget instanceof SuggestionTextWidget), 'nothing replaces it');
+  const table = 'Text\n\n| a | b |\n|---|---|\n| 3 | 4 |\n## Danach';
+  const widget = decorationsOf(stateWith(table, [suggestion(table, 's1', '| 3 | 4 |\n', '')])).find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.ok(widget);
+  assert.equal(table.slice(widget.from, widget.to), '| a | b |\n|---|---|\n| 3 | 4 |', 'the heading below stays out');
+  const formula = 'Text\n$$x^2$$\n\nEnde';
+  const removed = decorationsOf(stateWith(formula, [suggestion(formula, 's1', '\n$$x^2$$', '')], { cursor: formula.length })).find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.deepEqual((removed?.widget as DrawnBlockWidget | undefined)?.proposals.map((p) => p.markdown), [''], 'a removal with the line break before it');
+});
+
+test('replacing only the line break before a table draws both lines', () => {
+  const doc = '# H\n| a | b |\n| - | - |\n| 1 | 2 |\n\nEnde';
+  const from = doc.indexOf('\n');
+  const s1 = item({ id: 's1', kind: 'suggestion', from, to: from + 1, text: ' ', secondary: '\n' });
+  const widget = decorationsOf(stateWith(doc, [s1], { cursor: doc.length })).find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.ok(widget);
+  assert.equal(doc.slice(widget.from, widget.to), '# H\n| a | b |\n| - | - |\n| 1 | 2 |');
+  assert.deepEqual((widget.widget as DrawnBlockWidget).proposals.map((p) => p.markdown), ['# H | a | b |\n| - | - |\n| 1 | 2 |']);
+});
+
+test('a tap on a formula drawn with text before it puts the cursor at the formula', () => {
+  const doc = 'Satz und $a$ hier.';
+  const found = decorationsOf(stateWith(doc, [suggestion(doc, 's1', 'und $a$', 'oder $b$')]));
+  const drawn = found.find((d) => d.widget instanceof DrawnTextWidget);
+  assert.ok(drawn);
+  const widget = drawn.widget as DrawnTextWidget;
+  const tapped = drawn.from + widget.revealAt;
+  assert.equal(doc.slice(tapped, tapped + 3), '$a$');
+  assert.ok(!decorationsOf(stateWith(doc, [suggestion(doc, 's1', 'und $a$', 'oder $b$')], { cursor: tapped })).some((d) => d.widget instanceof DrawnTextWidget), 'there the text shows');
+});
+
+test('lines, removal markers and pings inside a drawn block are drawn with it or before it, not hidden', () => {
+  const doc = 'Satz $a$ eins\nzwei drei\n\nEnde';
+  const s1 = item({ id: 's1', kind: 'suggestion', from: 5, to: doc.indexOf(' drei'), text: 'X', secondary: 'anders', outdated: true });
+  const lineEnd = doc.indexOf('\n');
+  const s2 = item({ id: 's2', kind: 'suggestion', from: lineEnd, to: lineEnd, text: '\nNeue Zeile' });
+  const ping = item({ id: 'p1', kind: 'ping', from: doc.indexOf('zwei'), to: doc.indexOf('zwei') + 4, text: 'Hier' });
+  const found = decorationsOf(stateWith(doc, [s1, s2, ping], { cursor: doc.length }));
+  const drawn = found.find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.ok(drawn);
+  assert.deepEqual((drawn.widget as DrawnBlockWidget).proposals.map((p) => [p.item.id, p.markdown]), [
+    ['s1', 'Satz X drei'],
+    ['s2', 'Satz $a$ eins\nNeue Zeile\nzwei drei'],
+  ]);
+  assert.ok(!found.some((d) => d.widget instanceof SuggestionBlockWidget));
+  const pinged = found.find((d) => d.widget instanceof PingWidget);
+  assert.deepEqual([pinged?.from, pinged?.block], [drawn.from, true], 'the ping stands before the block');
+
+  const table = 'Text\n\n| a | b |\n|---|---|\n| 1 | 2 |\nDanach hier\n\nEnde';
+  const end = table.indexOf('| 1 | 2 |') + 9;
+  const reaching = item({ id: 's1', kind: 'suggestion', from: table.indexOf('2 |'), to: table.indexOf(' hier'), text: '3', secondary: 'x', outdated: true });
+  const removal = item({ id: 'c1', kind: 'change', from: end, to: end, text: '\nweg', secondary: '' });
+  const result = decorationsOf(stateWith(table, [reaching, removal], { cursor: table.length }));
+  const block = result.find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.ok(block?.current.changed, 'the removal is drawn with the block');
+  assert.match(block.current.label, /c1/);
+  assert.ok(!result.some((d) => d.widget instanceof ChangeRemovalWidget));
+});
+
+test('lines added after a line that continues a callout are drawn with the callout', () => {
+  const doc = 'Text\n\n> [!note] T\n> a\nweiter1\nweiter2\n\nEnde';
+  const after = doc.indexOf('weiter1') + 7;
+  const s1 = item({ id: 's1', kind: 'suggestion', from: after, to: after, text: '\nneue Zeile' });
+  const widget = decorationsOf(stateWith(doc, [s1])).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.deepEqual(widget?.proposals.map((p) => p.markdown), ['> [!note] T\n> a\nweiter1\nneue Zeile\nweiter2']);
+  assert.equal(blocksOf(doc).blockEnd(doc.indexOf('> a')), doc.indexOf('weiter2') + 7, 'a card goes below the whole callout');
+});
+
+test('a suggestion reaching into the frontmatter is left as text without stopping the others in the table', () => {
+  const doc = '---\ntitle: x\n---\n| a | b |\n| - | - |\n| 1 | 2 |\n\nEnde';
+  const s1 = suggestion(doc, 's1', '| 1 | 2 |', '| 1 | 3 |');
+  const s2 = item({ id: 's2', kind: 'suggestion', from: doc.indexOf('x\n'), to: doc.indexOf('| a') + 3, text: 'y', secondary: 'z', outdated: true });
+  const widget = decorationsOf(stateWith(doc, [s1, s2], { cursor: doc.length })).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.deepEqual(widget?.proposals.map((p) => p.item.id), ['s1']);
+});
+
+test('the labels name suggestions that replace and suggestions that add apart', () => {
+  const doc = 'Davor\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nDanach';
+  const end = doc.indexOf('| 1 | 2 |') + 9;
+  const s1 = suggestion(doc, 's1', '| 1 | 2 |', '| 1 | 3 |');
+  const s2 = item({ id: 's2', kind: 'suggestion', from: end, to: end, text: '\n| 5 | 6 |' });
+  const widget = decorationsOf(stateWith(doc, [s1, s2])).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined;
+  assert.ok(widget);
+  assert.equal(widget.mode, 'old');
+  assert.match(widget.current.label, /s1[^;]*;[^;]*s2/);
+});
+
+test('images and indented embeds stay in the line; other embeds alone on a line are blocks; no table after a rule or fenced block', () => {
+  assert.deepEqual(drawnText('Text\n\n![[pic.png]]\n\nEnde', 'pic'), { text: '![[pic.png]]', block: false });
+  assert.deepEqual(drawnText('Text\n\n![](Pic.JPG)\n\nEnde', 'Pic'), { text: '![](Pic.JPG)', block: false });
+  assert.deepEqual(drawnText('Text\n\n  ![[Ziel]]\n\nEnde', 'Ziel'), { text: '![[Ziel]]', block: false });
+  for (const embed of ['![[x.canvas]]', '![[doc.pdf]]', '![](Ziel.md)', '![[Ziel#Teil|Name]]']) {
+    assert.deepEqual(drawnText(`Text\n\n${embed}\n\nEnde`, embed.slice(3, 6)), { text: embed, block: true }, embed);
+  }
+  assert.equal(drawnText('Text\n\n---\n| a | b |\n| - | - |', 'b'), null);
+  assert.equal(drawnText('Text\n\n$$\nx\n$$\n| a | b |\n| - | - |', 'b'), null);
+  assert.equal(drawnText('Text\n\n```\ncode\n```\n| a | b |\n| - | - |', 'b'), null);
+});
+
+test('long lines of unclosed brackets or dashes are read quickly', () => {
+  const started = Date.now();
+  const brackets = `${'![[x '.repeat(20000)}\n`;
+  assert.equal(blocksOf(brackets).drawnPassage(5, 6), null);
+  const dashes = `Text\n\n| a |\n|${'-'.repeat(50000)}x\nEnde`;
+  assert.equal(drawnText(dashes, 'a'), null);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });

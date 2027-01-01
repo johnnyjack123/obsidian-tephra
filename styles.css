@@ -425,6 +425,11 @@ body.is-mobile {
    ========================================================================== */
 
 /* Ping */
+/* A ping whose passage lies in a block drawn with suggestions: on a line of its own before the block. */
+.tephra-ping-line {
+  margin: var(--tephra-space-hair) 0;
+}
+
 .tephra-ping {
   position: relative;
   display: inline-flex;
