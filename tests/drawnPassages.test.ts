@@ -676,3 +676,35 @@ test('where the text a suggestion replaces goes on past a formula in its line, t
     assert.deepEqual(added.map((d) => d.from), [18], `cursor ${cursor}: the new text after the old`);
   }
 });
+
+test('with the cursor between two formulas a suggestion replaces, both are drawn struck, the new text after the last', () => {
+  const doc = 'Zwei $x$ und $y$ hier';
+  const s1 = item({ id: 's1', kind: 'suggestion', from: 5, to: 16, text: 'Q', secondary: doc.slice(5, 16) });
+  const found = decorationsOf(stateWith(doc, [s1], { cursor: 10 }));
+  assert.deepEqual(found.filter((d) => d.widget instanceof DrawnTextWidget).map((d) => doc.slice(d.from, d.to)), ['$x$', '$y$']);
+  assert.ok(found.some((d) => d.cls.includes('suggestion-old') && doc.slice(d.from, d.to) === ' und '), 'the text between keeps its mark');
+  assert.deepEqual(found.filter((d) => d.widget instanceof SuggestionTextWidget).map((d) => d.from), [16]);
+});
+
+test('the new text of a suggestion reaching from a line into a formula beside the cursor is drawn with the formula', () => {
+  const doc = 'Es gilt $a$ hier.\n$$\nb + c\n$$\nEnde';
+  const s1 = item({ id: 's1', kind: 'suggestion', from: 8, to: 22, text: 'X', secondary: doc.slice(8, 22) });
+  const s2 = item({ id: 's2', kind: 'suggestion', from: 25, to: 26, text: 'd', secondary: 'c' });
+  const found = decorationsOf(stateWith(doc, [s1, s2], { cursor: 1 }));
+  const block = found.find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.equal(block && doc.slice(block.from, block.to), '$$\nb + c\n$$');
+  assert.deepEqual((block?.widget as DrawnBlockWidget).proposals.map((p) => p.markdown), ['X + c\n$$', '$$\nb + d\n$$']);
+  assert.ok(!found.some((d) => d.widget instanceof SuggestionTextWidget && block && d.from > block.from && d.from < block.to), 'no new text under the block');
+});
+
+test('blocks drawn beside the cursor where a callout and a formula overlap do not overlap', () => {
+  const doc = 'Text\n\n> [!note] T\n$$\nx\n\ny\n$$\nDanach';
+  const items = [
+    item({ id: 's1', kind: 'suggestion', from: 21, to: 22, text: 'z', secondary: 'x' }),
+    item({ id: 's2', kind: 'suggestion', from: 28, to: 29, text: ' ', secondary: '\n' }),
+    item({ id: 's3', kind: 'suggestion', from: 24, to: 25, text: 'w', secondary: 'y' }),
+  ];
+  const drawn = decorationsOf(stateWith(doc, items, { cursor: doc.length })).filter((d) => d.widget instanceof DrawnBlockWidget);
+  assert.deepEqual(drawn.map((d) => doc.slice(d.from, d.to)), ['> [!note] T\n$$\nx\n\ny\n$$']);
+  assert.equal((drawn[0].widget as DrawnBlockWidget).proposals.length, 2);
+});

@@ -530,16 +530,30 @@ function pushDrawn(
     previews.blocks.some((preview) => coversPreview(place, preview, false)) ||
     previews.inline.some((preview) => coversPreview(place, preview, true));
   const visible: DrawnPassage[] = [];
+  const hiddenPlaces: DrawnPassage[] = [];
   for (const place of places) {
-    if (!hidden(place)) {
-      visible.push(place);
-      continue;
-    }
+    (hidden(place) ? hiddenPlaces : visible).push(place);
+  }
+  if (hiddenPlaces.length > 0) {
     // With the cursor or a preview in text drawn along with them, Obsidian still draws its tables, callouts and
-    // formulas that do not hold it: those are drawn on their own, and the text around keeps its marks.
-    for (const piece of blocks.drawnPieces(place.from, place.to)) {
+    // formulas that do not hold it: those a part lies in are drawn on their own, and the text around keeps its marks.
+    const pieces: DrawnPassage[] = [];
+    for (const [item, parts] of changed) {
+      for (const part of parts) {
+        if (widgetsOf(item, part)) {
+          continue;
+        }
+        const core = item.kind === 'change' ? part : coreOfPart(part);
+        for (const place of touching(hiddenPlaces, core)) {
+          for (const piece of blocks.drawnPieces(Math.max(core.from, place.from), Math.min(core.to, place.to))) {
+            mergePlace(pieces, piece);
+          }
+        }
+      }
+    }
+    for (const piece of pieces) {
       if (!hidden(piece)) {
-        visible.push(piece);
+        mergePlace(visible, piece);
       }
     }
   }
@@ -566,17 +580,30 @@ function pushDrawn(
       if (item.kind === 'suggestion') {
         // Also a part left out of taking a passage along, reaching into the frontmatter: its new text is drawn with
         // the passage, or the passage would cover it.
-        const group = touching(groups, coreOfPart(part))[0];
-        if (group) {
-          // A line break at an end outside the passage keeps a mark; the new text is drawn with the passage. Where more
-          // text after a passage in a line goes too, the new text follows that text, as where nothing is drawn.
-          const after = !group.block && part.to > group.to && doc.sliceString(group.to, part.to).trim().length > 0;
-          add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: after ? '' : part.text });
-          leftover.set(part, [
-            ...(part.from < group.from ? [{ from: part.from, to: group.from, text: '' }] : []),
-            ...(part.to > group.to ? [{ from: group.to, to: part.to, text: after ? part.text : '' }] : []),
-          ]);
+        const core = coreOfPart(part);
+        // Text put in goes to one passage; text replaced is struck in each it lies in, drawn on their own beside the
+        // cursor.
+        const inside = core.to > core.from ? touching(groups, core) : touching(groups, core).slice(0, 1);
+        if (inside.length === 0) {
+          continue;
         }
+        // A line break at an end outside the passages keeps a mark; the new text is drawn with the last passage. Where
+        // more text after a passage in a line goes too, the new text follows that text, as where nothing is drawn.
+        const last = inside[inside.length - 1];
+        const after = !last.block && part.to > last.to && doc.sliceString(last.to, part.to).trim().length > 0;
+        const rest: ChangedPart[] = [];
+        let pos = part.from;
+        for (const group of inside) {
+          if (group.from > pos) {
+            rest.push({ from: pos, to: group.from, text: '' });
+          }
+          add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: group === last && !after ? part.text : '' });
+          pos = Math.max(pos, group.to);
+        }
+        if (pos < part.to) {
+          rest.push({ from: pos, to: part.to, text: after ? part.text : '' });
+        }
+        leftover.set(part, rest);
         continue;
       }
       // A change is cut at the passages: the text around them keeps its marks.
@@ -603,6 +630,8 @@ function pushDrawn(
   }
   const active = activeItemId(state);
   const agentName = layerState.options.agentName;
+  // A suggestion over many formulas beside the cursor draws each with the same label: it is made once.
+  const labelCache = new Map<string, string>();
   for (const group of groups) {
     const members = [...group.parts];
     if (members.length === 0) {
@@ -616,11 +645,16 @@ function pushDrawn(
     const isActive = members.some(([item]) => item.id === active);
     const labels = (list: ReadonlyArray<[RenderItem, ChangedPart[]]>, one: MessageKey, many: MessageKey): string[] =>
       list.length === 0 ? [] : [t(list.length === 1 ? one : many, { label: list.map(([item]) => item.label).join(', ') })];
-    const label = [
-      ...labels(replacing, 'widget.drawnOld', 'widget.drawnOldMany'),
-      ...labels(adding, 'widget.drawnKept', 'widget.drawnKeptMany'),
-      ...labels(changes, 'widget.change', 'widget.changes'),
-    ].join('; ');
+    const labelKey = [replacing, adding, changes].map((list) => list.map(([item]) => item.id).join(',')).join('|');
+    let label = labelCache.get(labelKey);
+    if (label === undefined) {
+      label = [
+        ...labels(replacing, 'widget.drawnOld', 'widget.drawnOldMany'),
+        ...labels(adding, 'widget.drawnKept', 'widget.drawnKeptMany'),
+        ...labels(changes, 'widget.change', 'widget.changes'),
+      ].join('; ');
+      labelCache.set(labelKey, label);
+    }
     if (group.block) {
       // Where suggestions only add to the block, nothing in it goes: it is not struck through.
       const mode = suggestions.length === 0 ? 'change' : replacing.length === 0 ? 'kept' : 'old';
@@ -644,7 +678,9 @@ function pushDrawn(
     const spec = { cls: isActive ? `${cls} is-active` : cls, source: doc.sliceString(group.from, group.to), label, revealAt };
     ranges.push(Decoration.replace({ widget: new DrawnTextWidget(first, agentName, spec, actions) }).range(group.from, group.to));
     for (const [item, parts] of suggestions) {
-      const text = withParts(doc, group.from, group.to, parts);
+      // A passage struck as a whole, beside the cursor, has no new text of its own.
+      const struck = parts.length === 1 && parts[0].text.length === 0 && parts[0].from <= group.from && parts[0].to >= group.to;
+      const text = struck ? '' : withParts(doc, group.from, group.to, parts);
       if (text.length > 0) {
         ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, agentName, item.id === active, actions, text), side: 1 }).range(group.to));
       }
