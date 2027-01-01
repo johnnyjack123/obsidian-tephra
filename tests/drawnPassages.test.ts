@@ -365,14 +365,17 @@ test('a change in a table that a suggestion also replaces is marked on the table
   assert.match(widget.current.label, /s1.*c1/);
 });
 
-test('a cursor right after the text drawn with a formula keeps it drawn; at the formula or inside that text, the text shows', () => {
+test('a cursor right after the text drawn with a formula keeps it drawn; inside that text only the formula is drawn; at the formula, the text shows', () => {
   const doc = 'Satz $a + b$ und mehr.';
   const s1 = item({ id: 's1', kind: 'suggestion', from: 5, to: doc.indexOf(' mehr'), text: '$c$ oder', secondary: 'x', outdated: true });
-  const drawnAt = (cursor: number): boolean => decorationsOf(stateWith(doc, [s1], { cursor })).some((d) => d.widget instanceof DrawnTextWidget);
-  assert.equal(drawnAt(doc.indexOf(' mehr')), true, 'at the end of the passage');
-  assert.equal(drawnAt(doc.indexOf('nd ')), false, 'inside the text drawn with the formula');
-  assert.equal(drawnAt(doc.indexOf(' und')), false, 'at the formula\u2019s edge');
-  assert.equal(drawnAt(0), true);
+  const drawnAt = (cursor: number): string | null => {
+    const found = decorationsOf(stateWith(doc, [s1], { cursor })).find((d) => d.widget instanceof DrawnTextWidget);
+    return found ? doc.slice(found.from, found.to) : null;
+  };
+  assert.equal(drawnAt(doc.indexOf(' mehr')), '$a + b$ und', 'at the end of the passage');
+  assert.equal(drawnAt(doc.indexOf('nd ')), '$a + b$', 'inside the text drawn with the formula, which Obsidian still draws');
+  assert.equal(drawnAt(doc.indexOf(' und')), null, 'at the formula\u2019s edge');
+  assert.equal(drawnAt(0), '$a + b$ und');
 });
 
 test('a table a suggestion only adds a row to is not struck through, and a callout line it continues is drawn too', () => {
@@ -606,4 +609,70 @@ test('in source mode a suggestion inside an inline formula is previewed in place
   const doc = 'Satz $x^2$ hier.';
   const at = doc.indexOf('x^2');
   assert.deepEqual(blocksOf(doc).previewRegions(at, at + 1, 'y', false), [{ kind: 'inline', from: at, to: at + 1 }]);
+});
+
+test('lines of only spaces in a long indented block are read quickly', () => {
+  const lines = ['- Punkt'];
+  for (let i = 0; i < 3000; i++) {
+    lines.push(`    - Unterpunkt ${i} mit $x_${i}$`, '\t');
+  }
+  const doc = lines.join('\n');
+  const change = item({ id: 'c1', kind: 'change', from: 0, to: doc.length, text: doc, secondary: '' });
+  const started = Date.now();
+  decorationsOf(stateWith(doc, [change]));
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});
+
+test('with the cursor on a line drawn along with a table, the table is still drawn on its own', () => {
+  const doc = 'Text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nDanach steht hier';
+  const from = doc.indexOf('2 |');
+  const s1 = item({ id: 's1', kind: 'suggestion', from, to: doc.indexOf(' steht'), text: '3 |\nDanach', secondary: '2 |\n\nDanach' });
+  const found = decorationsOf(stateWith(doc, [s1], { cursor: doc.length }));
+  const drawn = found.find((d) => d.widget instanceof DrawnBlockWidget);
+  assert.ok(drawn, 'the table is drawn');
+  assert.equal(doc.slice(drawn.from, drawn.to), '| a | b |\n|---|---|\n| 1 | 2 |');
+  assert.deepEqual((drawn.widget as DrawnBlockWidget).proposals.map((p) => p.markdown), ['| a | b |\n|---|---|\n| 1 | 3 |']);
+  assert.ok(found.some((d) => d.cls.includes('suggestion-old') && d.from >= drawn.to), 'the removed blank line keeps its mark');
+  const inline = 'Satz und $a$ hier.';
+  const s2 = suggestion(inline, 's2', 'und $a$', 'oder $b$');
+  const pieces = decorationsOf(stateWith(inline, [s2], { cursor: inline.indexOf('nd') }));
+  const formula = pieces.find((d) => d.widget instanceof DrawnTextWidget);
+  assert.equal(formula && inline.slice(formula.from, formula.to), '$a$', 'with the cursor in the word before it the formula is drawn alone');
+});
+
+test('a long table is shown whole where a suggestion removes, empties or adds other than rows', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => `| ${i} | w${i} |`);
+  const doc = ['Text', '', '| n | v |', '| - | - |', ...rows, '', 'Ende'].join('\n');
+  const version = (s: RenderItem): string | undefined =>
+    (decorationsOf(stateWith(doc, [s])).find((d) => d.widget instanceof DrawnBlockWidget)?.widget as DrawnBlockWidget | undefined)?.proposals[0]?.markdown;
+  assert.equal(version(suggestion(doc, 's1', '| 10 | w10 |\n', ''))?.split('\n').length, 21, 'a removed row');
+  assert.equal(version(suggestion(doc, 's1', '| 10 | w10 |', ''))?.includes('…'), false, 'an emptied row');
+  const after5 = doc.indexOf('| 5 | w5 |') + 10;
+  assert.equal(version(item({ id: 's1', kind: 'suggestion', from: after5, to: after5, text: '\n' }))?.includes('…'), false, 'a blank line');
+  const last = doc.indexOf('| 19 | w19 |') + 12;
+  assert.equal(version(item({ id: 's1', kind: 'suggestion', from: last, to: last, text: '\n| 20 | w20 |' })), '| n | v |\n| - | - |\n| … |\n| 19 | w19 |\n| 20 | w20 |', 'an added row');
+});
+
+test('a < inside a formula opens no HTML tag', () => {
+  assert.deepEqual(drawnText('Für $a<b$ und <b>fett</b>.', 'a<b'), { text: '$a<b$', block: false });
+  assert.deepEqual(drawnText('Für $0<i<n$ gilt <i>kursiv</i>.', '0<i'), { text: '$0<i<n$', block: false });
+});
+
+test('a callout line inside a formula opened above it is part of the formula', () => {
+  const doc = 'Text\n\n$$\n> [!note] T\n$$\n\nEnde';
+  assert.deepEqual(drawnText(doc, '[!note]'), { text: '$$\n> [!note] T\n$$', block: true });
+  assert.equal(blocksOf(doc).blockEnd(doc.indexOf('$$')), doc.indexOf('\n\nEnde'));
+  assert.deepEqual(drawnText('> [!info] V\nlazy\n$$\nz\n$$\nmehr\n\nEnde', 'z'), { text: '> [!info] V\nlazy\n$$\nz\n$$\nmehr', block: true }, 'a formula in a callout belongs to it');
+});
+
+test('where the text a suggestion replaces goes on past a formula in its line, the new text follows that text', () => {
+  const doc = '- Punkt $p$\n\nZwei $x$ und $y$ hier';
+  const s1 = item({ id: 's1', kind: 'suggestion', from: 7, to: 18, text: 'neu', secondary: doc.slice(7, 18) });
+  for (const cursor of [0, 19]) {
+    const found = decorationsOf(stateWith(doc, [s1], { cursor }));
+    const formula = found.find((d) => d.widget instanceof DrawnTextWidget);
+    assert.equal(formula && doc.slice(formula.from, formula.to), '$p$', `cursor ${cursor}`);
+    const added = found.filter((d) => d.widget instanceof SuggestionTextWidget);
+    assert.deepEqual(added.map((d) => d.from), [18], `cursor ${cursor}: the new text after the old`);
+  }
 });

@@ -598,7 +598,8 @@ body.is-mobile {
 
 /* A line through drawn formulas too, which a strike-through of the text around does not reach. In a line it goes on
    the formula's holder, which has the height of the text: MathJax's own box there has none. */
-.tephra-drawn__old mjx-math,
+.tephra-drawn__old .math-block mjx-math,
+.tephra-drawn__old .math-inline,
 .tephra-mark--suggestion-old .tephra-math {
   background-image: linear-gradient(currentColor, currentColor);
   background-position: 0 55%;

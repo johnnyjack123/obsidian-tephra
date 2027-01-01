@@ -232,6 +232,11 @@ function foldedTable(doc: Text, group: DrawnPassage, parts: readonly ChangedPart
       return null;
     }
   }
+  // Rows a suggestion removes or joins, and lines it adds that are no rows, would not show among the rows left: the
+  // table is shown whole then.
+  if (parts.some((part) => doc.sliceString(part.from, part.to).includes('\n') || part.text.split('\n').slice(1).some((line) => !line.startsWith('|')))) {
+    return null;
+  }
   // The lines each part is on, merged where they meet; the header and delimiter lines always.
   const runs: Array<[number, number]> = [[first, first + 1]];
   for (const part of [...parts].sort((a, b) => a.from - b.from)) {
@@ -251,10 +256,12 @@ function foldedTable(doc: Text, group: DrawnPassage, parts: readonly ChangedPart
     }
     const from = doc.line(start).from;
     const to = doc.line(end).to;
-    const rows = previewMarkdown(doc, from, to, parts.filter((part) => part.from >= from && part.to <= to));
-    if (rows.length > 0) {
-      pieces.push(rows);
+    const rows = withParts(doc, from, to, parts.filter((part) => part.from >= from && part.to <= to));
+    // A row emptied would split the table.
+    if (rows.split('\n').some((row) => !row.startsWith('|'))) {
+      return null;
     }
+    pieces.push(rows);
   }
   if (runs[runs.length - 1][1] < last) {
     pieces.push(FOLDED_ROWS);
@@ -314,7 +321,9 @@ function merged(a: DrawnPassage, b: DrawnPassage): DrawnPassage {
   const from = Math.min(a.from, b.from);
   const to = Math.max(a.to, b.to);
   const block = a.block || b.block;
-  return { from, to, block, reveal: block ? [{ from, to }] : [...a.reveal, ...b.reveal] };
+  // A passage taken along keeps its formulas: each is kept once.
+  const reveal = block ? [{ from, to }] : [...a.reveal, ...b.reveal.filter((span) => !a.reveal.some((other) => other.from === span.from && other.to === span.to))];
+  return { from, to, block, reveal };
 }
 
 /** The index of the first passage in a list sorted by position, without overlaps, that ends after a position. */
@@ -516,14 +525,25 @@ function pushDrawn(
   }
   // With the cursor in a passage Obsidian shows its text, and where a suggestion is previewed the preview shows.
   const selection = state.selection.ranges;
-  const groups: DrawnGroup[] = places
-    .filter(
-      (place) =>
-        !selection.some((range) => revealedBy(place, range)) &&
-        !previews.blocks.some((preview) => coversPreview(place, preview, false)) &&
-        !previews.inline.some((preview) => coversPreview(place, preview, true)),
-    )
-    .map((place) => ({ ...place, parts: new Map<RenderItem, ChangedPart[]>() }));
+  const hidden = (place: DrawnPassage): boolean =>
+    selection.some((range) => revealedBy(place, range)) ||
+    previews.blocks.some((preview) => coversPreview(place, preview, false)) ||
+    previews.inline.some((preview) => coversPreview(place, preview, true));
+  const visible: DrawnPassage[] = [];
+  for (const place of places) {
+    if (!hidden(place)) {
+      visible.push(place);
+      continue;
+    }
+    // With the cursor or a preview in text drawn along with them, Obsidian still draws its tables, callouts and
+    // formulas that do not hold it: those are drawn on their own, and the text around keeps its marks.
+    for (const piece of blocks.drawnPieces(place.from, place.to)) {
+      if (!hidden(piece)) {
+        visible.push(piece);
+      }
+    }
+  }
+  const groups: DrawnGroup[] = visible.map((place) => ({ ...place, parts: new Map<RenderItem, ChangedPart[]>() }));
   drawn.places = groups;
   const add = (group: DrawnGroup, item: RenderItem, part: ChangedPart): void => {
     group.parts.set(item, [...(group.parts.get(item) ?? []), part]);
@@ -548,11 +568,13 @@ function pushDrawn(
         // the passage, or the passage would cover it.
         const group = touching(groups, coreOfPart(part))[0];
         if (group) {
-          // A line break at an end outside the passage keeps a mark; the new text is drawn with the passage.
-          add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: part.text });
+          // A line break at an end outside the passage keeps a mark; the new text is drawn with the passage. Where more
+          // text after a passage in a line goes too, the new text follows that text, as where nothing is drawn.
+          const after = !group.block && part.to > group.to && doc.sliceString(group.to, part.to).trim().length > 0;
+          add(group, item, { from: Math.max(part.from, group.from), to: Math.min(part.to, group.to), text: after ? '' : part.text });
           leftover.set(part, [
             ...(part.from < group.from ? [{ from: part.from, to: group.from, text: '' }] : []),
-            ...(part.to > group.to ? [{ from: group.to, to: part.to, text: '' }] : []),
+            ...(part.to > group.to ? [{ from: group.to, to: part.to, text: after ? part.text : '' }] : []),
           ]);
         }
         continue;

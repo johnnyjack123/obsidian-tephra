@@ -119,10 +119,12 @@ const INLINE_HTML = /<!--.{0,1000}?-->|<([a-z][a-z0-9-]{0,30})\b[^>\n]{0,500}>.{
 /** The formulas and embeds in a line that Obsidian draws in place of their text. */
 function drawnSpansIn(line: Line): Array<{ from: number; to: number }> {
   const spans: Array<{ from: number; to: number }> = [];
-  // A formula inside an HTML comment or element Obsidian shows as text.
-  const html = line.text.includes('<') ? [...line.text.matchAll(INLINE_HTML)].map((match) => ({ from: match.index ?? 0, to: (match.index ?? 0) + match[0].length })) : [];
+  const segments = splitMath(line.text);
+  // A formula inside an HTML comment or element Obsidian shows as text. A `<` inside a formula opens no tag.
+  const masked = line.text.includes('<') ? segments.map((segment) => (segment.tex === undefined ? segment.raw : ' '.repeat(segment.raw.length))).join('') : '';
+  const html = [...masked.matchAll(INLINE_HTML)].map((match) => ({ from: match.index ?? 0, to: (match.index ?? 0) + match[0].length }));
   let pos = line.from;
-  for (const segment of splitMath(line.text)) {
+  for (const segment of segments) {
     const at = pos - line.from;
     if (segment.tex !== undefined && !html.some((range) => range.from < at + segment.raw.length && range.to > at)) {
       spans.push({ from: pos, to: pos + segment.raw.length });
@@ -634,13 +636,15 @@ export class NoteBlocks {
       top--;
     }
     // From there, the first line starting with `>` starts a quote, which goes on to the next line that breaks it.
+    // Inside a formula opened above it, such a line is part of the formula, as Obsidian 1.16 draws it.
+    const startsQuote = (k: number): boolean => isQuote(k) && !((this.fenceAt(k)?.start ?? k) < k);
     let start = top;
-    while (start <= n && !isQuote(start)) {
+    while (start <= n && !startsQuote(start)) {
       start++;
     }
     if (start > n) {
       let after = n;
-      while (after < this.doc.lines && !breaks(after + 1) && !isQuote(after + 1)) {
+      while (after < this.doc.lines && !breaks(after + 1) && !startsQuote(after + 1)) {
         after++;
       }
       for (let k = top; k <= after; k++) {
@@ -689,7 +693,8 @@ export class NoteBlocks {
    */
   private inIndentedCode(n: number): boolean {
     const indented = (k: number): boolean => /^(?: {4}| {0,3}\t)/.test(this.doc.line(k).text);
-    if (!indented(n)) {
+    // A line of only spaces holds no formula; it is not looked at, or each such line would read its whole block again.
+    if (!indented(n) || this.doc.line(n).text.trim().length === 0) {
       return false;
     }
     const known = this.indentedCode.get(n);
@@ -808,11 +813,21 @@ export class NoteBlocks {
 
   /**
    * Widens a span of lines so that it no longer cuts through a special
-   * block. Blocks never overlap and have no gaps, so only the blocks at the
-   * span's two ends can reach past it.
+   * block. Only the blocks at the span's two ends can reach past it; as a
+   * formula opened in a callout's lines can go on past the blank line that
+   * ends the callout, the ends are looked at again until nothing changes.
    */
   private widen(span: LineSpan): LineSpan {
-    return { start: this.blockOf(span.start)?.start ?? span.start, end: this.blockOf(span.end)?.end ?? span.end };
+    let { start, end } = span;
+    for (;;) {
+      const wideStart = Math.min(start, this.blockOf(start)?.start ?? start, this.blockOf(end)?.start ?? start);
+      const wideEnd = Math.max(end, this.blockOf(end)?.end ?? end, this.blockOf(start)?.end ?? end);
+      if (wideStart === start && wideEnd === end) {
+        return { start, end };
+      }
+      start = wideStart;
+      end = wideEnd;
+    }
   }
 
   /**
