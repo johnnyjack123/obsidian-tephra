@@ -4,6 +4,8 @@
  * this file. Only what the tested services use is implemented.
  */
 
+import { StateField } from '@codemirror/state';
+
 // Services schedule saves with window.setTimeout.
 (globalThis as { window?: unknown }).window ??= globalThis;
 
@@ -298,6 +300,9 @@ export function getLanguage(): string {
 
 /** Renderer stub. */
 export const MarkdownRenderer = { render: async (): Promise<void> => undefined };
+
+/** Whether the editor is in live preview; off unless a test turns it on with `editorLivePreviewField.init(() => true)`. */
+export const editorLivePreviewField = StateField.define<boolean>({ create: () => false, update: (value) => value });
 
 /**
  * MathJax stub: tests have no DOM to render into.

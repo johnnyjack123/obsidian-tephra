@@ -733,3 +733,176 @@ export class SuggestionBlockWidget extends ItemWidget {
     renderedPreviews.delete(dom);
   }
 }
+
+/** What a drawn passage shows, so pointing at it only switches its highlight. */
+const drawnPassages = new WeakMap<HTMLElement, string>();
+const renderedPassages = new WeakMap<HTMLElement, Component[]>();
+
+/** A click puts the cursor into the passage, so Obsidian shows its text, as after a click on its own drawing. */
+function passesClicks(event: Event): boolean {
+  return event.type !== 'mouseover' && event.type !== 'mousedown';
+}
+
+/**
+ * A formula or embed Obsidian would draw in a line, shown in its place with
+ * the mark it would carry as text: struck through where a suggestion
+ * replaces it, highlighted where a change wrote it. With the cursor in it,
+ * Obsidian shows the text and the usual marks.
+ */
+export class DrawnTextWidget extends ItemWidget {
+  /**
+   * @param item - The (first) suggestion or change in it.
+   * @param agentName - Name of the agent.
+   * @param cls - The classes of its mark.
+   * @param source - The passage as written in the note.
+   * @param actions - Provides the formula renderer.
+   */
+  constructor(
+    item: RenderItem,
+    agentName: string,
+    private readonly cls: string,
+    /** The passage as written in the note. */
+    readonly source: string,
+    private readonly actions: EditorActions,
+  ) {
+    super(item, agentName);
+  }
+
+  protected extraEq(other: ItemWidget): boolean {
+    return other instanceof DrawnTextWidget && other.cls === this.cls && other.source === this.source;
+  }
+
+  ignoreEvent(event: Event): boolean {
+    return passesClicks(event);
+  }
+
+  toDOM(): HTMLElement {
+    const el = createSpan({ cls: this.cls, attr: { 'data-tephra-id': this.item.id } });
+    drawnPassages.set(el, `${this.item.id}\n${this.source}`);
+    appendWithMath(el, this.source, this.actions);
+    return el;
+  }
+
+  updateDOM(dom: HTMLElement): boolean {
+    // Only the highlight changed: drawing the formula again would make it flicker.
+    if (drawnPassages.get(dom) !== `${this.item.id}\n${this.source}`) {
+      return false;
+    }
+    dom.className = this.cls;
+    return true;
+  }
+}
+
+/** A suggestion's version of a block Obsidian would draw. */
+export interface DrawnProposal {
+  /** The suggestion. */
+  item: RenderItem;
+  /** Whether its card is pointed at or holds the cursor. */
+  active: boolean;
+  /** The block as it would read with the suggestion applied; empty where the suggestion removes it. */
+  markdown: string;
+}
+
+/**
+ * A table, callout or display formula Obsidian would draw, shown in its
+ * place with the suggestions and changes inside it, rendered like the note:
+ * the block as it reads, marked as going where suggestions replace it or as
+ * written by a change, then each suggestion's version of it. With the
+ * cursor in it, Obsidian shows the text and the usual marks.
+ */
+export class DrawnBlockWidget extends ItemWidget {
+  /**
+   * @param item - The first suggestion in it, or else the first change.
+   * @param agentName - Name of the agent.
+   * @param sourcePath - Note that links resolve against.
+   * @param markdown - The block as it reads.
+   * @param mode - Whether suggestions replace the block (`old`) or only changes wrote in it (`change`).
+   * @param active - Whether the card of a suggestion or change in it is pointed at or holds the cursor.
+   * @param proposals - Each suggestion's version of the block.
+   * @param actions - Provides the Markdown renderer.
+   */
+  constructor(
+    item: RenderItem,
+    agentName: string,
+    private readonly sourcePath: string,
+    /** The block as it reads. */
+    readonly markdown: string,
+    /** Whether suggestions replace the block (`old`) or only changes wrote in it (`change`). */
+    readonly mode: 'old' | 'change',
+    private readonly active: boolean,
+    /** Each suggestion's version of the block. */
+    readonly proposals: readonly DrawnProposal[],
+    private readonly actions: EditorActions,
+  ) {
+    super(item, agentName);
+  }
+
+  private content(): string {
+    const proposals = this.proposals.map((proposal) => [proposal.item.id, proposal.item.label, proposal.item.outdated, addsActiveContent(proposal.item), proposal.markdown].join('\n'));
+    return [this.item.id, this.item.label, this.sourcePath, this.mode, this.markdown, ...proposals].join('\u0000');
+  }
+
+  protected extraEq(other: ItemWidget): boolean {
+    return (
+      other instanceof DrawnBlockWidget &&
+      other.active === this.active &&
+      other.content() === this.content() &&
+      other.proposals.every((proposal, i) => proposal.active === this.proposals[i].active)
+    );
+  }
+
+  ignoreEvent(event: Event): boolean {
+    return passesClicks(event);
+  }
+
+  toDOM(): HTMLElement {
+    const el = createDiv({ cls: 'tephra-drawn', attr: { 'data-tephra-id': this.item.id } });
+    drawnPassages.set(el, this.content());
+    const components: Component[] = [];
+    renderedPassages.set(el, components);
+    const label = this.mode === 'old' ? t('widget.drawnOld', { label: this.item.label }) : t('widget.change', { label: this.item.label });
+    const current = el.createDiv({ cls: `tephra-preview-block tephra-drawn__${this.mode}`, attr: { 'data-tephra-id': this.item.id, 'aria-label': label } });
+    components.push(this.actions.renderMarkdown(this.markdown, current.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' }), this.sourcePath));
+    for (const proposal of this.proposals) {
+      const id = proposal.item.id;
+      if (proposal.markdown.trim().length === 0) {
+        el.createDiv({ cls: 'tephra-preview-block tephra-preview-block--removal', text: t('widget.previewRemoved'), attr: { 'data-tephra-id': id } });
+        continue;
+      }
+      const cls = `tephra-preview-block tephra-suggestion-block${proposal.item.outdated ? ' is-outdated' : ''}`;
+      const block = el.createDiv({ cls, attr: { 'data-tephra-id': id, 'aria-label': t('widget.suggestion', { label: proposal.item.label }) } });
+      if (addsActiveContent(proposal.item)) {
+        // As on its card: text that acts on its own once accepted is shown exactly as written.
+        block.createDiv({ cls: 'tephra-preview-block__raw', text: proposal.markdown });
+        continue;
+      }
+      components.push(this.actions.renderMarkdown(proposal.markdown, block.createDiv({ cls: 'tephra-preview-block__content markdown-rendered' }), this.sourcePath));
+    }
+    this.highlight(el);
+    // Links in it are not followed, also not with the middle button: a click puts the cursor there instead.
+    stopLinks(el);
+    return el;
+  }
+
+  updateDOM(dom: HTMLElement): boolean {
+    // Only the highlight changed: rendering the blocks again would make them flicker.
+    if (drawnPassages.get(dom) !== this.content()) {
+      return false;
+    }
+    this.highlight(dom);
+    return true;
+  }
+
+  private highlight(dom: HTMLElement): void {
+    const sections = Array.from(dom.children);
+    sections[0]?.toggleClass('is-active', this.active);
+    this.proposals.forEach((proposal, i) => sections[i + 1]?.toggleClass('is-active', proposal.active));
+  }
+
+  destroy(dom: HTMLElement): void {
+    for (const component of renderedPassages.get(dom) ?? []) {
+      component.unload();
+    }
+    renderedPassages.delete(dom);
+  }
+}

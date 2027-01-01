@@ -1,5 +1,5 @@
 import type { Line, Text } from '@codemirror/state';
-import { displayMathOpenAfter } from '../core/markdownSafety';
+import { displayMathOpenAfter, splitMath } from '../core/markdownSafety';
 import { lineChanges } from '../core/wordDiff';
 
 /** A suggestion's replacement, with offsets into the note. */
@@ -38,6 +38,40 @@ interface LineSpan {
   end: number;
 }
 
+/** A passage Obsidian draws in place of its text in live preview, which hides the marks inside it. */
+export interface DrawnPassage {
+  /** Start in the note. */
+  from: number;
+  /** End in the note. */
+  to: number;
+  /** Whole lines drawn as a block (a table, callout or display formula), as opposed to a formula or embed inside a line. */
+  block: boolean;
+}
+
+/** Embeds and images, which Obsidian draws in a line, and code spans, which keep them as text. */
+const EMBED = /(`+)[^`\n]*?\1|!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\)/g;
+
+/** The formulas and embeds in a line that Obsidian draws in place of their text. */
+function drawnSpansIn(line: Line): Array<{ from: number; to: number }> {
+  const spans: Array<{ from: number; to: number }> = [];
+  let pos = line.from;
+  for (const segment of splitMath(line.text)) {
+    if (segment.tex !== undefined) {
+      spans.push({ from: pos, to: pos + segment.raw.length });
+    } else if (segment.raw.includes('![')) {
+      for (const match of segment.raw.matchAll(EMBED)) {
+        const at = match.index ?? 0;
+        // An escaped `!` or `[` keeps the embed as text.
+        if (!match[0].startsWith('`') && segment.raw[at - 1] !== '\\') {
+          spans.push({ from: pos + at, to: pos + at + match[0].length });
+        }
+      }
+    }
+    pos += segment.raw.length;
+  }
+  return spans;
+}
+
 /**
  * Counts the cell separators before an offset in a table row. A leading
  * pipe opens the first cell, and an escaped pipe (`\|`) is cell text.
@@ -71,6 +105,11 @@ export class NoteBlocks {
   private unclosedFrom: number | null = null;
   /** Tables and quotes found so far, by every line in them. */
   private readonly runs = new Map<number, LineSpan>();
+  /** Lines looked at so far: the block Obsidian draws in their place, or `null`. */
+  private readonly drawn = new Map<number, LineSpan | null>();
+  /** Lines looked at so far: the formulas and embeds Obsidian draws in them. */
+  private readonly spans = new Map<number, Array<{ from: number; to: number }>>();
+  private frontmatter: number | null = null;
 
   /**
    * @param doc - The note.
@@ -147,7 +186,8 @@ export class NoteBlocks {
     const sameLine = first.number === last.number && !proposed.includes('\n');
     const wholeLines = to > from && from === first.from && to === last.to;
     const span = this.widen({ start: first.number, end: last.number });
-    if (sameLine && !wholeLines && !this.blockOf(first.number) && !INLINE_MARKUP.test(proposed)) {
+    // Inside a formula or embed Obsidian draws, text replaced in place would be hidden behind its drawing.
+    if (sameLine && !wholeLines && !this.blockOf(first.number) && !INLINE_MARKUP.test(proposed) && !this.drawnPassage(from, to)) {
       return [{ kind: 'inline', from, to }];
     }
     const after = this.doc.sliceString(first.from, from) + proposed + this.doc.sliceString(to, last.to);
@@ -220,6 +260,95 @@ export class NoteBlocks {
       return withLine(previous, below(previous));
     }
     return next ? withLine(next, above(next)) : null;
+  }
+
+  /**
+   * Finds what Obsidian draws in place of the text between two positions in
+   * live preview while the cursor is outside it, which hides the marks
+   * there: a table, callout or display formula, or a formula or embed inside
+   * a line. Code and plain quotes show as text.
+   *
+   * @param from - Start of the passage.
+   * @param to - End of the passage; equal to `from` for text only added there.
+   * @returns The whole lines to draw in its place, widened to the blocks they
+   *   cut through; inside one line the passage widened to the formulas and
+   *   embeds it touches; `null` where it shows as text.
+   */
+  drawnPassage(from: number, to: number): DrawnPassage | null {
+    const first = this.doc.lineAt(from).number;
+    const last = this.doc.lineAt(to).number;
+    const lines = (): DrawnPassage => {
+      const wide = this.widen({ start: first, end: last });
+      return { from: this.doc.line(wide.start).from, to: this.doc.line(wide.end).to, block: true };
+    };
+    for (let n = first; n <= last; n++) {
+      if (this.drawnBlockOf(n)) {
+        return lines();
+      }
+    }
+    let start = from;
+    let end = to;
+    let hit = false;
+    for (let n = first; n <= last; n++) {
+      for (const span of this.drawnSpans(n)) {
+        // Text added right before or after a formula shows next to it; only text added inside it is hidden.
+        if (from === to ? span.from < from && from < span.to : span.from < to && span.to > from) {
+          hit = true;
+          start = Math.min(start, span.from);
+          end = Math.max(end, span.to);
+        }
+      }
+    }
+    if (!hit) {
+      return null;
+    }
+    // Across lines a passage drawn in a line would join them: the lines are drawn as a block.
+    return first === last ? { from: start, to: end, block: false } : lines();
+  }
+
+  /**
+   * The block Obsidian draws in place of a line's text in live preview: a
+   * table, a callout (a quote whose first line starts with `[!type]`), or a
+   * display formula (a `$$` block, or a line holding only one formula).
+   */
+  private drawnBlockOf(n: number): LineSpan | null {
+    let block = this.drawn.get(n);
+    if (block === undefined) {
+      block = this.findDrawnBlock(n);
+      this.drawn.set(n, block);
+    }
+    return block;
+  }
+
+  private findDrawnBlock(n: number): LineSpan | null {
+    if (n <= this.frontmatterEnd()) {
+      return null;
+    }
+    const fenced = this.fencedLines().get(n);
+    if (fenced) {
+      return /^(`{3,}|~{3,})/.test(this.doc.line(fenced.start).text.trim()) ? null : fenced;
+    }
+    const run = this.blockOf(n);
+    if (run) {
+      const head = this.doc.line(run.start).text.trimStart();
+      return head.startsWith('|') || /^>\s*\[!/.test(head) ? run : null;
+    }
+    const text = this.doc.line(n).text.trim();
+    if (!text.startsWith('$$')) {
+      return null;
+    }
+    const segments = splitMath(text);
+    return segments.length === 1 && segments[0].display === true ? { start: n, end: n } : null;
+  }
+
+  /** The formulas and embeds Obsidian draws in a line that is not inside a block; none in frontmatter or code. */
+  private drawnSpans(n: number): Array<{ from: number; to: number }> {
+    let spans = this.spans.get(n);
+    if (!spans) {
+      spans = n <= this.frontmatterEnd() || this.fencedLines().has(n) ? [] : drawnSpansIn(this.doc.line(n));
+      this.spans.set(n, spans);
+    }
+    return spans;
   }
 
   /**
@@ -316,6 +445,11 @@ export class NoteBlocks {
 
   /** The last line of the note's frontmatter, whose `$$` Obsidian does not render, or 0 without one. */
   private frontmatterEnd(): number {
+    this.frontmatter ??= this.findFrontmatterEnd();
+    return this.frontmatter;
+  }
+
+  private findFrontmatterEnd(): number {
     if (this.doc.lines < 2 || this.doc.line(1).text.trimEnd() !== '---') {
       return 0;
     }

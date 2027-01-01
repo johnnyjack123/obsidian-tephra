@@ -1,9 +1,21 @@
-import { Prec, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { Prec, type EditorState, type Extension, type Range, type Text } from '@codemirror/state';
 import { Decoration, EditorView, layer, type DecorationSet, type LayerMarker } from '@codemirror/view';
+import { editorLivePreviewField } from 'obsidian';
 import { t } from '../i18n';
-import { NoteBlocks, previewMarkdown, type PreviewRegion, type Replacement } from './previewRegion';
+import { NoteBlocks, previewMarkdown, type DrawnPassage, type PreviewRegion, type Replacement } from './previewRegion';
 import { activeItemId, annotationLayerField, isExpanded, isPreviewing, setItemsEffect, type AnnotationLayerState, type RenderItem } from './state';
-import { CardWidget, ChangeRemovalWidget, PingWidget, PreviewBlockWidget, PreviewTextWidget, SuggestionBlockWidget, SuggestionTextWidget, type EditorActions } from './widgets';
+import {
+  CardWidget,
+  ChangeRemovalWidget,
+  DrawnBlockWidget,
+  DrawnTextWidget,
+  PingWidget,
+  PreviewBlockWidget,
+  PreviewTextWidget,
+  SuggestionBlockWidget,
+  SuggestionTextWidget,
+  type EditorActions,
+} from './widgets';
 import { wordChanges } from '../core/wordDiff';
 
 function mark(cls: string, item: RenderItem, active: boolean): Decoration {
@@ -155,6 +167,109 @@ function pushPreviews(ranges: Array<Range<Decoration>>, state: EditorState, laye
   return groups;
 }
 
+/** A passage Obsidian draws itself, with the parts of the suggestions and changes hidden in it. */
+interface DrawnGroup extends DrawnPassage {
+  parts: Map<RenderItem, ChangedPart[]>;
+}
+
+/** The text between two positions with parts of a suggestion applied. */
+function withParts(doc: Text, from: number, to: number, parts: readonly ChangedPart[]): string {
+  let text = '';
+  let pos = from;
+  for (const part of [...parts].sort((a, b) => a.from - b.from)) {
+    text += doc.sliceString(pos, part.from) + part.text;
+    pos = part.to;
+  }
+  return text + doc.sliceString(pos, to);
+}
+
+/**
+ * Draws the suggestions and changes hidden behind what Obsidian draws in
+ * live preview (a table, callout, formula or embed) in its place while the
+ * cursor is outside it, marked as in text: the passage as it reads, struck
+ * through where suggestions replace it, then each suggestion's version;
+ * where only changes are, the passage marked as changed. With the cursor
+ * inside, Obsidian shows the text with the usual marks, and a preview there
+ * shows the passage as it would read.
+ *
+ * @returns The parts drawn here, which get no marks of their own, and the blocks drawn, so cards go below them.
+ */
+function pushDrawn(
+  ranges: Array<Range<Decoration>>,
+  state: EditorState,
+  layerState: AnnotationLayerState,
+  blocks: NoteBlocks,
+  previews: readonly BlockPreview[],
+  changed: ReadonlyMap<RenderItem, ChangedPart[]>,
+  actions: EditorActions,
+): { drawnParts: Set<ChangedPart>; drawnBlocks: BlockPreview[] } {
+  const drawnParts = new Set<ChangedPart>();
+  const drawnBlocks: BlockPreview[] = [];
+  // In source mode Obsidian draws nothing in place of the text: the marks show.
+  if (state.field(editorLivePreviewField, false) !== true) {
+    return { drawnParts, drawnBlocks };
+  }
+  const selection = state.selection.ranges;
+  const groups: DrawnGroup[] = [];
+  for (const [item, parts] of changed) {
+    for (const part of parts) {
+      const place = blocks.drawnPassage(part.from, part.to);
+      if (
+        !place ||
+        selection.some((range) => range.from <= place.to && range.to >= place.from) ||
+        previews.some((preview) => preview.from < place.to && preview.to > place.from)
+      ) {
+        continue;
+      }
+      drawnParts.add(part);
+      let group: DrawnGroup = { ...place, parts: new Map([[item, [part]]]) };
+      for (let i = groups.length - 1; i >= 0; i--) {
+        const other = groups[i];
+        if (other.from < group.to && other.to > group.from) {
+          // A passage inside a line overlaps lines drawn as a block only within them.
+          other.from = Math.min(other.from, group.from);
+          other.to = Math.max(other.to, group.to);
+          other.block = other.block || group.block;
+          for (const [member, memberParts] of group.parts) {
+            other.parts.set(member, [...(other.parts.get(member) ?? []), ...memberParts]);
+          }
+          groups.splice(i, 1);
+          group = other;
+        }
+      }
+      groups.push(group);
+    }
+  }
+  const { doc } = state;
+  const active = activeItemId(state);
+  const agentName = layerState.options.agentName;
+  for (const group of groups) {
+    const members = [...group.parts];
+    const suggestions = members.filter(([item]) => item.kind === 'suggestion');
+    const first = (suggestions[0] ?? members[0])[0];
+    const isActive = members.some(([item]) => item.id === active);
+    if (group.block) {
+      const proposals = suggestions.map(([item, parts]) => ({ item, active: item.id === active, markdown: previewMarkdown(doc, group.from, group.to, parts) }));
+      const mode = suggestions.length > 0 ? 'old' : 'change';
+      const widget = new DrawnBlockWidget(first, agentName, layerState.path ?? '', previewMarkdown(doc, group.from, group.to, []), mode, isActive, proposals, actions);
+      ranges.push(Decoration.replace({ widget, block: true }).range(group.from, group.to));
+      drawnBlocks.push({ from: group.from, to: group.to, above: false, items: members.map(([item]) => item), replacements: [] });
+      continue;
+    }
+    const outdated = suggestions.some(([item]) => item.outdated);
+    const cls = suggestions.length > 0 ? `tephra-mark tephra-mark--suggestion-old${outdated ? ' is-outdated' : ''}` : 'tephra-mark tephra-mark--change';
+    const widget = new DrawnTextWidget(first, agentName, isActive ? `${cls} is-active` : cls, doc.sliceString(group.from, group.to), actions);
+    ranges.push(Decoration.replace({ widget }).range(group.from, group.to));
+    for (const [item, parts] of suggestions) {
+      const text = withParts(doc, group.from, group.to, parts);
+      if (text.length > 0) {
+        ranges.push(Decoration.widget({ widget: new SuggestionTextWidget(item, agentName, item.id === active, actions, text), side: 1 }).range(group.to));
+      }
+    }
+  }
+  return { drawnParts, drawnBlocks };
+}
+
 /**
  * Builds the decorations of all annotation items: marks on their passages,
  * the proposed text of suggestions, previews, pings, and the cards opened
@@ -172,8 +287,20 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
   const ranges: Array<Range<Decoration>> = [];
   const blocks = NoteBlocks.of(state.doc);
   const previews = pushPreviews(ranges, state, layerState, blocks, actions);
-  // Lines suggestions add, drawn as blocks outside a preview.
-  const added: BlockPreview[] = [];
+  // The passages each suggestion and change really changes, found once.
+  const changed = new Map<RenderItem, ChangedPart[]>();
+  for (const item of layerState.items) {
+    const from = Math.min(item.from, docLength);
+    const to = Math.min(Math.max(item.to, from), docLength);
+    if (item.kind === 'suggestion' && !isPreviewing(layerState, item)) {
+      changed.set(item, suggestionParts(state, item, from, to));
+    } else if (item.kind === 'change' && options.showChanges) {
+      changed.set(item, changeParts(state, item, from, to));
+    }
+  }
+  const { drawnParts, drawnBlocks } = pushDrawn(ranges, state, layerState, blocks, previews, changed, actions);
+  // Lines suggestions add, drawn as blocks outside a preview, and the blocks drawn with the suggestions and changes in them.
+  const added: BlockPreview[] = [...drawnBlocks];
 
   const pushCard = (item: RenderItem, to: number): void => {
     if (layerState.layout !== 'inline' || !isExpanded(layerState, item)) {
@@ -199,7 +326,7 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
     }
     // Below the whole table, callout or preview: inside it the card would be hidden.
     let at = own ? own.to : blocks.blockEnd(to);
-    for (const preview of previews) {
+    for (const preview of [...previews, ...drawnBlocks]) {
       if (preview.from <= at && preview.to >= at) {
         at = Math.max(at, preview.to);
       }
@@ -228,7 +355,10 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         // Previews were drawn above.
         if (!isPreviewing(layerState, item)) {
           // Only the words it changes: struck through where they go, the new words right after them.
-          for (const part of suggestionParts(state, item, from, to)) {
+          for (const part of changed.get(item) ?? []) {
+            if (drawnParts.has(part)) {
+              continue;
+            }
             if (part.to > part.from) {
               ranges.push(mark(`tephra-mark tephra-mark--suggestion-old${item.outdated ? ' is-outdated' : ''}`, item, isActive).range(part.from, part.to));
             }
@@ -260,7 +390,10 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
         if (!options.showChanges) {
           break;
         }
-        for (const part of changeParts(state, item, from, to)) {
+        for (const part of changed.get(item) ?? []) {
+          if (drawnParts.has(part)) {
+            continue;
+          }
           if (part.to > part.from) {
             ranges.push(mark('tephra-mark tephra-mark--change', item, isActive).range(part.from, part.to));
           } else if (item.text.length > 0) {
@@ -298,14 +431,15 @@ export function buildDecorations(state: EditorState, actions: EditorActions): De
 /**
  * Provides the decorations (marks, inline widgets and block cards) for all
  * annotation items. Computed from state so block widgets are allowed, and
- * with the highest precedence so a preview covers the table or callout
- * Obsidian draws in the same place.
+ * with the highest precedence so a preview, or a passage drawn with the
+ * suggestions in it, covers the table, callout or formula Obsidian draws in
+ * the same place.
  *
  * @param actions - Callbacks for the widgets' buttons.
  * @returns The CodeMirror extension.
  */
 export function annotationDecorations(actions: EditorActions): Extension {
-  return Prec.highest(EditorView.decorations.compute([annotationLayerField, 'selection'], (state) => buildDecorations(state, actions)));
+  return Prec.highest(EditorView.decorations.compute([annotationLayerField, 'selection', editorLivePreviewField], (state) => buildDecorations(state, actions)));
 }
 
 class AgentCaretMarker implements LayerMarker {

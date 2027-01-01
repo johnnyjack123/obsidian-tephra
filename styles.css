@@ -562,6 +562,40 @@ body.is-mobile {
   border-left-style: dashed;
 }
 
+/* A table, callout or formula Obsidian would draw, shown with the suggestions and changes in it. */
+.tephra-drawn {
+  margin: var(--tephra-space-1) 0;
+  white-space: normal;
+}
+
+.tephra-drawn > .tephra-preview-block {
+  margin: 0;
+}
+
+.tephra-drawn > .tephra-preview-block + .tephra-preview-block {
+  margin-top: var(--tephra-space-hair);
+}
+
+/* The block as it reads where suggestions replace it: struck through like the words they replace. */
+.tephra-drawn__old {
+  border-left-color: var(--tephra-delete-line);
+  background: var(--tephra-delete-bg);
+  text-decoration: line-through;
+}
+
+.tephra-drawn__old.is-active {
+  background: var(--tephra-delete-bg-hover);
+}
+
+/* The block as it reads where a change wrote in it: dotted like changed words. */
+.tephra-drawn__change {
+  border-left-style: dotted;
+}
+
+.tephra-drawn__change.is-active {
+  background: var(--tephra-insert-bg-hover);
+}
+
 .tephra-preview-block--removal {
   padding: var(--tephra-space-hair) var(--tephra-space-2);
   border-left-color: var(--tephra-delete-line);

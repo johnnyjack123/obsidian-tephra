@@ -5,7 +5,7 @@ import { windowOf } from '../ui/dom';
 import { chooseLayout, stackEntries } from './marginLayout';
 import { NoteBlocks, type TableCell } from './previewRegion';
 import { activeItemId, annotationLayerField, hasCard, isExpanded, isPreviewing, itemAtCursor, setActiveEffect, setLayoutEffect, type CardLayout, type RenderItem } from './state';
-import { buildCard, buildMarker, PreviewBlockWidget, releaseCard, syncPreviewButton, type EditorActions } from './widgets';
+import { buildCard, buildMarker, DrawnBlockWidget, PreviewBlockWidget, releaseCard, syncPreviewButton, type EditorActions } from './widgets';
 
 /** Narrowest text column that still gets a margin column beside it, in pixels. */
 const MIN_TEXT_WIDTH = 440;
@@ -64,10 +64,11 @@ interface Measurement {
 /**
  * Tells whether a line block is a widget another extension draws in place of
  * the text (Obsidian's tables, callouts, diagrams and embeds), as opposed to
- * text lines or a preview of this plugin.
+ * text lines, a preview of this plugin, or a passage it draws with the
+ * suggestions in it.
  */
 function isForeignBlock(block: BlockInfo): boolean {
-  return block.type === BlockType.WidgetRange && block.widget !== null && !(block.widget instanceof PreviewBlockWidget);
+  return block.type === BlockType.WidgetRange && block.widget !== null && !(block.widget instanceof PreviewBlockWidget || block.widget instanceof DrawnBlockWidget);
 }
 
 /**
